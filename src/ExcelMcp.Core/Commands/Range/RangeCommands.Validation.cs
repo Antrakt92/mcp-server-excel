@@ -48,6 +48,17 @@ public partial class RangeCommands
                 nameof(formula1));
         }
         var effectiveShowErrorAlert = showErrorAlert ?? true;
+        if (showInputMessage is true)
+        {
+            ValidateMessageLength(inputTitle, 32, nameof(inputTitle));
+            // The live Excel Validation.InputMessage setter rejects 255 characters.
+            ValidateMessageLength(inputMessage, 254, nameof(inputMessage));
+        }
+        if (effectiveShowErrorAlert)
+        {
+            ValidateMessageLength(errorTitle, 32, nameof(errorTitle));
+            ValidateMessageLength(errorMessage, 225, nameof(errorMessage));
+        }
 
         return batch.Execute((ctx, ct) =>
         {
@@ -123,6 +134,12 @@ public partial class RangeCommands
 
         void AddRule(Excel.Validation validation) =>
             validation.Add(xlType, xlAlertStyle, xlOperator, formula1 ?? "", formula2 ?? "");
+    }
+
+    private static void ValidateMessageLength(string? value, int maximum, string parameterName)
+    {
+        if (value is not null && value.Length > maximum)
+            throw new ArgumentException($"Validation text can contain at most {maximum} characters.", parameterName);
     }
 
     private static Excel.XlDVType ParseValidationType(string type)
