@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Sbroenne.ExcelMcp.CLI.Infrastructure;
 using Sbroenne.ExcelMcp.CLI.Telemetry;
+using Sbroenne.ExcelMcp.Core.Models;
 using Sbroenne.ExcelMcp.Core.Utilities;
 using Sbroenne.ExcelMcp.Generated;
 using Sbroenne.ExcelMcp.Service;
@@ -94,6 +95,7 @@ internal sealed class BatchCommand : AsyncCommand<BatchCommand.Settings>
 
         var validationErrors = new Dictionary<int, (Exception Cause, long DurationMs)>();
         var validationDurations = new long[commands.Count];
+        var receiptLookups = new Guid?[commands.Count];
         var boundArgs = new string?[commands.Count];
         var callerDirectory = Environment.CurrentDirectory;
         for (int i = 0; i < commands.Count; i++)
@@ -110,6 +112,12 @@ internal sealed class BatchCommand : AsyncCommand<BatchCommand.Settings>
             try
             {
                 ServiceRegistry.ValidateCommandArguments(command, argsJson);
+                if (IsDiagnosticRead(command))
+                {
+                    ExcelMcpService.ValidateSessionActionArguments(command["session.".Length..], argsJson);
+                    if (command == OperationReceipts.LookupCommand)
+                        receiptLookups[i] = ReadLookupOperationId(argsJson);
+                }
                 if (cmd.OperationId is { } operationId)
                     OperationReceipts.ValidateTracking(command, operationId);
                 var bound = ServiceRegistry.BindLocalInputFileArguments(command, argsJson, callerDirectory);
@@ -147,17 +155,7 @@ internal sealed class BatchCommand : AsyncCommand<BatchCommand.Settings>
             return 1;
         }
 
-        // Connect to daemon (auto-starts if needed)
-        ICliRequestClient client;
-        try
-        {
-            client = await CliCommandRuntime.Current.ClientFactory.ConnectAsync(cancellationToken);
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            return ReportCancellation();
-        }
-        using var clientScope = client;
+        using var connection = new BatchConnection(CliCommandRuntime.Current);
 
         string? activeSession = settings.SessionId;
         bool hasErrors = false;
@@ -170,7 +168,9 @@ internal sealed class BatchCommand : AsyncCommand<BatchCommand.Settings>
             var cmd = commands[i];
             var command = canonicalCommands[i];
             var itemTimer = Stopwatch.StartNew();
-            var sessionId = command == ExcelController.PackageComparisonCommand ? null : cmd.SessionId ?? activeSession;
+            var sessionId = command is ExcelController.PackageComparisonCommand or "session.list"
+                || ExcelController.SelectsWorkbookWithoutSession(command)
+                ? null : cmd.SessionId ?? activeSession;
             if (validationErrors.TryGetValue(i, out var validationError))
             {
                 WriteValidationError(i, cmd, validationError.Cause, validationError.DurationMs);
@@ -182,6 +182,28 @@ internal sealed class BatchCommand : AsyncCommand<BatchCommand.Settings>
                 }
                 continue;
             }
+            var diagnostic = IsDiagnosticRead(command);
+            if (diagnostic && command != "session.list" && string.IsNullOrWhiteSpace(sessionId))
+            {
+                WriteValidationError(i, cmd, new ArgumentException("Session ID is required."), validationDurations[i]);
+                hasErrors = true;
+                if (settings.StopOnError)
+                    break;
+                continue;
+            }
+
+            if (!diagnostic)
+            {
+                try
+                {
+                    await connection.ConnectAsync(cancellationToken);
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    return ReportCancellation(i + 1, commands.Count);
+                }
+            }
+
             // Build the service request
             var request = new ServiceRequest
             {
@@ -208,7 +230,7 @@ internal sealed class BatchCommand : AsyncCommand<BatchCommand.Settings>
             {
                 response = await CliTelemetry.TrackCommandAsync(
                     request,
-                    () => client.SendAsync(request, cancellationToken));
+                    () => connection.SendAsync(request, cancellationToken));
             }
             catch (Exception ex)
             {
@@ -228,7 +250,7 @@ internal sealed class BatchCommand : AsyncCommand<BatchCommand.Settings>
                 };
             }
 
-            var outcome = CliResultOutput.Read(response, command);
+            var outcome = connection.ReadResponse(request, response, receiptLookups[i]);
             // Auto-capture sessionId from session.open/create/attach results
             if (outcome.Success && activeSession == null &&
                 command is "session.open" or "session.attach" or "session.create")
@@ -261,6 +283,43 @@ internal sealed class BatchCommand : AsyncCommand<BatchCommand.Settings>
         }
 
         return hasErrors ? 1 : 0;
+    }
+
+    private static bool IsDiagnosticRead(string command) =>
+        command is "session.list" or OperationReceipts.LookupCommand or ExcelController.ProcessDiagnosticsCommand;
+
+    private static Guid ReadLookupOperationId(string? args)
+    {
+        using var document = JsonDocument.Parse(args ?? "{}");
+        var root = document.RootElement;
+        return OperationReceipts.ParseId(root.ValueKind == JsonValueKind.Object
+            && root.TryGetProperty("operationId", out var value) && value.ValueKind == JsonValueKind.String
+            ? value.GetString() : null);
+    }
+
+    private sealed class BatchConnection(CliCommandRuntime runtime) : IDisposable
+    {
+        private readonly string _pipeName = DaemonAutoStart.GetPipeName();
+        private ICliRequestClient? _client;
+
+        internal async Task ConnectAsync(CancellationToken cancellationToken) =>
+            _client ??= await runtime.ClientFactory.ConnectAsync(cancellationToken);
+
+        internal Task<ServiceResponse> SendAsync(ServiceRequest request, CancellationToken cancellationToken) =>
+            _client is { } client ? client.SendAsync(request, cancellationToken)
+                : runtime.DaemonConnection.SendControlRequestAsync(
+                    _pipeName, request, cancellationToken, DaemonConnectionPolicy.ControlTimeout);
+
+        internal ResultJson ReadResponse(ServiceRequest request, ServiceResponse response, Guid? lookupId) =>
+            request.Command switch
+            {
+                "session.list" => SessionListCommand.ReadResponse(response, runtime.DaemonConnection, _pipeName),
+                OperationReceipts.LookupCommand when lookupId.HasValue =>
+                    SessionOperationResultCommand.ReadResponse(response, runtime.DaemonConnection, _pipeName, lookupId.Value),
+                _ => CliResultOutput.Read(response, request.Command)
+            };
+
+        public void Dispose() => _client?.Dispose();
     }
 
     private static string ExplainValidationError(string command, string error)

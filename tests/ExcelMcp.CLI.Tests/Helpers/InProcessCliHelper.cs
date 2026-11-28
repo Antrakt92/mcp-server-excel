@@ -16,12 +16,14 @@ internal static class InProcessCliHelper
     {
         var output = new StringWriter();
         var error = new StringWriter();
+        var factory = new StubClientFactory(responder);
         var runtime = new CliCommandRuntime(
-            new StubClientFactory(responder),
+            factory,
             new StringReader(input),
             output,
             error,
-            isOutputRedirected: true);
+            isOutputRedirected: true,
+            daemonConnection: factory);
         var commandArgs = QuietArgument.Concat(args).ToArray();
 
         var exitCode = await Program.RunAsync(commandArgs, runtime);
@@ -96,18 +98,30 @@ internal static class InProcessCliHelper
     }
 
     private sealed class StubClientFactory(Func<ServiceRequest, ServiceResponse>? responder)
-        : ICliRequestClientFactory
+        : ICliRequestClientFactory, ICliDaemonConnection
     {
-        public Task<ICliRequestClient> ConnectAsync(CancellationToken cancellationToken)
-        {
-            if (responder is null)
-            {
-                throw new InvalidOperationException(
-                    "The command unexpectedly attempted Service dispatch.");
-            }
+        public Task<ICliRequestClient> ConnectAsync(CancellationToken cancellationToken) =>
+            Task.FromResult<ICliRequestClient>(new StubClient(GetResponder()));
 
-            return Task.FromResult<ICliRequestClient>(new StubClient(responder));
+        public DaemonConnectionPolicy.DaemonObservation Observe(string pipeName) =>
+            new(DaemonRunning: true, StartupInProgress: false);
+
+        public Task<ServiceResponse> SendControlRequestAsync(
+            string pipeName,
+            ServiceRequest request,
+            CancellationToken cancellationToken,
+            TimeSpan timeout)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return Task.FromResult(GetResponder()(request));
         }
+
+        public DaemonConnectionPolicy.DaemonFailureState ResolveFailureState(
+            string pipeName,
+            ServiceResponse response) => new(DaemonConnectionPolicy.RunningState, true);
+
+        private Func<ServiceRequest, ServiceResponse> GetResponder() =>
+            responder ?? throw new InvalidOperationException("The command unexpectedly attempted Service dispatch.");
     }
 
     private static List<string> SplitArguments(string arguments)

@@ -48,4 +48,45 @@ public sealed class CompletionRecordingFailureTests
         Assert.True(JsonElement.DeepEquals(JsonSerializer.SerializeToElement(original, ServiceProtocol.JsonOptions),
             state.RootElement.GetProperty("response")));
     }
+
+    [Theory]
+    [InlineData("session.open", null, "opened", true, "opened")]
+    [InlineData("session.create", null, "created", true, "created")]
+    [InlineData("session.attach", null, "attached", true, "attached")]
+    [InlineData("session.open", null, "retained", false, "retained")]
+    [InlineData("session.open", "previous", "opened", true, "opened")]
+    [InlineData("session.create", "previous", "created", true, "created")]
+    [InlineData("session.attach", "previous", "attached", true, "attached")]
+    [InlineData("session.open", "previous", "retained", false, "retained")]
+    [InlineData("session.open", "previous", null, false, null)]
+    [InlineData("session.save", "requested", "different", true, "requested")]
+    [InlineData("session.test", null, null, false, null)]
+    public void CompletionRecordingFailure_PreservesTheKnownSession(
+        string command, string? requestedSession, string? returnedSession, bool success, string? expectedSession)
+    {
+        var request = new ServiceRequest { Command = command, SessionId = requestedSession };
+        var original = new ServiceResponse
+        {
+            Success = success,
+            Command = command,
+            SessionId = returnedSession,
+            Result = success ? """{"success":true}""" : null,
+            ErrorCategory = success ? null : "Busy",
+            PartialState = success ? null : """{"outcome":"unknown"}"""
+        };
+
+        var workerFailure = original.WithCompletionFailure(request, new IOException("Worker publication failed."));
+        var controllerFailure = workerFailure.WithCompletionFailure(request, new IOException("Controller publication failed."));
+
+        Assert.Equal(expectedSession, workerFailure.SessionId);
+        Assert.Equal(expectedSession, controllerFailure.SessionId);
+        Assert.Equal("ServiceUnavailable", controllerFailure.ErrorCategory);
+        Assert.False(controllerFailure.Success);
+        var retainedWorkerFailure = controllerFailure.ReadCompletionFailure();
+        Assert.NotNull(retainedWorkerFailure);
+        var retainedOriginal = retainedWorkerFailure.Value.Response.ReadCompletionFailure();
+        Assert.NotNull(retainedOriginal);
+        Assert.Equal(success, retainedOriginal.Value.CompletionKnown);
+        Assert.Equal(returnedSession, retainedOriginal.Value.Response.SessionId);
+    }
 }

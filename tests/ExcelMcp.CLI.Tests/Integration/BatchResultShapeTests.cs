@@ -66,7 +66,9 @@ public sealed class BatchResultShapeTests
         Assert.Equal(0, result.ExitCode);
         using var output = JsonDocument.Parse(result.Stdout);
         Assert.True(output.RootElement.GetProperty("success").GetBoolean());
-        Assert.Empty(output.RootElement.GetProperty("data").GetProperty("sessions").EnumerateArray());
+        var data = output.RootElement.GetProperty("data");
+        Assert.Equal("running", data.GetProperty("daemonState").GetString());
+        Assert.Empty(data.GetProperty("sessions").EnumerateArray());
     }
 
     [Theory]
@@ -94,7 +96,47 @@ public sealed class BatchResultShapeTests
     }
 
     [Theory]
-    [InlineData("session.list", "{}", """{"sessions":[]}""")]
+    [InlineData("session.open", """{"filePath":"C:\\synthetic\\book.xlsx"}""")]
+    [InlineData("session.create", """{"filePath":"C:\\synthetic\\book.xlsx"}""")]
+    [InlineData("session.attach", """{"workbookId":"selection"}""")]
+    [InlineData("session.test", """{"filePath":"C:\\synthetic\\book.xlsx"}""")]
+    public async Task Batch_WorkbookSelectionDoesNotUsePreviousSession(
+        string command, string args)
+    {
+        var requests = new List<ServiceRequest>();
+        var input = JsonSerializer.Serialize(new[]
+        {
+            new { command, args = JsonSerializer.Deserialize<JsonElement>(args) },
+            new { command = "session.notices", args = JsonSerializer.Deserialize<JsonElement>("{}") }
+        });
+        var result = await InProcessCliHelper.RunAsync(["batch", "--session", "previous"],
+            request =>
+            {
+                requests.Add(request);
+                return new ServiceResponse
+                {
+                    Success = true,
+                    Result = request.Command == "session.test" ? """{"canOpen":true}""" : """{"success":true}"""
+                };
+            },
+            input);
+
+        Assert.True(result.ExitCode == 0, result.Stdout + result.Stderr);
+        Assert.Collection(requests,
+            request =>
+            {
+                Assert.Equal(command, request.Command);
+                Assert.Null(request.SessionId);
+            },
+            request =>
+            {
+                Assert.Equal("session.notices", request.Command);
+                Assert.Equal("previous", request.SessionId);
+            });
+    }
+
+    [Theory]
+    [InlineData("session.list", "{}", """{"sessions":[],"running":true,"daemonState":"running"}""")]
     [InlineData("session.discover", "{}", """{"workbooks":[]}""")]
     [InlineData("session.notices", "{}", """{"notices":{"protectedView":false}}""")]
     [InlineData("session.test", """{"filePath":"C:\\synthetic\\book.xlsx"}""", """{"canOpen":true,"extension":".xlsx"}""")]

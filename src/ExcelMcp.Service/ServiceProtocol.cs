@@ -115,7 +115,8 @@ public sealed class ServiceResponse
         {
             Success = false,
             Command = request.Command,
-            SessionId = request.SessionId,
+            SessionId = ExcelController.SelectsWorkbookWithoutSession(request.Command)
+                ? SessionId : request.SessionId ?? SessionId,
             ErrorCategory = "ServiceUnavailable",
             ExceptionType = error.GetType().Name,
             ErrorMessage = $"{error.GetType().Name}: {error.Message}",

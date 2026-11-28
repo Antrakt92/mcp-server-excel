@@ -265,53 +265,61 @@ internal sealed class SessionListCommand : AsyncCommand
                 request,
                 cancellationToken,
                 DaemonConnectionPolicy.ControlTimeout));
-        if (response.Success && response.Result != null)
+        return CliResultOutput.Write(ReadResponse(response, daemonConnection, pipeName), request.Command);
+    }
+
+    internal static ResultJson ReadResponse(
+        ServiceResponse response,
+        ICliDaemonConnection connection,
+        string pipeName)
+    {
+        const string command = "session.list";
+        if (response.Success && !string.IsNullOrWhiteSpace(response.Result))
         {
-            JsonObject result;
             try
             {
-                result = JsonNode.Parse(response.Result) as JsonObject
+                var result = JsonNode.Parse(response.Result) as JsonObject
                     ?? throw new JsonException("Service returned an invalid session list response.");
+                result["daemonState"] = DaemonConnectionPolicy.RunningState;
+                return ResultJson.Read(result.ToJsonString(ServiceProtocol.JsonOptions), command);
             }
             catch (JsonException)
             {
                 CliTelemetry.RecordFinalFailure("InvalidResponse");
                 throw;
             }
-            result["daemonState"] = DaemonConnectionPolicy.RunningState;
-            return CliResultOutput.WriteJson(result.ToJsonString(ServiceProtocol.JsonOptions));
         }
 
         if (response.Success)
         {
             response = new ServiceResponse
             {
-                Success = false,
-                Command = "session.list",
                 ErrorCategory = "InvalidResponse",
                 ErrorMessage = "Service returned an invalid session list response."
             };
             CliTelemetry.RecordFinalFailure(response.ErrorCategory);
         }
 
-        var failureState = daemonConnection.ResolveFailureState(pipeName, response);
+        var failureState = connection.ResolveFailureState(pipeName, response);
         if (failureState.Name == DaemonConnectionPolicy.StoppedState)
         {
-            return WriteStoppedSessionList();
+            return ResultJson.Read(JsonSerializer.Serialize(new
+            {
+                success = true,
+                daemonState = DaemonConnectionPolicy.StoppedState,
+                sessions = Array.Empty<object>(),
+                count = 0
+            }, ServiceProtocol.JsonOptions), command);
         }
 
-        return CliErrorOutput.WriteDaemonError(response, failureState.Name, failureState.Running);
-    }
-
-    private static int WriteStoppedSessionList()
-    {
-        return CliResultOutput.WriteJson(JsonSerializer.Serialize(new
+        return ResultJson.Read(JsonSerializer.Serialize(new
         {
-            success = true,
-            daemonState = DaemonConnectionPolicy.StoppedState,
-            sessions = Array.Empty<object>(),
-            count = 0
-        }, ServiceProtocol.JsonOptions));
+            daemonState = failureState.Name,
+            running = failureState.Running
+        }, ServiceProtocol.JsonOptions), command, delivered: false,
+            message: response.ErrorMessage, category: response.ErrorCategory,
+            sessionId: response.SessionId, exceptionType: response.ExceptionType, hresult: response.HResult,
+            innerError: response.InnerError, partialState: response.PartialState);
     }
 }
 
@@ -341,16 +349,27 @@ internal sealed class SessionOperationResultCommand : AsyncCommand<SessionOperat
         };
         var response = await CliTelemetry.TrackCommandAsync(request, () => connection.SendControlRequestAsync(
             pipeName, request, cancellationToken, DaemonConnectionPolicy.ControlTimeout));
+        return CliResultOutput.Write(ReadResponse(response, connection, pipeName, id), request.Command);
+    }
+
+    internal static ResultJson ReadResponse(
+        ServiceResponse response,
+        ICliDaemonConnection connection,
+        string pipeName,
+        Guid operationId)
+    {
         if (!response.Success && connection.ResolveFailureState(pipeName, response).Name == DaemonConnectionPolicy.StoppedState)
-            return CliResultOutput.WriteJson(JsonSerializer.Serialize(new
+        {
+            return ResultJson.Read(JsonSerializer.Serialize(new
             {
                 success = true,
-                operationId = id,
+                operationId,
                 state = "unknown",
                 message = "The original host is stopped. Inspect the workbook before repeating the command."
-            }, ServiceProtocol.JsonOptions));
+            }, ServiceProtocol.JsonOptions), OperationReceipts.LookupCommand);
+        }
 
-        return CliResultOutput.Write(response, request.Command);
+        return CliResultOutput.Read(response, OperationReceipts.LookupCommand);
     }
 
     internal sealed class Settings : CommandSettings
