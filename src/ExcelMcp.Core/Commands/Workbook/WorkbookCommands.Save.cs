@@ -69,14 +69,16 @@ public partial class WorkbookCommands
             }
             finally
             {
-                OperationCleanup.Run(() =>
-                {
-                    context.App.DisplayAlerts = displayAlerts;
-                    targetAccepted = SaveAsReachedTarget(normalizedPath, batch.WorkbookPath, originalFullName,
-                        context.Book.FullName);
-                    if (targetAccepted)
-                        batch.UpdateWorkbookPath(normalizedPath);
-                }, operationFailure);
+                CompleteSaveAs(
+                    () => context.App.DisplayAlerts = displayAlerts,
+                    () =>
+                    {
+                        targetAccepted = SaveAsReachedTarget(normalizedPath, batch.WorkbookPath, originalFullName,
+                            context.Book.FullName);
+                        if (targetAccepted)
+                            batch.UpdateWorkbookPath(normalizedPath);
+                    },
+                    operationFailure);
             }
 
             if (!context.Book.Saved || !targetAccepted)
@@ -95,6 +97,24 @@ public partial class WorkbookCommands
                 Message = $"Workbook saved as '{normalizedPath}'"
             };
         });
+    }
+
+    internal static void CompleteSaveAs(Action restoreAlerts, Action reconcilePath, Exception? operationFailure)
+    {
+        var pendingFailure = operationFailure;
+        try
+        {
+            OperationCleanup.Run(restoreAlerts, operationFailure);
+        }
+        catch (Exception exception)
+        {
+            pendingFailure = exception;
+            throw;
+        }
+        finally
+        {
+            OperationCleanup.Run(reconcilePath, pendingFailure);
+        }
     }
 
     internal static bool SaveAsReachedTarget(

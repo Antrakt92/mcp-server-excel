@@ -30,6 +30,42 @@ public sealed class WorkbookOutputValidationTests
         Assert.False(WorkbookCommands.SaveAsReachedTarget(target, original, cloudTarget, cloudTarget));
     }
 
+    [Fact]
+    public void SaveAs_PathReconciliationStillRunsAfterAlertRestoreFails()
+    {
+        var calls = new List<string>();
+        var restoreFailure = new InvalidOperationException("Alert restoration failed.");
+
+        var failure = Assert.Throws<InvalidOperationException>(() => WorkbookCommands.CompleteSaveAs(
+            () =>
+            {
+                calls.Add("restore");
+                throw restoreFailure;
+            },
+            () => calls.Add("reconcile"),
+            null));
+
+        Assert.Equal(["restore", "reconcile"], calls);
+        Assert.Same(restoreFailure, failure);
+    }
+
+    [Fact]
+    public void SaveAs_PreservesNativeSaveAndBothFollowUpFailures()
+    {
+        var saveFailure = new InvalidOperationException("Native Save As failed.");
+        var restoreFailure = new InvalidOperationException("Alert restoration failed.");
+        var reconcileFailure = new InvalidOperationException("Reading the workbook path failed.");
+
+        var failure = Assert.Throws<AggregateException>(() => WorkbookCommands.CompleteSaveAs(
+            () => throw restoreFailure,
+            () => throw reconcileFailure,
+            saveFailure));
+
+        var saveAndRestoreFailures = Assert.IsType<AggregateException>(failure.InnerExceptions[0]);
+        Assert.Equal([saveFailure, restoreFailure], saveAndRestoreFailures.InnerExceptions);
+        Assert.Same(reconcileFailure, failure.InnerExceptions[1]);
+    }
+
     [Theory]
     [InlineData("save-as", ".xlsx")]
     [InlineData("save-copy-as", ".xlsx")]
