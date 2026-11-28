@@ -108,6 +108,36 @@ public sealed class WorkbookPhysicalOwnershipTests(ITestOutputHelper output)
         });
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Reservations_PollSweepRechecksProvisionalAliasBeforeTransferringIt(bool replaced)
+    {
+        var root = Path.Combine(Path.GetTempPath(), "excelmcp-sweep");
+        var first = Path.Join(root, "first.xlsx");
+        var second = Path.Join(root, "second.xlsx");
+        var provisional = Path.Join(root, "provisional.xlsx");
+        var files = new Dictionary<string, string>
+        {
+            [first] = "first",
+            [second] = "second",
+            [provisional] = "pending"
+        };
+        var claims = new WorkbookPathReservations<string>(readIdentity: path => new(path, files[path]));
+        Assert.True(claims.TryAdd(first, "first-owner"));
+        Assert.True(claims.TryAdd(second, "second-owner"));
+        Assert.True(claims.TryAdd(provisional, "pending-owner"));
+
+        files[provisional] = "second";
+        var sweep = claims.BeginPublicationSweep();
+        Assert.True(sweep.TryPublish(first, "first-owner", static _ => false));
+
+        if (replaced)
+            files[provisional] = "replacement";
+        Assert.True(sweep.TryPublish(second, "second-owner", owner => owner == "pending-owner"));
+        Assert.Equal(replaced ? "pending-owner" : "second-owner", claims.Single(entry => entry.Key == provisional).Value);
+    }
+
     [Fact]
     public void Reservations_PollSweepRechecksAClaimThatWasMissingWhenTheSweepStarted()
     {
