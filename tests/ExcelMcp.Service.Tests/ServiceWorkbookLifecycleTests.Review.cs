@@ -419,7 +419,9 @@ public sealed partial class ServiceWorkbookLifecycleTests
             sessions[sessionId] = 0;
             await WriteMarkerAsync(service, sessionId, "owned snapshot edits");
             var owned = Assert.IsType<ExcelBatch>(service.SessionManager.GetSession(sessionId));
-            var selection = await DiscoverReviewWorkbookAsync(service, Path.GetFileName(original));
+            var identity = Assert.IsType<ExcelProcessIdentity>(owned.ProcessIdentity);
+            await WaitForFixtureExcelReadyAsync(owned);
+            var selection = await DiscoverReviewWorkbookAsync(service, Path.GetFileName(original), identity);
             if (!reattach)
                 owned.Execute((context, _) => context.Book.SaveAs(
                     Path.Join(directory, "owned-snapshot-intermediate.xlsx")));
@@ -525,7 +527,7 @@ public sealed partial class ServiceWorkbookLifecycleTests
             Assert.Equal(target, tracked, ignoreCase: true);
             owned.Execute((context, _) => Assert.Equal(target, context.Book.FullName, ignoreCase: true));
             Assert.Equal("owned snapshot edits", await ReadMarkerAsync(service, sessionId));
-            var fresh = await DiscoverReviewWorkbookAsync(service, Path.GetFileName(target));
+            var fresh = await DiscoverReviewWorkbookAsync(service, Path.GetFileName(target), identity);
             Assert.Equal(sessionId, fresh.GetProperty("sessionId").GetString());
             Assert.Equal(selection.GetProperty("workbookId").GetString(), fresh.GetProperty("workbookId").GetString());
             Assert.Equal(sessionId, await AttachReviewWorkbookAsync(service, fresh));
