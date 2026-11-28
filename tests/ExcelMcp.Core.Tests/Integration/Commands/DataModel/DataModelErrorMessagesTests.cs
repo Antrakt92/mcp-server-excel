@@ -11,6 +11,14 @@ namespace Sbroenne.ExcelMcp.Core.Tests.Commands.DataModel;
 public sealed class DataModelErrorMessagesTests
 {
     [Fact]
+    public void ExtractProviderName_ReadsTheRealConnectionStringProperty()
+    {
+        const string connection = """Extended Properties="Application Name=Report;Provider=Alias";Provider=MSOLAP.8""";
+
+        Assert.Equal("MSOLAP.8", DataModelAdoDiagnostics.ExtractProviderName(connection));
+    }
+
+    [Fact]
     public void MsolapClassNotRegistered_IncludesProviderDiagnosticsWithoutClaimingProviderIsAbsent()
     {
         var diagnostics = new DataModelAdoDiagnostics

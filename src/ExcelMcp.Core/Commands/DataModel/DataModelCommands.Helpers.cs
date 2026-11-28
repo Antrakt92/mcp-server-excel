@@ -57,13 +57,28 @@ public partial class DataModelCommands
             _ => $"Unknown ({dataTypeValue.ToString(CultureInfo.InvariantCulture)})"
         };
 
-    private static DataModelAdoDiagnostics CollectAdoDiagnostics(ADODB._Connection? adoConnection)
+    private const int AdoProviderClassNotRegistered = unchecked((int)0x80040154);
+
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("ErrorHandling", "EXL002",
+        Justification = "An error reading secondary ADO diagnostics must preserve the original provider exception and its category.")]
+    private static OperationFailureException CreateMissingAdoProviderFailure(ADODB._Connection connection, COMException failure)
     {
-        if (adoConnection == null)
+        string message;
+        try
         {
-            return new DataModelAdoDiagnostics();
+            message = DataModelErrorMessages.MsolapClassNotRegistered(CollectAdoDiagnostics(connection));
+        }
+        catch (COMException diagnosticFailure)
+        {
+            message = DataModelErrorMessages.MsolapClassNotRegistered(null)
+                + $" Provider diagnostics are unavailable (0x{diagnosticFailure.HResult:X8}).";
         }
 
+        return new OperationFailureException(OperationFailureCategory.DependencyUnavailable, message, failure);
+    }
+
+    private static DataModelAdoDiagnostics CollectAdoDiagnostics(ADODB._Connection adoConnection)
+    {
         var connectionString = TryGetAdoConnectionString(adoConnection);
         return new DataModelAdoDiagnostics
         {
