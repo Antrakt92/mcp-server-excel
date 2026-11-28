@@ -2097,32 +2097,152 @@ public sealed class InProcessCliCommandTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task OperationResultWithoutPayload_ReportsInvalidResponse(bool batch)
+    [InlineData("operation-result", false)]
+    [InlineData("operation-result", true)]
+    [InlineData("process-diagnostics", false)]
+    [InlineData("process-diagnostics", true)]
+    public async Task SessionDiagnosticWithoutPayload_ReportsInvalidResponse(string action, bool batch)
     {
         var operationId = Guid.NewGuid();
         var response = new ServiceResponse { Success = true };
         var daemon = new RecordingDaemonConnection(response, new(DaemonConnectionPolicy.RunningState, Running: true));
         var factory = new RecordingClientFactory(response);
         var output = new StringWriter();
+        var lookup = action == "operation-result";
+        var command = $"session.{action}";
+        var batchInput = lookup
+            ? JsonSerializer.Serialize(new { command, sessionId = "target", args = new { operationId } })
+            : JsonSerializer.Serialize(new { command, sessionId = "target" });
+        string[] directArguments = lookup
+            ? ["--quiet", "session", action, "--session", "target", "--operation-id", operationId.ToString()]
+            : ["--quiet", "session", action, "--session", "target"];
         var runtime = CreateRuntime(factory, output, new StringWriter(),
-            $$$"""{"command":"session.operation-result","sessionId":"target","args":{"operationId":"{{{operationId}}}"}}""",
-            daemonConnection: daemon);
+            batchInput, daemonConnection: daemon);
 
-        var exitCode = await Program.RunAsync(batch ? ["--quiet", "batch"] :
-            ["--quiet", "session", "operation-result", "--session", "target", "--operation-id", operationId.ToString()],
-            runtime);
+        var exitCode = await Program.RunAsync(batch ? ["--quiet", "batch"] : directArguments, runtime);
 
         Assert.Equal(1, exitCode);
-        var request = Assert.Single(batch ? factory.Requests : daemon.Requests);
-        Assert.Equal("session.operation-result", request.Command);
+        Assert.Equal(0, factory.ConnectionCount);
+        var request = Assert.Single(daemon.Requests);
+        Assert.Equal(command, request.Command);
         Assert.Equal("target", request.SessionId);
         using var json = JsonDocument.Parse(output.ToString());
         var root = json.RootElement;
         Assert.False(root.GetProperty("success").GetBoolean());
         Assert.Equal("InvalidResponse", root.GetProperty("error").GetProperty("category").GetString());
         Assert.False(root.TryGetProperty("data", out _));
+    }
+
+    [Fact]
+    public async Task DiagnosticOnlyBatch_StoppedDaemon_DoesNotStartAndRetainsEvidence()
+    {
+        var operationId = Guid.NewGuid();
+        var output = new StringWriter();
+        var unavailable = new ServiceResponse
+        {
+            Success = false,
+            ErrorCategory = "ServiceUnavailable",
+            ErrorMessage = "The daemon is stopped."
+        };
+        var daemon = new RecordingDaemonConnection(unavailable, new(DaemonConnectionPolicy.StoppedState, Running: false));
+        var factory = new RecordingClientFactory(
+            new ServiceResponse { Success = true, Result = """{"success":true,"sessions":[]}""" },
+            new ServiceResponse { Success = true, Result = """{"success":true,"state":"unknown"}""" },
+            unavailable);
+        var input = $$$"""
+            {"command":"session.list"}
+            {"command":"session.operation-result","sessionId":"target","args":{"operationId":"{{{operationId}}}"}}
+            {"command":"session.process-diagnostics","sessionId":"target"}
+            """;
+
+        var exit = await Program.RunAsync(["--quiet", "batch"],
+            CreateRuntime(factory, output, new StringWriter(), input, daemonConnection: daemon));
+
+        Assert.Equal(1, exit);
+        Assert.Equal(0, factory.ConnectionCount);
+        Assert.Equal(["session.list", "session.operation-result", "session.process-diagnostics"],
+            daemon.Requests.Select(request => request.Command));
+        var lines = output.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        Assert.Equal(3, lines.Length);
+        using var list = JsonDocument.Parse(lines[0]);
+        using var receipt = JsonDocument.Parse(lines[1]);
+        using var process = JsonDocument.Parse(lines[2]);
+        Assert.Equal("stopped", list.RootElement.GetProperty("data").GetProperty("daemonState").GetString());
+        Assert.Equal("unknown", receipt.RootElement.GetProperty("data").GetProperty("state").GetString());
+        Assert.Contains("original host is stopped", receipt.RootElement.GetProperty("data").GetProperty("message").GetString());
+        Assert.Equal("ServiceUnavailable", process.RootElement.GetProperty("error").GetProperty("category").GetString());
+    }
+
+    [Fact]
+    public async Task DiagnosticBeforeWork_DelaysConnectionAndKeepsOrderedDispatch()
+    {
+        var trace = new List<string>();
+        var output = new StringWriter();
+        var list = new ServiceResponse { Success = true, Result = """{"success":true,"sessions":[],"count":0}""" };
+        var factory = new RecordingClientFactory
+        {
+            Responder = request =>
+            {
+                trace.Add($"connected:{request.Command}");
+                return Task.FromResult(request.Command == "session.list" ? list
+                    : new ServiceResponse { Success = true, Result = """{"success":true}""" });
+            }
+        };
+        var daemon = new RecordingDaemonConnection(list, new(DaemonConnectionPolicy.RunningState, Running: true))
+        {
+            Responder = (request, _) =>
+            {
+                Assert.Equal(0, factory.ConnectionCount);
+                trace.Add($"observed:{request.Command}");
+                return Task.FromResult(list);
+            }
+        };
+        const string input = """
+            {"command":"session.list"}
+            {"command":"range.set-values","sessionId":"target","args":{"sheetName":"Sheet1","rangeAddress":"A1","values":[[1]]}}
+            {"command":"session.list"}
+            """;
+
+        var exit = await Program.RunAsync(["--quiet", "batch"],
+            CreateRuntime(factory, output, new StringWriter(), input, daemonConnection: daemon));
+
+        Assert.Equal(0, exit);
+        Assert.Equal(1, factory.ConnectionCount);
+        Assert.Equal(["observed:session.list", "connected:range.set-values", "connected:session.list"], trace);
+        var lines = output.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        using var before = JsonDocument.Parse(lines[0]);
+        using var after = JsonDocument.Parse(lines[2]);
+        Assert.Equal("running", before.RootElement.GetProperty("data").GetProperty("daemonState").GetString());
+        Assert.Equal("running", after.RootElement.GetProperty("data").GetProperty("daemonState").GetString());
+    }
+
+    [Fact]
+    public async Task CancelledDiagnostic_StopsBatchWithoutConnecting()
+    {
+        using var cancellation = new CancellationTokenSource();
+        var factory = new RecordingClientFactory(new ServiceResponse { Success = true, Result = """{"success":true,"sessions":[]}""" });
+        var daemon = new RecordingDaemonConnection(new ServiceResponse(), new(DaemonConnectionPolicy.RunningState, Running: true))
+        {
+            Responder = (_, token) =>
+            {
+                cancellation.Cancel();
+                return Task.FromCanceled<ServiceResponse>(token);
+            }
+        };
+        var output = new StringWriter();
+        const string input = """
+            {"command":"session.list"}
+            {"command":"range.set-values","sessionId":"target","args":{"sheetName":"Sheet1","rangeAddress":"A1","values":[[1]]}}
+            """;
+
+        var exit = await Program.RunAsync(["--quiet", "batch"],
+            CreateRuntime(factory, output, new StringWriter(), input, daemonConnection: daemon), cancellationToken: cancellation.Token);
+
+        Assert.Equal(1, exit);
+        Assert.Single(daemon.Requests);
+        Assert.Equal(0, factory.ConnectionCount);
+        using var outcome = JsonDocument.Parse(output.ToString());
+        Assert.Equal("Cancelled", outcome.RootElement.GetProperty("error").GetProperty("category").GetString());
     }
 
     [Theory]
@@ -2669,6 +2789,7 @@ public sealed class InProcessCliCommandTests
         : ICliDaemonConnection
     {
         internal List<ServiceRequest> Requests { get; } = [];
+        internal Func<ServiceRequest, CancellationToken, Task<ServiceResponse>>? Responder { get; init; }
 
         public DaemonConnectionPolicy.DaemonObservation Observe(string pipeName) =>
             new(DaemonRunning: failureState.Running, StartupInProgress: false);
@@ -2680,7 +2801,7 @@ public sealed class InProcessCliCommandTests
             TimeSpan timeout)
         {
             Requests.Add(request);
-            return Task.FromResult(response);
+            return Responder?.Invoke(request, cancellationToken) ?? Task.FromResult(response);
         }
 
         public DaemonConnectionPolicy.DaemonFailureState ResolveFailureState(

@@ -1,4 +1,4 @@
-using System.Text.RegularExpressions;
+using System.Data.Common;
 using Sbroenne.ExcelMcp.Core.Utilities;
 
 namespace Sbroenne.ExcelMcp.Core.DataModel;
@@ -28,8 +28,16 @@ internal sealed class DataModelAdoDiagnostics
             return null;
         }
 
-        var match = Regex.Match(connectionString, @"(?:^|;)\s*Provider\s*=\s*([^;]+)", RegexOptions.IgnoreCase);
-        return match.Success ? match.Groups[1].Value.Trim().Trim('"') : null;
+        try
+        {
+            var values = new DbConnectionStringBuilder { ConnectionString = connectionString };
+            return values.TryGetValue("Provider", out var provider) ? provider as string : null;
+        }
+        catch (ArgumentException)
+        {
+            // A malformed connection string provides no reliable provider name.
+            return null;
+        }
     }
 
     /// <summary>

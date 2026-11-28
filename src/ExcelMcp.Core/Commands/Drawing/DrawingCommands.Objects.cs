@@ -95,7 +95,7 @@ public sealed partial class DrawingCommands
         }
 
         ValidateLayoutName(name);
-        ValidateGeometry(width, height);
+        ValidateSingleGeometry(left, top, width, height);
         return batch.Execute((ctx, ct) =>
         {
             Excel.Worksheet? sheet = null;
@@ -144,7 +144,7 @@ public sealed partial class DrawingCommands
         double? lineWeight = null)
     {
         ValidateLayoutName(name);
-        ValidateGeometry(width, height);
+        ValidateSingleGeometry(left, top, width, height);
         ValidateColors(null, fillColor, lineColor);
         ValidateLineWeight(lineWeight);
         return batch.Execute((ctx, ct) =>
@@ -193,7 +193,8 @@ public sealed partial class DrawingCommands
         string? lineColor = null)
     {
         ValidateLayoutName(name);
-        ValidateGeometry(width, height);
+        ValidateSingleGeometry(left, top, width, height);
+        ValidateFontSize(fontSize);
         ValidateColors(fontColor, fillColor, lineColor);
         return batch.Execute((ctx, ct) =>
         {
@@ -239,6 +240,10 @@ public sealed partial class DrawingCommands
         double? lineWeight = null)
     {
         ValidateLayoutName(name);
+        ValidateSingleNumber(beginX, nameof(beginX));
+        ValidateSingleNumber(beginY, nameof(beginY));
+        ValidateSingleNumber(endX, nameof(endX));
+        ValidateSingleNumber(endY, nameof(endY));
         ValidateColors(null, null, lineColor);
         ValidateLineWeight(lineWeight);
         return batch.Execute((ctx, ct) =>
@@ -286,7 +291,11 @@ public sealed partial class DrawingCommands
         string? inputRange = null)
     {
         ValidateLayoutName(name);
-        ValidateGeometry(width, height);
+        int nativeLeft = RoundFormControlPoint(left, nameof(left));
+        int nativeTop = RoundFormControlPoint(top, nameof(top));
+        int nativeWidth = RoundFormControlPoint(width, nameof(width));
+        int nativeHeight = RoundFormControlPoint(height, nameof(height));
+        ValidatePositiveSize(nativeWidth, nativeHeight);
         ValidateFormControlBindings(controlType, linkedCell, inputRange);
         return batch.Execute((ctx, ct) =>
         {
@@ -299,10 +308,10 @@ public sealed partial class DrawingCommands
                 shapes = sheet.Shapes;
                 shape = shapes.AddFormControl(
                     (Excel.XlFormControl)controlType,
-                    Convert.ToInt32(left),
-                    Convert.ToInt32(top),
-                    Convert.ToInt32(width),
-                    Convert.ToInt32(height));
+                    nativeLeft,
+                    nativeTop,
+                    nativeWidth,
+                    nativeHeight);
 
                 return FinishCreatedObject(batch.WorkbookPath, shape, "form control", sheetName, name,
                     "Setting the text and cell links of the new form control",
@@ -341,26 +350,9 @@ public sealed partial class DrawingCommands
         string? linkedCell = null,
         string? inputRange = null)
     {
-        ValidateUpdateNumber(left, nameof(left));
-        ValidateUpdateNumber(top, nameof(top));
-        ValidateUpdateNumber(width, nameof(width));
-        ValidateUpdateNumber(height, nameof(height));
-        ValidateUpdateNumber(rotation, nameof(rotation));
-        ValidateUpdateNumber(lineWeight, nameof(lineWeight));
-        if (fontSize is { } size && !double.IsFinite(size))
-        {
-            throw new ArgumentOutOfRangeException(nameof(fontSize), "Font size must be finite.");
-        }
-
-        if (width.HasValue && (float)width.Value <= 0)
-        {
-            throw new ArgumentOutOfRangeException(nameof(width), "Width must be greater than zero.");
-        }
-
-        if (height.HasValue && (float)height.Value <= 0)
-        {
-            throw new ArgumentOutOfRangeException(nameof(height), "Height must be greater than zero.");
-        }
+        ValidateSingleGeometry(left, top, width, height);
+        ValidateSingleNumber(rotation, nameof(rotation));
+        ValidateFontSize(fontSize);
 
         if (placement.HasValue && placement is < 1 or > 3)
         {
@@ -424,7 +416,7 @@ public sealed partial class DrawingCommands
         });
     }
 
-    private static void ValidateUpdateNumber(double? value, string parameterName)
+    private static void ValidateSingleNumber(double? value, string parameterName)
     {
         if (value is { } number && !float.IsFinite((float)number))
         {
@@ -685,6 +677,7 @@ public sealed partial class DrawingCommands
 
     private static void ValidateLineWeight(double? lineWeight)
     {
+        ValidateSingleNumber(lineWeight, nameof(lineWeight));
         if (lineWeight is < 0)
         {
             throw new ArgumentException("lineWeight must be zero or greater.", nameof(lineWeight));
@@ -1023,7 +1016,35 @@ public sealed partial class DrawingCommands
 
     private static string? NullIfEmpty(string? value) => string.IsNullOrEmpty(value) ? null : value;
 
-    private static void ValidateGeometry(double width, double height)
+    private static void ValidateSingleGeometry(double? left, double? top, double? width, double? height)
+    {
+        ValidateSingleNumber(left, nameof(left));
+        ValidateSingleNumber(top, nameof(top));
+        ValidateSingleNumber(width, nameof(width));
+        ValidateSingleNumber(height, nameof(height));
+        ValidatePositiveSize((float?)width, (float?)height);
+    }
+
+    private static int RoundFormControlPoint(double value, string parameterName)
+    {
+        double rounded = Math.Round(value);
+        if (!double.IsFinite(rounded) || rounded is < int.MinValue or > int.MaxValue)
+        {
+            throw new ArgumentOutOfRangeException(parameterName, "Value must fit a whole-point Forms control coordinate.");
+        }
+
+        return (int)rounded;
+    }
+
+    private static void ValidateFontSize(double? fontSize)
+    {
+        if (fontSize is { } size && !double.IsFinite(size))
+        {
+            throw new ArgumentOutOfRangeException(nameof(fontSize), "Font size must be finite.");
+        }
+    }
+
+    private static void ValidatePositiveSize(double? width, double? height)
     {
         if (width <= 0)
         {

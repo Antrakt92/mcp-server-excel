@@ -132,6 +132,7 @@ public class ServiceRegistryGenerator : IIncrementalGenerator
                 Emit(command, type, true);
         sb.AppendLine("""
                    ["session.operation-result"] = new(true, []),
+                   ["session.process-diagnostics"] = new(true, []),
                    ["service.status"] = new(true, []),
             """);
         sb.AppendLine("""

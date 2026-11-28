@@ -141,7 +141,7 @@ public interface IRangeFormatCommands
 
     /// <summary>
     /// Adds data validation rules to range.
-    /// Invalid type, comparison operator, error style, missing required formulas, and an oversized first formula are rejected before replacing an existing rule.
+    /// Invalid type, comparison operator, error style, missing required formulas, oversized first formulas, and oversized active messages are rejected before replacing an existing rule.
     /// Excel must accept the rule on the first target cell before bulk replacement. Later application errors may leave changes.
     /// </summary>
     /// <param name="sheetName">Name of the worksheet containing the range</param>
@@ -151,12 +151,12 @@ public interface IRangeFormatCommands
     /// <param name="formula1">First validation formula or value, up to 255 characters. Required for 'list' and 'custom'. Comparison rules need at least one formula. Use a worksheet range or defined name for longer dropdown lists, and a defined name to refer to a table column.</param>
     /// <param name="formula2">Second validation formula or value for 'between' and 'notBetween' comparisons. Ignored for other operators and for list and custom validation.</param>
     /// <param name="showInputMessage">Whether to show input message when cell is selected (default: false)</param>
-    /// <param name="inputTitle">Title for the input message popup</param>
-    /// <param name="inputMessage">Text for the input message popup</param>
+    /// <param name="inputTitle">Title for the input message popup, up to 32 characters</param>
+    /// <param name="inputMessage">Text for the input message popup, up to 254 characters</param>
     /// <param name="showErrorAlert">Whether to show error alert on invalid input (default: true)</param>
     /// <param name="errorStyle">Error alert style: 'stop' (prevents entry), 'warning' (allows override), 'information' (allows entry)</param>
-    /// <param name="errorTitle">Title for the error alert popup</param>
-    /// <param name="errorMessage">Text for the error alert popup</param>
+    /// <param name="errorTitle">Title for the error alert popup, up to 32 characters</param>
+    /// <param name="errorMessage">Text for the error alert popup, up to 225 characters</param>
     /// <param name="ignoreBlank">Whether to allow blank cells in validation (default: true)</param>
     /// <param name="showDropdown">Whether to show dropdown arrow for list validation (default: true)</param>
     [ServiceAction("validate-range")]
@@ -247,7 +247,7 @@ public interface IRangeFormatCommands
     /// </summary>
     /// <param name="sheetName">Name of the worksheet</param>
     /// <param name="rangeAddress">Column range to set width (e.g., 'A:A' or 'A1:D100')</param>
-    /// <param name="columnWidth">Width in Excel character-width units, not points. Standard width is approximately 8.43. Range: 0.25-409.</param>
+    /// <param name="columnWidth">Width in Excel character-width units. Standard width is approximately 8.43. Range: 0.25-255.</param>
     [ServiceAction("set-column-width")]
     OperationResult SetColumnWidth(IExcelBatch batch, string sheetName, [RequiredParameter] string rangeAddress, [RequiredParameter] double columnWidth);
 

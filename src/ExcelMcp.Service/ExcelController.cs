@@ -221,6 +221,9 @@ internal sealed partial class ExcelController : IDisposable
         public bool IncludeVbaProject { get; init; }
     }
 
+    internal static bool SelectsWorkbookWithoutSession(string command) =>
+        StartsWorkbookWorker(command) || command == "session.attach";
+
     private static bool StartsWorkbookWorker(string command) =>
         command is "session.open" or "session.create" or "session.test" or "sheet.copy-to-file" or "sheet.move-to-file";
 

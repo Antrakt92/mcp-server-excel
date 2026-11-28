@@ -5,6 +5,70 @@ namespace Sbroenne.ExcelMcp.Service.Tests;
 
 public sealed partial class PersistentServiceRangeValidationTests
 {
+    [Theory]
+    [InlineData("inputTitle", 32)]
+    [InlineData("inputMessage", 254)]
+    [InlineData("errorTitle", 32)]
+    [InlineData("errorMessage", 225)]
+    public async Task ValidateRange_OversizedActiveTextPreservesBothExistingRules(string field, int limit)
+    {
+        var sheet = _fixture.CreateTestSheet(_fixture.BatchToken);
+        SetList("A1", "north,south");
+        SetList("B1", "east,west");
+        var first = _fixture.Send("rangeformat.get-validation", new { sheetName = sheet, rangeAddress = "A1" }).Result;
+        var second = _fixture.Send("rangeformat.get-validation", new { sheetName = sheet, rangeAddress = "B1" }).Result;
+
+        var request = new Dictionary<string, object?>
+        {
+            ["sheetName"] = sheet,
+            ["rangeAddress"] = "A1:B1",
+            ["validationType"] = "whole",
+            ["formula1"] = "1",
+            ["formula2"] = "2",
+            ["showInputMessage"] = true,
+            ["showErrorAlert"] = true,
+            [field] = new string('X', limit + 1)
+        };
+        var failure = await _fixture.SendForFailureAsync("rangeformat.validate-range", request);
+
+        Assert.Equal(first, _fixture.Send("rangeformat.get-validation", new { sheetName = sheet, rangeAddress = "A1" }).Result);
+        Assert.Equal(second, _fixture.Send("rangeformat.get-validation", new { sheetName = sheet, rangeAddress = "B1" }).Result);
+        Assert.Equal("InvalidInput", failure.ErrorCategory);
+        Assert.Contains(field, failure.ErrorMessage, StringComparison.Ordinal);
+
+        void SetList(string address, string choices) => _fixture.Send("rangeformat.validate-range", new
+        {
+            sheetName = sheet,
+            rangeAddress = address,
+            validationType = "list",
+            formula1 = choices
+        });
+    }
+
+    [Fact]
+    public void ValidateRange_IgnoresOversizedTextForDisabledMessages()
+    {
+        var sheetName = _fixture.CreateTestSheet(_fixture.BatchToken);
+        var text = new string('X', 300);
+        _fixture.Send("rangeformat.validate-range", new
+        {
+            sheetName,
+            rangeAddress = "A1",
+            validationType = "list",
+            formula1 = "north,south",
+            showInputMessage = false,
+            inputTitle = text,
+            inputMessage = text,
+            showErrorAlert = false,
+            errorTitle = text,
+            errorMessage = text
+        });
+        var metadata = RequireSuccess(_commands.GetValidation(_fixture.BatchToken, sheetName, "A1"));
+        Assert.True(metadata.HasValidation);
+        Assert.False(metadata.ShowInputMessage);
+        Assert.False(metadata.ShowErrorAlert);
+    }
+
     [Fact]
     public void ValidateRange_OversizedFormula_PreservesExistingRule()
     {

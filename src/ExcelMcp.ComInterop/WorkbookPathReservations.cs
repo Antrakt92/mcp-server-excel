@@ -113,14 +113,16 @@ internal sealed class WorkbookPathReservations<T>(
             var identity = Resolve(key);
             // A background cohort can reuse one scan only for a steady, exact
             // claim. Re-read each reported path; any new owner or file ID must
-            // check every physical claim before publication.
+            // check every physical claim before publication. An exact claim can
+            // also transfer a provisional alias, so recheck such an alias first.
             if (identity.FileKey is not null)
             {
                 if (sweep is not null && previousRevision == _claimRevision
                     && StringComparer.OrdinalIgnoreCase.Equals(key, identity.Path)
                     && _claims.TryGetValue(identity.Path, out var previous)
                     && EqualityComparer<T>.Default.Equals(previous.Owner, value)
-                    && StringComparer.OrdinalIgnoreCase.Equals(previous.FileKey, identity.FileKey))
+                    && StringComparer.OrdinalIgnoreCase.Equals(previous.FileKey, identity.FileKey)
+                    && !Matching(identity).Any(entry => isProvisionalOwner(entry.Value.Owner)))
                     sweep.Revision = _claimRevision;
                 else
                     RefreshClaims(sweep);

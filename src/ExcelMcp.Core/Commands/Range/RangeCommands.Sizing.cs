@@ -18,9 +18,9 @@ public partial class RangeCommands
         string rangeAddress,
         double columnWidth)
     {
-        if (columnWidth < 0.25 || columnWidth > 409)
+        if (!(columnWidth is >= 0.25 and <= 255))
         {
-            throw new ArgumentException("columnWidth must be between 0.25 and 409 points", nameof(columnWidth));
+            throw new ArgumentException("columnWidth must be between 0.25 and 255 Excel character-width units", nameof(columnWidth));
         }
 
         return batch.Execute((ctx, ct) =>
@@ -59,7 +59,7 @@ public partial class RangeCommands
         string rangeAddress,
         double rowHeight)
     {
-        if (rowHeight < 0 || rowHeight > 409)
+        if (!(rowHeight is >= 0 and <= 409))
         {
             throw new ArgumentException("rowHeight must be between 0 and 409 points", nameof(rowHeight));
         }

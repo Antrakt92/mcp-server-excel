@@ -74,21 +74,15 @@ public partial class DataModelCommands
                     throw new InvalidOperationException("No ADOConnection available - cannot execute DAX query");
                 }
 
-                var adoDiagnostics = CollectAdoDiagnostics(adoConnection);
-
                 // Execute the DAX EVALUATE query directly via ADO
                 // Wrap in try-catch to provide helpful error message when MSOLAP is missing
                 try
                 {
                     recordset = adoConnection.Execute(daxQuery, out _, (int)ADODB.ExecuteOptionEnum.adOptionUnspecified);
                 }
-                catch (COMException ex) when (ex.HResult == unchecked((int)0x80040154))
+                catch (COMException ex) when (ex.HResult == AdoProviderClassNotRegistered)
                 {
-                    // REGDB_E_CLASSNOTREG (0x80040154) = "Class not registered"
-                    // This occurs when the specific MSOLAP provider in the ADO connection is not registered.
-                    throw new OperationFailureException(
-                        OperationFailureCategory.DependencyUnavailable,
-                        DataModelErrorMessages.MsolapClassNotRegistered(adoDiagnostics), ex);
+                    throw CreateMissingAdoProviderFailure(adoConnection, ex);
                 }
                 catch (COMException ex)
                 {

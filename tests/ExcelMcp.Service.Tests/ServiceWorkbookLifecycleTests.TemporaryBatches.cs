@@ -315,7 +315,7 @@ public sealed partial class ServiceWorkbookLifecycleTests
             ExcelShutdownService.BeforeSaveHookForTests = null;
             ExcelBatch.BeforeWorkbookOpenHook = null;
             release.Set();
-            await WaitForTemporaryReadyAsync(temporary);
+            await WaitForFixtureExcelReadyAsync(temporary);
             if (failSave)
             {
                 var failedOperation = service.SessionManager.GetOperationStatus(retained)!;
@@ -408,7 +408,7 @@ public sealed partial class ServiceWorkbookLifecycleTests
                 await operation.WaitAsync(TimeSpan.FromSeconds(15));
             if (temporary is not null && temporary.IsExcelProcessAlive())
             {
-                await WaitForTemporaryReadyAsync(temporary);
+                await WaitForFixtureExcelReadyAsync(temporary);
                 if (!service.SessionManager.ActiveSessionIds.Any(id =>
                     ReferenceEquals(service.SessionManager.GetSession(id), temporary)))
                     temporary.Close();
@@ -429,12 +429,12 @@ public sealed partial class ServiceWorkbookLifecycleTests
             ExceptionDispatchInfo.Capture((failure ?? cleanup)!).Throw();
     }
 
-    private static async Task WaitForTemporaryReadyAsync(ExcelBatch batch)
+    private static async Task WaitForFixtureExcelReadyAsync(ExcelBatch batch)
     {
         var timer = Stopwatch.StartNew();
         while (batch.GetRefreshState() != WorkbookRefreshState.Ready)
         {
-            Assert.True(timer.Elapsed < TimeSpan.FromSeconds(15), "Temporary Excel batch did not become ready.");
+            Assert.True(timer.Elapsed < TimeSpan.FromSeconds(15), "Fixture Excel batch did not become ready.");
             await Task.Delay(50);
         }
     }
