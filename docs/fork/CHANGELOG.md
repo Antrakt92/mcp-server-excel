@@ -7,6 +7,7 @@ retains the original project's version numbers and contributor credits.
 
 | Version | Published | Summary |
 | --- | --- | --- |
+| [5.11.1](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.11.1) | 2026-11-28 | Safer workbook edits and clearer session errors |
 | [5.11.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.11.0) | 2026-11-26 | Excel process diagnostics, VBA package comparison, and safer workbook operations |
 | [5.10.2](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.10.2) | 2026-11-25 | Workbook save and close fixes |
 | [5.10.1](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.10.1) | 2026-11-24 | Excel exit diagnostics and safer workbook edits |
@@ -38,6 +39,21 @@ retains the original project's version numbers and contributor credits.
 | [3.0.1](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v3.0.1) | 2026-10-29 | Named-range and chart fixes, idle-resource repair, dependency updates |
 | [3.0.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v3.0.0) | 2026-10-29 | Audit sessions, bounded reads, guarded VBA and CLI migration |
 | [2.5.4](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v2.5.4) | 2026-10-25 | First stable fork: process lifetime and portable packages |
+
+## 5.11.1 — 2026-11-28
+
+### Workbook editing
+
+- Drawing updates reject invalid coordinates and sizes before changing a shape. Creation also checks values against Excel's native numeric limits. Reading a protected group still returns geometry when an empty shape doesn't expose text. ([#143](https://github.com/Antrakt92/mcp-server-excel/pull/143), [#144](https://github.com/Antrakt92/mcp-server-excel/pull/144), [#145](https://github.com/Antrakt92/mcp-server-excel/pull/145))
+- Column widths are checked against Excel's 255-character limit. Oversized validation titles and messages are rejected before replacing existing rules. ([#145](https://github.com/Antrakt92/mcp-server-excel/pull/145))
+- Save As checks the workbook's final path even if Excel fails to restore alerts. Pending path transfers recheck which workbook owns the destination. ([#145](https://github.com/Antrakt92/mcp-server-excel/pull/145))
+
+### CLI and Data Model
+
+- Batch diagnostics can inspect a stopped daemon without starting one. Open and attach no longer inherit the previous workbook's session ID. If recording completion fails after a workbook opens, the error keeps the newly assigned ID. ([#145](https://github.com/Antrakt92/mcp-server-excel/pull/145))
+- DAX and DMV report missing providers consistently and retain the original COM error. Successful queries no longer read the ADO connection string for diagnostics. ([#145](https://github.com/Antrakt92/mcp-server-excel/pull/145))
+
+Dependencies are unchanged from 5.11.0. The upstream base remains 2.6.13.
 
 ## 5.11.0 — 2026-11-26
 
