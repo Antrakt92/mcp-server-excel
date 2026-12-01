@@ -7,6 +7,7 @@ retains the original project's version numbers and contributor credits.
 
 | Version | Published | Summary |
 | --- | --- | --- |
+| [5.11.2](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.11.2) | 2026-12-01 | VBA macro options, filtered range copy, and dependency updates |
 | [5.11.1](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.11.1) | 2026-11-28 | Safer workbook edits and clearer session errors |
 | [5.11.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.11.0) | 2026-11-26 | Excel process diagnostics, VBA package comparison, and safer workbook operations |
 | [5.10.2](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.10.2) | 2026-11-25 | Workbook save and close fixes |
@@ -39,6 +40,18 @@ retains the original project's version numbers and contributor credits.
 | [3.0.1](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v3.0.1) | 2026-10-29 | Named-range and chart fixes, idle-resource repair, dependency updates |
 | [3.0.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v3.0.0) | 2026-10-29 | Audit sessions, bounded reads, guarded VBA and CLI migration |
 | [2.5.4](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v2.5.4) | 2026-10-25 | First stable fork: process lifetime and portable packages |
+
+## 5.11.2 — 2026-12-01
+
+### Workbook editing
+
+- Editing a VBA procedure body in place preserves the macro's assigned keyboard shortcut and description. If the edit requires Excel to reinsert the procedure, the result tells you to verify its macro options after saving. Password verification also explains how to check the saved VBA viewing lock after editing. ([#147](https://github.com/Antrakt92/mcp-server-excel/pull/147))
+- `range.copy` stops before pasting when an active source filter and hidden rows or columns could cause Excel to shift cells. Fully visible source ranges can still be copied with a filter active. ([#148](https://github.com/Antrakt92/mcp-server-excel/pull/148))
+
+### Dependencies
+
+- VS Code extension packaging uses `minimatch` 11.0.10, up from 11.0.4. Both demo video toolchains use `ws` 8.23.1, up from 8.22.1. These updates address published advisories in the build toolchains. ([minimatch advisory](https://github.com/advisories/GHSA-cf2h-pxjq-68xw), [ws advisory](https://github.com/advisories/GHSA-37g9-w4hg-h9qr))
+- Updated the VS Code extension's Node type definitions to 26.6.11 and Oxlint to 1.96.0. The Python evaluation harness now uses OpenTelemetry API 1.45.3 and tomlkit 0.15.3. The Windows MCP and CLI runtime dependencies and upstream base (2.6.13) are unchanged. ([#149](https://github.com/Antrakt92/mcp-server-excel/pull/149))
 
 ## 5.11.1 — 2026-11-28
 
