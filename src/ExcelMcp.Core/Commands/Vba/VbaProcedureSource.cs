@@ -122,6 +122,36 @@ internal static class VbaProcedureSource
         throw new ArgumentException("The existing procedure has no supported matching End statement; no source was changed.", nameof(bodySource));
     }
 
+    internal static (int DeclarationLines, int DeleteCount, string? InsertText)? PlanBodyEdit(
+        string currentProcedure, int procedureLineCount, string replacement)
+    {
+        var current = currentProcedure.Split("\r\n", StringSplitOptions.None).AsSpan(0, procedureLineCount);
+        string[] updated = replacement.Split("\r\n", StringSplitOptions.None);
+        int declarationLines = 1;
+        while (declarationLines < current.Length - 1 &&
+            HasLineContinuation(RemoveComment(current[declarationLines - 1]).TrimEnd()))
+        {
+            declarationLines++;
+        }
+
+        if (updated.Length < declarationLines + 1 ||
+            !current[..declarationLines].SequenceEqual(updated.AsSpan(0, declarationLines)) ||
+            current[^1] != updated[^1])
+        {
+            return null;
+        }
+
+        var oldBody = current[declarationLines..^1];
+        var newBody = updated.AsSpan(declarationLines, updated.Length - declarationLines - 1);
+        if (oldBody.SequenceEqual(newBody))
+            return (declarationLines, 0, null);
+
+        // An empty string is ambiguous to InsertLines, so retain the existing full
+        // replacement path when the new body consists of one empty physical line.
+        string? text = newBody.IsEmpty ? null : string.Join("\r\n", newBody.ToArray());
+        return text == string.Empty ? null : (declarationLines, oldBody.Length, text);
+    }
+
     public static string NormalizeKind(string kind)
     {
         string normalized = string.Join(' ', kind.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));

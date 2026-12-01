@@ -174,11 +174,23 @@ public partial class VbaCommands
                 string bodySource = ReadLines(codeModule, procedure.BodyStartLine,
                     procedure.LineCount - (procedure.BodyStartLine - procedure.StartLine));
                 int bodyLineCount = VbaProcedureSource.GetBodyLineCount(bodySource, procedure.Kind);
+                var bodyEdit = VbaProcedureSource.PlanBodyEdit(bodySource, bodyLineCount, vbaCode);
+                int editStartLine = procedure.BodyStartLine + (bodyEdit?.DeclarationLines ?? 0);
+                int deleteCount = bodyEdit?.DeleteCount ?? bodyLineCount;
+                string? insertText = bodyEdit.HasValue ? bodyEdit.Value.InsertText : vbaCode;
                 VbaProcedureInfo? updatedProcedure = null;
                 string storedSource = string.Empty;
                 VbaProcedureSource.Replace(moduleName, vbaCode,
-                    () => codeModule.DeleteLines(procedure.BodyStartLine, bodyLineCount),
-                    source => codeModule.InsertLines(procedure.BodyStartLine, source),
+                    () =>
+                    {
+                        if (deleteCount > 0)
+                            codeModule.DeleteLines(editStartLine, deleteCount);
+                    },
+                    _ =>
+                    {
+                        if (insertText is not null)
+                            codeModule.InsertLines(editStartLine, insertText);
+                    },
                     () =>
                     {
                         updatedProcedure = FindProcedure(codeModule, procedureName, procedureKind, requireKind: true, cancellationToken: ct);
@@ -192,7 +204,9 @@ public partial class VbaCommands
                     Success = true,
                     FilePath = batch.WorkbookPath,
                     Action = "replace-procedure",
-                    Message = "The procedure source was replaced and read back. This does not confirm that it compiles or runs correctly.",
+                    Message = "The procedure source was read back. This does not confirm that it compiles or runs correctly." +
+                        (bodyEdit.HasValue ? "" :
+                            " The procedure was reinserted. Check any assigned shortcut and other macro options after saving."),
                     ProcedureName = updatedProcedure!.Name,
                     ProcedureKind = updatedProcedure.Kind,
                     SourceHash = VbaProcedureSource.ComputeHash(storedSource),

@@ -49,6 +49,9 @@ public partial class VbaCommands
                 Success = true,
                 FilePath = batch.WorkbookPath,
                 Action = verifyOnly ? "verify-password" : "unlock-project",
+                Message = native.State.AccessUnlocked is true
+                    ? "Excel opened VBA project access for this session. To confirm the viewing lock after editing, apply protect-project before saving, then check vba.status after a fresh reopen."
+                    : null,
                 ProjectName = native.ProjectName,
                 ProtectionBefore = native.ProtectionBefore,
                 ProtectionAfter = native.ProtectionAfter,
