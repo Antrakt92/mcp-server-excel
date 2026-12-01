@@ -88,7 +88,11 @@ JSON serializer, and keep passwords out of arguments, files and logs.
 `protect-project` configures the viewing lock on an accessible project. To
 establish persisted locking, explicitly save, close and freshly reopen when
 authorized, then inspect `vba.status` for `Locked`. Unlocking an editor session
-does not prove that the saved protection settings changed. See
+does not verify how Excel will serialize protection after a later edit and save.
+When the saved viewing lock is a requirement, apply `protect-project` before
+saving the edited project and verify `Locked` after a fresh reopen. A byte change
+in package comparison's protection metadata cannot establish the viewing lock
+on its own. See
 [project protection and authentication](../features/AUTOMATION-ADVANCED.md#project-password-protection)
 for result and cleanup details.
 

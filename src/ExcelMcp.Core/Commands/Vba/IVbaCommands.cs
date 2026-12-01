@@ -129,7 +129,7 @@ public interface IVbaCommands
         [RequiredParameter] string expectedSourceHash, [RequiredParameter][FileOrValue] string vbaCode);
 
     /// <summary>
-    /// Replaces one VBA procedure only if its source has not changed since it was read, preserving surrounding comments and blank lines.
+    /// Replaces one VBA procedure only if its source has not changed since it was read, preserving surrounding comments and blank lines. If the procedure is reinserted, the response advises checking its assigned shortcut and other macro options.
     /// </summary>
     /// <param name="moduleName">Name of the VBA module</param>
     /// <param name="procedureName">Name of the procedure to replace</param>

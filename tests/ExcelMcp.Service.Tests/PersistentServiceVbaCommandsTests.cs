@@ -334,6 +334,64 @@ End Sub";
     }
 
     [Fact]
+    public async Task ScriptCommands_ReplaceProcedure_PreservesSavedMacroOptions()
+    {
+        const string moduleName = "ProcedureMacroOptions";
+        const string procedure = "ShortcutTarget";
+        const string description = "Synthetic macro description";
+        const string original = "Public Sub ShortcutTarget()\n    Debug.Print 1\nEnd Sub";
+        const string replacement = "Public Sub ShortcutTarget()\n    Debug.Print 2\n    Debug.Print 3\nEnd Sub";
+
+        var batch = _fixture.BatchToken;
+        Import(batch, moduleName, original);
+        _fixture.ExecuteRawVerification((ctx, _) =>
+            ctx.App.MacroOptions(Macro: $"'{ctx.Book.Name}'!{moduleName}.{procedure}",
+                Description: description, HasShortcutKey: true, ShortcutKey: "D", Category: 12));
+        await _fixture.SaveAndReopenAsync();
+
+        var fixtureDirectory = Path.GetDirectoryName(_fixture.WorkbookPath);
+        var before = ReadMacroOptions(Path.Join(fixtureDirectory, "macro-options-before.bas"));
+        Assert.Contains(before, line => line.Contains("VB_ProcData.VB_Invoke_Func", StringComparison.Ordinal));
+        Assert.Contains(before, line => line.Contains(description, StringComparison.Ordinal));
+
+        batch = _fixture.BatchToken;
+        var read = RequireSuccess(_scriptCommands.Read(batch, moduleName, procedure, "Sub", null, null));
+        var edit = RequireSuccess(_scriptCommands.ReplaceProcedure(batch, moduleName, procedure, "Sub", read.SourceHash!, replacement));
+        Assert.DoesNotContain("reinserted", edit.Message, StringComparison.OrdinalIgnoreCase);
+        await _fixture.SaveAndReopenAsync();
+
+        var after = ReadMacroOptions(Path.Join(fixtureDirectory, "macro-options-after.bas"));
+        Assert.Equal(before, after);
+        var reopened = RequireSuccess(_scriptCommands.Read(_fixture.BatchToken, moduleName, procedure, "Sub", null, null));
+        AssertStoredCode(replacement, reopened.Code);
+
+        string[] ReadMacroOptions(string path)
+        {
+            _fixture.ExecuteRawVerification((ctx, _) =>
+            {
+                Vbe.VBProject? project = null;
+                Vbe.VBComponents? components = null;
+                Vbe.VBComponent? component = null;
+                try
+                {
+                    project = ctx.Book.VBProject;
+                    components = project.VBComponents;
+                    component = components.Item(moduleName);
+                    component.Export(path);
+                }
+                finally
+                {
+                    ComUtilities.Release(ref component);
+                    ComUtilities.Release(ref components);
+                    ComUtilities.Release(ref project);
+                }
+            });
+            return File.ReadLines(path).Where(line =>
+                line.StartsWith($"Attribute {procedure}.", StringComparison.OrdinalIgnoreCase)).ToArray();
+        }
+    }
+
+    [Fact]
     public void ScriptCommands_ReplaceProcedure_PreservesLeadingCommentsAndTrailingWhitespace()
     {
         const string moduleName = "CommentedProcedureModule";
@@ -377,6 +435,7 @@ End Sub";
 
         var replaced = RequireSuccess(_scriptCommands.ReplaceProcedure(
             batch, moduleName, "Target", "Sub", target.SourceHash!, replacement));
+        Assert.Contains("Check any assigned shortcut", replaced.Message, StringComparison.Ordinal);
 
         var after = RequireSuccess(_scriptCommands.View(batch, moduleName));
         Assert.Equal(expected, after.Code);
