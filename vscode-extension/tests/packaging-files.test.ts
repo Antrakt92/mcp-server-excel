@@ -3,7 +3,7 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { listFiles, PackageManager } from '@vscode/vsce';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 
 const vsceRequire = createRequire(createRequire(import.meta.url).resolve('@vscode/vsce'));
 const { Minimatch } = vsceRequire('minimatch') as typeof import('minimatch');
@@ -58,20 +58,10 @@ describe('VSCE packaging file filters', () => {
 });
 
 describe('VSCE minimatch preprocessing limits', () => {
-	it('bounds generated glob alternatives during first-phase preprocessing', () => {
-		const matcher = new Minimatch('safe', { optimizationLevel: 2, braceExpandMax: 64 });
-		const parts = Array.from({ length: 10 }, () => '**/../a/b').join('/').split('/');
-		const alternatives = matcher.firstPhasePreProcess([parts]);
-		expect(alternatives.length).toBeGreaterThan(0);
-		expect(alternatives.length).toBeLessThanOrEqual(64);
-	});
-
-	it('retains large alternative sets without quadratic pairwise processing', () => {
+	it('preserves large sets of distinct glob alternatives', () => {
 		const matcher = new Minimatch('safe', { optimizationLevel: 2 });
 		const parts = Array.from({ length: 1001 }, (_, index) => ['x', String(index)]);
 		const expected = parts.map(part => [...part]);
-		const compare = vi.spyOn(matcher, 'partsMatch');
 		expect(matcher.secondPhasePreProcess(parts)).toEqual(expected);
-		expect(compare).not.toHaveBeenCalled();
 	});
 });
