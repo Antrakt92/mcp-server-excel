@@ -287,8 +287,10 @@ public interface IRangeCommands
     /// Formats/validation preserve content; formats also transfer number formats,
     /// protection, and applicable conditional rules. Formula paste includes constants
     /// and blanks. All kinds require unmerged rectangles and validated destination
-    /// geometry, including transpose. Uses Excel's clipboard and clears the owned
-    /// application's copy mode on exit. No rollback; saving remains explicit.
+    /// geometry, including transpose. When the source worksheet is filtered, a source
+    /// rectangle containing hidden rows or columns is rejected before writing.
+    /// Uses Excel's clipboard and clears the owned application's copy mode on exit.
+    /// No rollback; saving remains explicit.
     /// </summary>
     /// <param name="batch">Excel batch session</param>
     /// <param name="sourceSheet">Source worksheet name for copy operations</param>

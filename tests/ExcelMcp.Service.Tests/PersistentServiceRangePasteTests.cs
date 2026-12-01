@@ -16,6 +16,125 @@ public sealed class PersistentServiceRangePasteTests(
     PersistentServiceWorkbookTestBase(fixture),
     IClassFixture<PersistentServiceWorkbookFixture>
 {
+    [Theory]
+    [InlineData("all", true, true, false)]
+    [InlineData("values", true, true, false)]
+    [InlineData("formulas", true, true, false)]
+    [InlineData("formats", true, true, false)]
+    [InlineData("validation", true, true, false)]
+    [InlineData("all", true, false, false)]
+    [InlineData("all", false, true, false)]
+    [InlineData("all", false, false, false)]
+    [InlineData("all", true, false, true)]
+    public async Task Copy_FilteredRectangle_RejectsHiddenDimensionsBeforeWriting(
+        string pasteKind, bool filter, bool hideColumns, bool visibleRowsOnly)
+    {
+        var batch = _fixture.BatchToken;
+        var source = _fixture.CreateTestSheet(batch);
+        var target = _fixture.CreateTestSheet(batch);
+        RequireSuccess(_commands.SetValues(batch, source, "A1:D4",
+            [["Key", "Second", "Third", "Fourth"], ["drop", "B2", "C2", "D2"],
+             ["keep", "B3", "C3", "D3"], ["keep", "B4", "C4", null]]));
+        RequireSuccess(_commands.SetFormulas(batch, source, "D4", [["=A4"]]));
+        var reject = filter && !visibleRowsOnly;
+        if (reject)
+        {
+            RequireSuccess(_commands.SetValues(batch, target, "F2", [["sentinel"]]));
+            RequireSuccess(_commands.SetFormulas(batch, target, "F4", [["=7"]]));
+        }
+        var before = RequireSuccess(_commands.GetFormulas(batch, target, "F2:I5"));
+
+        _fixture.ExecuteRawVerification((context, _) =>
+        {
+            Excel.Worksheet? worksheet = null;
+            Excel.Range? data = null;
+            Excel.Range? selection = null;
+            Excel.Range? columns = null;
+            try
+            {
+                worksheet = ComUtilities.FindSheet(context.Book, source);
+                Assert.NotNull(worksheet);
+                data = worksheet.Range["A1:D4"];
+                selection = worksheet.Range["B1:C1"];
+                columns = selection.EntireColumn;
+                if (hideColumns)
+                    columns.Hidden = true;
+                if (filter)
+                    data.AutoFilter(1, "keep");
+                Assert.Equal(hideColumns, (object)columns.Hidden is true);
+                Assert.Equal(filter, worksheet.FilterMode);
+            }
+            finally
+            {
+                ComUtilities.Release(ref columns);
+                ComUtilities.Release(ref selection);
+                ComUtilities.Release(ref data);
+                ComUtilities.Release(ref worksheet);
+            }
+        });
+
+        var request = new
+        {
+            sourceSheet = source,
+            sourceRange = visibleRowsOnly ? "A3:D4" : "A1:D4",
+            targetSheet = target,
+            targetRange = "F2",
+            pasteKind,
+            overwritePolicy = "allow"
+        };
+        if (reject)
+        {
+            AssertSourceFilter();
+            var failure = await _fixture.SendForFailureAsync("range.copy", request);
+            Assert.Equal("Conflict", failure.ErrorCategory);
+            Assert.Contains("No write was attempted", failure.ErrorMessage, StringComparison.Ordinal);
+            var after = RequireSuccess(_commands.GetFormulas(batch, target, "F2:I5"));
+            Assert.Equal(JsonSerializer.Serialize(before.Values), JsonSerializer.Serialize(after.Values));
+            Assert.Equal(JsonSerializer.Serialize(before.Formulas), JsonSerializer.Serialize(after.Formulas));
+            AssertSourceFilter();
+            AssertClipboardReleased();
+            return;
+        }
+
+        var result = _fixture.Send("range.copy", request);
+        using var copy = JsonDocument.Parse(result.Result!);
+        if (visibleRowsOnly)
+        {
+            Assert.Equal("$F$2:$I$3", copy.RootElement.GetProperty("destinationAddress").GetString());
+            var visible = RequireSuccess(_commands.GetFormulas(batch, target, "F2:I3"));
+            Assert.Equal(new object?[] { "keep", "B3", "C3", "D3" }, visible.Values[0]);
+            Assert.Equal(new object?[] { "keep", "B4", "C4", "keep" }, visible.Values[1]);
+            Assert.Equal("=F3", visible.Formulas[1][3]);
+            _fixture.Send("range.copy", request with { sourceRange = "A3", targetRange = "K2" });
+            var hiddenCell = await _fixture.SendForFailureAsync("range.copy",
+                request with { sourceRange = "A2", targetRange = "K3" });
+            Assert.Equal("Conflict", hiddenCell.ErrorCategory);
+            var adjacent = RequireSuccess(_commands.GetValues(batch, target, "K2:K3"));
+            Assert.Equal("keep", adjacent.Values[0][0]);
+            Assert.Null(adjacent.Values[1][0]);
+            AssertClipboardReleased();
+            return;
+        }
+        Assert.Equal("$F$2:$I$5", copy.RootElement.GetProperty("destinationAddress").GetString());
+        var readback = RequireSuccess(_commands.GetFormulas(batch, target, "F2:I5"));
+        Assert.Equal(new object?[] { "Key", "Second", "Third", "Fourth" }, readback.Values[0]);
+        Assert.Equal(new object?[] { "drop", "B2", "C2", "D2" }, readback.Values[1]);
+        Assert.Equal(new object?[] { "keep", "B3", "C3", "D3" }, readback.Values[2]);
+        Assert.Equal(new object?[] { "keep", "B4", "C4", "keep" }, readback.Values[3]);
+        if (pasteKind != "values")
+            Assert.Equal("=F5", readback.Formulas[3][3]);
+        AssertClipboardReleased();
+
+        void AssertSourceFilter()
+        {
+            var visibility = _fixture.Send("rangeformat.get-visibility",
+                new { sheetName = source, rangeAddress = "A1:D4", axis = "rows" });
+            using var state = JsonDocument.Parse(visibility.Result!);
+            Assert.True(state.RootElement.GetProperty("sheetFilterMode").GetBoolean());
+            Assert.True(state.RootElement.GetProperty("items")[1].GetProperty("hidden").GetBoolean());
+        }
+    }
+
     [Fact]
     public void Copy_FormatsPreserveOccupiedValuesAndFormulasAcrossSheets()
     {

@@ -704,6 +704,7 @@ public partial class RangeCommands
                 srcRange = RangeHelpers.ResolveRange(ctx.Book, sourceSheet, sourceRange);
                 tgtRange = RangeHelpers.ResolveRange(ctx.Book, targetSheet, targetRange);
                 destination = ResolveCopyDestination(srcRange!, tgtRange!, transpose);
+                EnsureFilteredCopyPreservesGeometry(srcRange!);
                 result.SourceAddress = srcRange!.Address;
                 result.DestinationAddress = destination.Address;
                 if (pasteKind is PasteKind.All or PasteKind.Values or PasteKind.Formulas
@@ -780,6 +781,57 @@ public partial class RangeCommands
             result.Success = true;
             return result;
         });
+    }
+
+    private static void EnsureFilteredCopyPreservesGeometry(Excel.Range source)
+    {
+        Excel.Worksheet? sheet = null;
+        Excel.Range? rows = null;
+        Excel.Range? columns = null;
+        Excel.Range? visible = null;
+        Excel.Areas? areas = null;
+        try
+        {
+            sheet = source.Worksheet;
+            if (!sheet.FilterMode)
+                return;
+
+            // SpecialCells expands a one-cell scope. Check its two dimensions directly.
+            if (Convert.ToInt64((object)source.CountLarge, CultureInfo.InvariantCulture) == 1)
+            {
+                rows = source.EntireRow;
+                columns = source.EntireColumn;
+                if ((object?)rows.Hidden is false && (object?)columns.Hidden is false)
+                    return;
+            }
+            else
+            {
+                try
+                {
+                    visible = source.SpecialCells(Excel.XlCellType.xlCellTypeVisible);
+                }
+                catch (COMException ex) when (ex.HResult == unchecked((int)0x800A03EC))
+                {
+                    throw new OperationFailureException(OperationFailureCategory.Conflict,
+                        "Excel could not confirm a fully visible source rectangle while the worksheet is filtered. No write was attempted.", ex);
+                }
+                areas = visible.Areas;
+                if (areas.Count == 1 && string.Equals(visible.Address, source.Address, StringComparison.Ordinal))
+                    return;
+            }
+
+            throw new OperationFailureException(OperationFailureCategory.Conflict,
+                "Excel can omit hidden rows or columns when copying from a filtered sheet. " +
+                "Select a fully visible source rectangle or adjust the filter before copying. No write was attempted.");
+        }
+        finally
+        {
+            ComUtilities.Release(ref areas);
+            ComUtilities.Release(ref visible);
+            ComUtilities.Release(ref columns);
+            ComUtilities.Release(ref rows);
+            ComUtilities.Release(ref sheet);
+        }
     }
 
     /// <summary>
