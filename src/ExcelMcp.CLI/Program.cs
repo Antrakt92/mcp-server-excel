@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Text;
 using Sbroenne.ExcelMcp.Service;
 using Sbroenne.ExcelMcp.CLI.Commands;
 using Sbroenne.ExcelMcp.CLI.Generated;
@@ -23,6 +24,12 @@ internal sealed class Program
         var command = args.FirstOrDefault(arg => !QuietFlags.Contains(arg, StringComparer.OrdinalIgnoreCase));
         if (!string.Equals(command, "batch", StringComparison.OrdinalIgnoreCase))
             return await RunEntryPointAsync(args);
+
+        // Decode the pipe before the runtime captures Console.In, without changing the console code page.
+        if (Console.IsInputRedirected)
+            Console.SetIn(new StreamReader(Console.OpenStandardInput(),
+                new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true),
+                detectEncodingFromByteOrderMarks: false, leaveOpen: true));
 
         using var cancellation = new CancellationTokenSource();
         var signalGate = new object();

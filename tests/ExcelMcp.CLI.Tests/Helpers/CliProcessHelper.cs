@@ -192,7 +192,8 @@ internal static class CliProcessHelper
         ProcessStartInfo startInfo,
         string commandLabel,
         int timeoutMs,
-        Dictionary<string, string>? environmentVariables)
+        Dictionary<string, string>? environmentVariables,
+        string? standardInput = null)
     {
         using var process = new Process { StartInfo = startInfo };
         process.Start();
@@ -203,6 +204,11 @@ internal static class CliProcessHelper
         using var timeoutCts = new CancellationTokenSource(timeoutMs);
         try
         {
+            if (standardInput is not null)
+            {
+                await process.StandardInput.WriteAsync(standardInput.AsMemory(), timeoutCts.Token);
+                process.StandardInput.Close();
+            }
             await process.WaitForExitAsync(timeoutCts.Token);
         }
         catch (OperationCanceledException)

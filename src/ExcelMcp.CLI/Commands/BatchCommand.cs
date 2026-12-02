@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Sbroenne.ExcelMcp.CLI.Infrastructure;
@@ -50,6 +51,10 @@ internal sealed class BatchCommand : AsyncCommand<BatchCommand.Settings>
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             return ReportCancellation();
+        }
+        catch (DecoderFallbackException)
+        {
+            return CliErrorOutput.WriteError($"Batch input must be UTF-8. {BatchHelp.InputHint}", "InvalidInput");
         }
         catch (JsonException ex)
         {

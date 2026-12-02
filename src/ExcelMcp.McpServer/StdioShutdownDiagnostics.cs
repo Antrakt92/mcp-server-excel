@@ -24,10 +24,13 @@ internal sealed class StdioShutdownDiagnostics(bool enabled)
 
     internal async Task<bool> ReportAsync(Func<TextWriter> openStderr, int exitCode)
     {
-        if (!enabled)
+        if (!enabled && exitCode == 0)
             return false;
 
-        string reason = (StdioStopReason)Volatile.Read(ref _reason) switch
+        StdioStopReason observedReason = enabled
+            ? (StdioStopReason)Volatile.Read(ref _reason)
+            : StdioStopReason.HostFailure;
+        string reason = observedReason switch
         {
             StdioStopReason.StdinEof => "stdin_eof",
             StdioStopReason.StdinFailure => "stdin_failure",
