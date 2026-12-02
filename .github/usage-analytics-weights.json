@@ -590,6 +590,7 @@
         "list": "light",
         "protect-project": "medium",
         "read": "light",
+        "rename-component": "medium",
         "replace-module": "medium",
         "replace-procedure": "medium",
         "references": "light",

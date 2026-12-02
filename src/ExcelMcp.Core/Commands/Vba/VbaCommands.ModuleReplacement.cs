@@ -65,10 +65,10 @@ public partial class VbaCommands
         });
     }
 
-    private static void ValidateModuleName(string moduleName)
+    private static void ValidateModuleName(string moduleName, string parameterName = "moduleName")
     {
         if (string.IsNullOrWhiteSpace(moduleName) || moduleName.Length > 31 ||
             !Regex.IsMatch(moduleName, @"^[\p{L}][\p{L}\p{Nd}_]*$", RegexOptions.CultureInvariant))
-            throw new ArgumentException("moduleName must be a VBA component identifier of at most 31 characters.", nameof(moduleName));
+            throw new ArgumentException($"{parameterName} must be a VBA component identifier of at most 31 characters.", parameterName);
     }
 }

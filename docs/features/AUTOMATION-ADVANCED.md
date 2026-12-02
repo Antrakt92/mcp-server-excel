@@ -10,10 +10,11 @@ summaries below focus on capabilities and their important requirements.
 
 ---
 
-## VBA Macros (16 operations)
+## VBA Macros (17 operations)
 
 - **Inspect code:** List procedures with their kinds and line numbers, read a selected procedure or up to 500 lines, or view the full module.
 - **Maintain code:** Import standard modules, update whole modules, replace one procedure only when its source has not changed, or remove components.
+- **Rename components:** Change a standard module name or worksheet CodeName in place, with verified identity readback.
 - **Run procedures:** Execute existing VBA procedures with supported parameters.
 - **Typed invocation:** Invoke with typed scalar arguments and read scalar or rectangular-array function results.
 - **Guarded module replacement:** Replace source only when its current fingerprint matches; failures retain observed partial state.

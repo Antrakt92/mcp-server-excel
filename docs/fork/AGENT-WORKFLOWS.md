@@ -96,6 +96,19 @@ on its own. See
 [project protection and authentication](../features/AUTOMATION-ADVANCED.md#project-password-protection)
 for result and cleanup details.
 
+## Rename a VBA component
+
+Use MCP `vba` with action `rename-component`, `module_name` and `new_name`.
+In CLI use `vba rename-component --module-name <current> --new-name <new>`.
+Use an owned, writable workbook and an accessible VBA project in Design mode.
+For a worksheet, pass its CodeName. The returned `worksheetCodeName` and
+`worksheetName` identify the observed CodeName and visible tab.
+
+Review callers and controls before renaming. A source search for the old
+name followed by a period can find qualified references to check. The rename
+does not rewrite references, compile, or save the workbook. Inspect the result
+and save explicitly when ready.
+
 ## VBA source and function results
 
 Read a module with `vba_read` action `view` before a full replacement. Pass its
@@ -113,8 +126,10 @@ fingerprint before retrying.
 Use absolute Windows input file paths in MCP, including in batch entries.
 The CLI resolves relative input file paths against its working directory.
 
-A stale fingerprint refuses the edit before deletion. Successful edits read
-back the actual stored source. A failed edit reports its phase, observed module
+A stale fingerprint refuses the edit before deletion. When editing several
+components, read each fingerprint immediately before writing that component.
+The VBA editor can change identifier casing in nearby modules after an edit.
+Successful edits read back the stored source. A failed edit reports its phase, observed module
 identity, fingerprint and line count when available, plus independent read-back
 errors. It does not automatically remove a created module or restore old code.
 Inspect that state before explicitly authorizing a recovery replacement.

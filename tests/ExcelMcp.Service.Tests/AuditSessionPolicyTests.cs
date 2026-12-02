@@ -60,6 +60,7 @@ public sealed class AuditSessionPolicyTests
     [InlineData("vba.verify-password")]
     [InlineData("vba.replace-module")]
     [InlineData("vba.update")]
+    [InlineData("vba.rename-component")]
     [InlineData("workbook.save-as")]
     [InlineData("session.save")]
     [InlineData("session.enable-editing")]

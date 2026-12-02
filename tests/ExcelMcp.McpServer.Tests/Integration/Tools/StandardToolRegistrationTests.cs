@@ -189,6 +189,7 @@ public sealed class StandardToolRegistrationTests(ITestOutputHelper output)
     [InlineData("vba", "references", true)]
     [InlineData("vba", "status", true)]
     [InlineData("vba", "replace-procedure", false)]
+    [InlineData("vba", "rename-component", false)]
     public async Task Discovery_InspectionActionsUseAccurateEndpoints(string toolName, string action, bool readOnly)
     {
         var tools = await Client!.ListToolsAsync(cancellationToken: TestCancellationToken);
