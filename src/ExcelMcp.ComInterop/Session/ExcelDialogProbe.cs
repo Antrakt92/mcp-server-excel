@@ -18,7 +18,7 @@ internal static class ExcelDialogProbe
     }
 
     internal readonly record struct WindowSnapshot(
-        nint Handle, nint Owner, int ProcessId, bool Visible, bool Enabled, string ClassName, string Title = "");
+        nint Handle, nint Owner, int ProcessId, bool Visible, bool Enabled, string ClassName);
 
     internal static WorkbookRefreshState Read(
         ExcelProcessIdentity? identity, ILogger logger, bool includeEnabledOwnerOfficeDialog = false) =>

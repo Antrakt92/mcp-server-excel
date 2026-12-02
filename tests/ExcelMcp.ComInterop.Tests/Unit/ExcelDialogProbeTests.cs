@@ -12,43 +12,31 @@ namespace Sbroenne.ExcelMcp.ComInterop.Tests.Unit;
 [Trait("Speed", "Fast")]
 public sealed class ExcelDialogProbeTests
 {
-    [Theory]
-    [InlineData("Native Database Query - Do you approve running this native query?")]
-    [InlineData("Native Datenbankabfrage")]
-    [InlineData("Requête de base de données native")]
-    public void OwnedDialog_IsGenericRegardlessOfTitle(string title)
+    [Fact]
+    public void OwnedDialog_IsClassifiedAsAnOfficeModal()
     {
         ExcelDialogProbe.WindowSnapshot[] windows =
         [
             new(1, 0, 42, true, false, "XLMAIN"),
-            new(2, 1, 42, true, true, "#32770", title)
+            new(2, 1, 42, true, true, "#32770")
         ];
 
-        Assert.Equal(WorkbookRefreshState.DialogOpen, ExcelDialogProbe.Classify(42, windows));
+        Assert.Equal(WorkbookRefreshState.DialogOpen,
+            ExcelDialogProbe.Classify(42, windows, out var handle, out var kind));
+        Assert.Equal((nint)2, handle);
+        Assert.Equal(ExcelDialogProbe.DialogKind.OfficeModal, kind);
     }
 
     [Fact]
-    public void NativeQueryApprovalTitleWithoutOwnedModal_DoesNotBlockExcel()
+    public void UnownedPopup_DoesNotBlockExcel()
     {
         ExcelDialogProbe.WindowSnapshot[] windows =
         [
             new(1, 0, 42, true, true, "XLMAIN"),
-            new(2, 0, 42, true, true, "#32770", "Native Database Query")
+            new(2, 0, 42, true, true, "#32770")
         ];
 
         Assert.Equal(WorkbookRefreshState.Ready, ExcelDialogProbe.Classify(42, windows));
-    }
-
-    [Fact]
-    public void OtherOwnedModalDialog_RemainsGeneric()
-    {
-        ExcelDialogProbe.WindowSnapshot[] windows =
-        [
-            new(1, 0, 42, true, false, "XLMAIN"),
-            new(2, 1, 42, true, true, "#32770", "Sign in")
-        ];
-
-        Assert.Equal(WorkbookRefreshState.DialogOpen, ExcelDialogProbe.Classify(42, windows));
     }
 
     [Theory]
@@ -67,18 +55,15 @@ public sealed class ExcelDialogProbeTests
         Assert.Equal(ExcelDialogProbe.DialogKind.OfficeModal, kind);
     }
 
-    [Theory]
-    [InlineData("Microsoft Visual Basic for Applications")]
-    [InlineData("Microsoft Visual Basic pour Applications")]
-    [InlineData("")]
-    public void DisabledVbeOwner_DetectsNativeDialogWhenExcelMainWindowIsEnabled(string title)
+    [Fact]
+    public void DisabledVbeOwner_DetectsNativeDialogWhenExcelMainWindowIsEnabled()
     {
         ExcelDialogProbe.WindowSnapshot[] windows =
         [
             new(1, 0, 42, false, true, "XLMAIN"),
             new(2, 0, 42, false, false, "wndclass_desked_gsk"),
             new(3, 2, 42, false, false, "OwnedPopup"),
-            new(4, 3, 42, true, true, "#32770", title)
+            new(4, 3, 42, true, true, "#32770")
         ];
 
         Assert.Equal(WorkbookRefreshState.DialogOpen,
@@ -132,7 +117,7 @@ public sealed class ExcelDialogProbeTests
         [
             new(1, 0, 42, true, true, "XLMAIN"),
             new(2, 0, 42, true, editorEnabled, "wndclass_desked_gsk"),
-            new(3, 2, 42, dialogVisible, dialogEnabled, dialogClass, "Microsoft Visual Basic")
+            new(3, 2, 42, dialogVisible, dialogEnabled, dialogClass)
         ];
 
         Assert.Equal(WorkbookRefreshState.Ready,
@@ -163,29 +148,19 @@ public sealed class ExcelDialogProbeTests
     }
 
     [Fact]
-    public void ModelessFindReplaceWindow_DoesNotBlockReadinessOrSaveClose()
+    public void OfficePopupWithEnabledExcelOwner_IsDetectedOnlyForTimeoutDiagnostics()
     {
         ExcelDialogProbe.WindowSnapshot[] windows =
         [
             new(1, 0, 42, true, true, "XLMAIN"),
-            new(2, 1, 42, true, true, "bosa_sdm_XL9", "Find and Replace")
+            new(2, 1, 42, true, true, "bosa_sdm_XL9")
         ];
-        Assert.Equal(WorkbookRefreshState.Ready, ExcelDialogProbe.Classify(42, windows));
-        Assert.Equal(WorkbookRefreshState.Ready, ExcelDialogProbe.Classify(42, windows, out _));
+
+        var readiness = ExcelDialogProbe.Classify(42, windows);
+        Assert.Equal(WorkbookRefreshState.Ready, readiness);
         foreach (var operation in new[] { "save", "close" })
-            ExcelBusyException.ThrowIfNotReady(ExcelDialogProbe.Classify(42, windows), operation);
-    }
+            ExcelBusyException.ThrowIfNotReady(readiness, operation);
 
-    [Fact]
-    public void InputBoxWithEnabledExcelOwner_IsDetectedOnlyForTimeoutDiagnostics()
-    {
-        ExcelDialogProbe.WindowSnapshot[] windows =
-        [
-            new(1, 0, 42, true, true, "XLMAIN"),
-            new(2, 1, 42, true, true, "bosa_sdm_XL9", "Input")
-        ];
-
-        Assert.Equal(WorkbookRefreshState.Ready, ExcelDialogProbe.Classify(42, windows));
         Assert.Equal(
             WorkbookRefreshState.DialogOpen,
             ExcelDialogProbe.Classify(42, windows, out _, includeEnabledOwnerOfficeDialog: true));
@@ -225,7 +200,7 @@ public sealed class ExcelDialogProbeTests
         [
             new(1, 0, 42, true, false, "XLMAIN"),
             new(2, 0, 99, true, false, "XLMAIN"),
-            new(3, 2, 99, true, true, "#32770", "Native Database Query")
+            new(3, 2, 99, true, true, "#32770")
         ];
         Assert.Equal(WorkbookRefreshState.Ready, ExcelDialogProbe.Classify(42, windows));
         Assert.Equal(WorkbookRefreshState.DialogOpen, ExcelDialogProbe.Classify(99, windows));

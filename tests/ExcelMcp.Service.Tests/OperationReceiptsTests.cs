@@ -168,12 +168,12 @@ public sealed class OperationReceiptsTests
 
         var started = operation.StartedAt.UtcDateTime;
         var firstObservation = started.AddSeconds(1);
-        var original = SaveBlockerResponse(command, session, command, "vbeModal", started, firstObservation);
+        var original = BlockerResponse(command, session, command, "vbeModal", started, firstObservation);
         var wrapped = original.WithCompletionFailure(new ServiceRequest { Command = command, SessionId = session },
             new IOException("Could not record the timeout"));
         receipts.ObserveInitialFailure(operation, wrapped);
         receipts.ObserveInitialFailure(operation,
-            SaveBlockerResponse(command, session, command, "officeModal", started, firstObservation.AddSeconds(1)));
+            BlockerResponse(command, session, command, "officeModal", started, firstObservation.AddSeconds(1)));
 
         var before = Lookup(receipts, id, session);
         Assert.Equal("pending", before.GetProperty("state").GetString());
@@ -197,14 +197,16 @@ public sealed class OperationReceiptsTests
 
     [Theory]
     [InlineData("session.save", "session.save", "session.save", "source", "officeModal", 0, 1, true)]
+    [InlineData("vba.invoke", "vba.invoke", "vba.invoke", "source", "vbeModal", 0, 1, true)]
     [InlineData("vba.invoke", "vba.invoke", "session.save", "source", "vbeModal", 0, 1, false)]
+    [InlineData("table.append", "table.append", "table.append", "source", "officeModal", 0, 1, false)]
     [InlineData("session.save", "session.close", "session.save", "source", "vbeModal", 0, 1, false)]
     [InlineData("session.save", "session.save", "session.close", "source", "vbeModal", 0, 1, false)]
     [InlineData("session.save", "session.save", "session.save", "other", "vbeModal", 0, 1, false)]
     [InlineData("session.save", "session.save", "session.save", "source", "unknown", 0, 1, false)]
     [InlineData("session.save", "session.save", "session.save", "source", "vbeModal", -1, 1, false)]
     [InlineData("session.save", "session.save", "session.save", "source", "vbeModal", 0, -1, false)]
-    public void OnlyMatchingSaveStateSuppliesBoundedDialogEvidence(
+    public void OnlyMatchingSupportedOperationSuppliesBoundedDialogEvidence(
         string receiptCommand, string responseCommand, string statusCommand, string responseSession,
         string kind, int startOffset, int observedOffset, bool accepted)
     {
@@ -215,7 +217,7 @@ public sealed class OperationReceiptsTests
         Assert.Equal(OperationReceipts.Admission.Accepted, receipts.TryBegin(id, receiptCommand, session, out var operation));
 
         var utc = clock.Now.UtcDateTime;
-        var response = SaveBlockerResponse(responseCommand, responseSession, statusCommand, kind,
+        var response = BlockerResponse(responseCommand, responseSession, statusCommand, kind,
             utc.AddSeconds(startOffset), utc.AddSeconds(observedOffset));
         receipts.ObserveInitialFailure(operation, response);
         var evidence = Lookup(receipts, id, session).GetProperty("operationEvidence");
@@ -239,11 +241,11 @@ public sealed class OperationReceiptsTests
         Assert.Equal(OperationReceipts.Admission.Accepted, receipts.TryBegin(id, command, session, out var operation));
         var utc = operation.StartedAt.UtcDateTime;
         var observed = DateTime.SpecifyKind(utc.AddSeconds(1), DateTimeKind.Unspecified);
-        receipts.ObserveInitialFailure(operation, SaveBlockerResponse(command, session, command, "vbeModal", utc, observed));
+        receipts.ObserveInitialFailure(operation, BlockerResponse(command, session, command, "vbeModal", utc, observed));
         Assert.False(Lookup(receipts, id, session).GetProperty("operationEvidence").TryGetProperty("firstBlocker", out _));
     }
 
-    private static ServiceResponse SaveBlockerResponse(
+    private static ServiceResponse BlockerResponse(
         string command, string session, string statusCommand, string kind, DateTime started, DateTime observed) => new()
         {
             Command = command,

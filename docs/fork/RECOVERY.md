@@ -222,6 +222,14 @@ or MCP `file_read` action `operation-result` with `workbook_session_id` and `ope
 - `serviceResponseRecorded` means the worker recorded a Service response.
   A timeout can reach this stage while native work is pending.
 
+For `vba.invoke` or `session.save`, `operation.firstBlocker` in the session list
+can show the first confirmed Office or VBE modal observed during the command.
+A tracked failure can also retain it as `operationEvidence.firstBlocker`. This
+reports the kind and time, without dialog text. A recorded observation may
+outlive the prompt. Check the current `excelState` before acting. If the
+session is blocked, resolve its dialog in Excel and read the session list
+again before requesting close.
+
 `initialFailure` keeps the first recorded command failure's category, type and
 HRESULT when available. The separately bounded `result` retains the initial
 reply if the late response is lost.

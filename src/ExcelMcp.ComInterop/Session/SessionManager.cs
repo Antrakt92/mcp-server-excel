@@ -1908,7 +1908,7 @@ public sealed class SessionManager : IDisposable
                 {
                     throw new InvalidOperationException(
                         $"Cannot close session '{sessionId}': {activeOps} operation(s) still running. " +
-                        "Wait for all operations to complete before closing, or use force=true to close anyway.");
+                        "Wait for all operations to complete before closing. Check session list to see when the session is ready.");
                 }
             }
 
