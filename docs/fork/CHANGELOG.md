@@ -7,6 +7,7 @@ retains the original project's version numbers and contributor credits.
 
 | Version | Published | Summary |
 | --- | --- | --- |
+| [5.13.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.13.0) | 2026-12-02 | Window diagnostics, VBA, and batch reliability |
 | [5.12.1](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.12.1) | 2026-12-02 | VBA edits, drawing names, and session shutdown |
 | [5.12.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.12.0) | 2026-12-02 | VBA component rename and clearer Excel diagnostics |
 | [5.11.2](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.11.2) | 2026-12-01 | VBA macro options, filtered range copy, and dependency updates |
@@ -42,6 +43,29 @@ retains the original project's version numbers and contributor credits.
 | [3.0.1](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v3.0.1) | 2026-10-29 | Named-range and chart fixes, idle-resource repair, dependency updates |
 | [3.0.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v3.0.0) | 2026-10-29 | Audit sessions, bounded reads, guarded VBA and CLI migration |
 | [2.5.4](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v2.5.4) | 2026-10-25 | First stable fork: process lifetime and portable packages |
+
+## 5.13.0 — 2026-12-02
+
+### Worksheet views and window diagnostics
+
+- `window.set-view` can select a cell or range without a scroll target. The result reports the scroll position Excel actually applied, including any movement Excel makes when selecting an off-screen cell.
+- Add `--include-windows` to CLI process diagnostics, or set `include_windows: true` on MCP `file_read` with `action: "process-diagnostics"`, to inspect the visibility and bounds of top-level windows on the current Windows desktop for the session's verified, owned Excel process. This includes modeless VBA UserForms. The snapshot contains no window titles or workbook contents.
+
+### VBA and session recovery
+
+- A module edit that only adds trailing spaces the VBA editor would remove now leaves the stored module in place. This preserves existing macro shortcuts and descriptions.
+- When a VBA invocation meets a blocking Office or VBE dialog, session status can report the kind and time of the first observation. Tracked failures can retain the same evidence. A close request blocked by active work now points to `session list`.
+
+### CLI and MCP reliability
+
+- Daemon diagnostics and controls keep their 10-second deadline in mixed CLI batches, even after a workbook command has connected.
+- A top-level `null` in place of a successful read result now reports `InvalidResponse` in CLI and MCP. Null cell values are still returned normally.
+- CLI batch reports malformed read replies at the affected entry, including JSON with duplicate keys. Known service failures keep their original error.
+
+### Build and dependencies
+
+- The portable fork build requires an explicit `-Version` and reports a clear error if it is omitted.
+- Dependency versions are unchanged.
 
 ## 5.12.1 — 2026-12-02
 
