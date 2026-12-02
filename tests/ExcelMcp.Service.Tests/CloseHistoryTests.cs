@@ -12,6 +12,19 @@ namespace Sbroenne.ExcelMcp.Service.Tests;
 public sealed class CloseHistoryTests
 {
     [Fact]
+    public void ExitTimeCanArriveAfterTheCodeForTheSameProcess()
+    {
+        var identity = new ExcelProcessIdentity(42, 1234);
+        var exit = new ExcelNativeProcessObservation(identity, ExcelNativeProcessState.Exited, 0xC0000005, null);
+        var when = new DateTimeOffset(2026, 11, 24, 2, 45, 8, TimeSpan.Zero);
+        var timed = new ExcelNativeProcessObservation(identity, ExcelNativeProcessState.Exited, null, 5, when);
+
+        Assert.Null(CloseHistory.ImproveNativeExit(timed with { Identity = identity with { StartedAtUtcFileTime = 1235 } }, exit));
+        Assert.Null(CloseHistory.ImproveNativeExit(timed with { ExitCode = 0 }, exit));
+        Assert.Equal(exit with { ExitedAtUtc = when }, CloseHistory.ImproveNativeExit(timed, exit));
+    }
+
+    [Fact]
     public void CombinedDispatchAndRecordingFailureKeepsPrimaryAndBothRecordingStages()
     {
         var history = new CloseHistory();
@@ -89,11 +102,14 @@ public sealed class CloseHistoryTests
         Assert.Null(unconfirmed["nativeExit"]);
         Assert.False(unconfirmed["sessionReleased"]!.GetValue<bool>());
 
-        var exit = new ExcelNativeProcessObservation(identity, ExcelNativeProcessState.Exited, 0, null);
+        var exitedAt = new DateTimeOffset(2026, 11, 24, 10, 16, 5, TimeSpan.Zero);
+        var exit = new ExcelNativeProcessObservation(identity, ExcelNativeProcessState.Exited, 0, null, exitedAt);
         var settled = Assert.IsType<JsonObject>(Assert.Single(history.Snapshot([exit], session => session == target.SessionId)));
         Assert.Equal(target.SessionId, settled["sessionId"]!.GetValue<string>());
         Assert.Equal("1234", settled["startedAtUtcFileTime"]!.GetValue<string>());
         Assert.Equal(0u, settled["nativeExit"]!["exitCode"]!.GetValue<uint>());
+        Assert.Equal("0x00000000", settled["nativeExit"]!["exitCodeHex"]!.GetValue<string>());
+        Assert.Equal(exitedAt, settled["nativeExit"]!["exitedAtUtc"]!.GetValue<DateTimeOffset>());
         Assert.True(settled["sessionReleased"]!.GetValue<bool>());
         Assert.False(settled["closeConfirmed"]!.GetValue<bool>());
         Assert.False(settled["saveConfirmed"]!.GetValue<bool>());

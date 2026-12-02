@@ -878,9 +878,8 @@ internal sealed partial class ExcelController : IDisposable
             return new(SessionEnd.Closed);
 
         var exit = FindNativeExit(identity);
-        if (registration.LastExcelObservation is { } recorded && recorded.Identity == identity
-            && CloseHistory.IsStrongerNativeExit(recorded, exit))
-            exit = recorded;
+        if (registration.LastExcelObservation is { } recorded && recorded.Identity == identity)
+            exit = CloseHistory.ImproveNativeExit(recorded, exit) ?? exit;
 
         // The worker can remove the session before its exit observation reaches the registry.
         // An exact native probe proves exit, but cannot confirm a workbook close or save.
@@ -974,7 +973,6 @@ internal sealed partial class ExcelController : IDisposable
     {
         lock (_recentExcelExitLock)
         {
-            _operationReceipts.ObserveNativeExit(observation);
             var recorded = _recentExcelExits.First;
             while (recorded is not null && recorded.Value.Identity != observation.Identity)
                 recorded = recorded.Next;
@@ -984,10 +982,11 @@ internal sealed partial class ExcelController : IDisposable
                 if (_recentExcelExits.Count > 16)
                     _recentExcelExits.RemoveFirst();
             }
-            else if (CloseHistory.IsStrongerNativeExit(observation, recorded.Value))
+            else if (CloseHistory.ImproveNativeExit(observation, recorded.Value) is { } improved)
             {
-                recorded.Value = observation;
+                recorded.Value = improved;
             }
+            _operationReceipts.ObserveNativeExit(recorded?.Value ?? observation);
         }
     }
 

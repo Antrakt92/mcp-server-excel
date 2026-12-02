@@ -143,8 +143,8 @@ internal sealed class OperationReceipts(TimeProvider? timeProvider = null, int c
         {
             foreach (var operation in _entries.Values)
                 if (operation.Worker?.Excel == observation.Identity
-                    && CloseHistory.IsStrongerNativeExit(observation, operation.NativeExit))
-                    operation.NativeExit = observation;
+                    && CloseHistory.ImproveNativeExit(observation, operation.NativeExit) is { } improved)
+                    operation.NativeExit = improved;
         }
     }
 

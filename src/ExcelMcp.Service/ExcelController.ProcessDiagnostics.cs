@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Sbroenne.ExcelMcp.ComInterop.Session;
@@ -53,12 +52,8 @@ internal sealed partial class ExcelController
             && FindNativeExit(identity) is { State: ExcelNativeProcessState.Exited } exit)
         {
             var crashEvent = includeCrashEvent ? ExcelCrashEventReader.Read(exit, request.CallerCancellation) : null;
-            var nativeExit = CloseHistory.NativeDiagnostic(exit);
-            nativeExit["exitCodeHex"] = exit.ExitCode?.ToString("X8", CultureInfo.InvariantCulture) is { } hex
-                ? "0x" + hex : null;
-            nativeExit["exitedAtUtc"] = exit.ExitedAtUtc;
             return ProcessDiagnosticResult(request, "exited", ExcelMcpService.DescribeExcelProcess(identity),
-                resources: null, nativeExit, crashEvent);
+                resources: null, CloseHistory.NativeDiagnostic(exit), crashEvent);
         }
 
         return ProcessDiagnosticResult(request, "unknown", ExcelMcpService.DescribeExcelProcess(null),
