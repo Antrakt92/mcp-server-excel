@@ -52,7 +52,8 @@ internal static class VbaModuleSource
     [System.Diagnostics.CodeAnalysis.SuppressMessage("ErrorHandling", "EXL002",
         Justification = "After a source mutation fails, preserve the primary exception and separately transport any read-back failure in VbaSourceEditState. No failure is treated as success and no rollback runs.")]
     internal static string Replace(string moduleName, string? expectedHash, string source,
-        Func<string> read, Action delete, Action<string> insert)
+        Func<string> read, Action delete, Action<string> insert, Action<string, string>? prepare = null,
+        CancellationToken cancellationToken = default)
     {
         string normalized = Normalize(source);
         ValidateExpectedHash(expectedHash);
@@ -60,6 +61,18 @@ internal static class VbaModuleSource
         if (expectedHash is not null && !CryptographicOperations.FixedTimeEquals(
             Convert.FromHexString(ComputeHash(current)), Convert.FromHexString(expectedHash)))
             throw new OperationFailureException(OperationFailureCategory.Conflict, "The module changed after it was read. Read it again before replacing it.");
+        if (prepare is not null)
+        {
+            if (NormalizeLines(current).TrimEnd('\n').Equals(NormalizeLines(normalized).TrimEnd('\n'), StringComparison.Ordinal))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                return current;
+            }
+
+            prepare(current, normalized);
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
         string phase = "deleting";
         (int Line, string Kind)? mismatch = null;
         try
@@ -69,7 +82,7 @@ internal static class VbaModuleSource
             if (normalized.Length != 0) insert(normalized);
             phase = "verifying";
             string stored = read();
-            mismatch = FindReadBackMismatch(normalized, stored);
+            mismatch = FindReadBackMismatch(normalized, stored, allowTrimmedCodeLineEnds: true);
             if (mismatch is not null)
                 throw new InvalidOperationException("The source read back from Excel differs from the supplied replacement.");
             return stored;
@@ -99,7 +112,7 @@ internal static class VbaModuleSource
             phase = "inserting";
             if (normalized.Length != 0) insert(normalized);
             phase = "verifying";
-            mismatch = FindReadBackMismatch(normalized, read());
+            mismatch = FindReadBackMismatch(normalized, read(), allowTrimmedCodeLineEnds: true);
             if (mismatch is not null)
                 throw new InvalidOperationException("Imported source read back from Excel differs from the supplied source.");
         }
@@ -161,7 +174,7 @@ internal static class VbaModuleSource
             });
     }
 
-    internal static (int Line, string Kind)? FindReadBackMismatch(string expected, string observed)
+    internal static (int Line, string Kind)? FindReadBackMismatch(string expected, string observed, bool allowTrimmedCodeLineEnds = false)
     {
         string expectedCanonical = CanonicalReadBack(expected);
         string observedCanonical = CanonicalReadBack(observed);
@@ -177,7 +190,8 @@ internal static class VbaModuleSource
         {
             string expectedLine = expectedLines[index];
             string observedLine = observedLines[index];
-            if (expectedLine.Equals(observedLine, StringComparison.Ordinal))
+            if (expectedLine.Equals(observedLine, StringComparison.Ordinal) ||
+                (allowTrimmedCodeLineEnds && EditorTrimmedCodeLineEnd(expectedLine, observedLine)))
                 continue;
 
             firstDifferentLine ??= index + 1;
@@ -191,7 +205,36 @@ internal static class VbaModuleSource
                 break;
             }
         }
+        if (firstDifferentLine is null && expectedLines.Length == observedLines.Length)
+            return null;
+
         return (firstDifferentLine ?? sharedLines + 1, spacingOnly ? "codeSpacing" : "sourceChanged");
+    }
+
+    private static bool EditorTrimmedCodeLineEnd(string expected, string observed)
+    {
+        if (observed.Length >= expected.Length || !expected.StartsWith(observed, StringComparison.Ordinal) ||
+            expected.AsSpan(observed.Length).IndexOfAnyExcept(' ') >= 0)
+            return false;
+
+        // Compare only a physical code line and leave strings, comments and
+        // continuation lines strict. Bracketed expressions and date literals
+        // are outside this comparison's lexer.
+        var code = observed.AsSpan().TrimEnd(" \t");
+        if (code.IsWhiteSpace() || (code[^1] == '_' && (code.Length == 1 || char.IsWhiteSpace(code[^2]))) ||
+            CommentStart(observed) != observed.Length)
+            return false;
+
+        bool quoted = false;
+        foreach (char character in code)
+        {
+            if (character == '"')
+                quoted = !quoted;
+            else if (!quoted && character is '[' or ']' or '#')
+                return false;
+        }
+
+        return !quoted;
     }
 
     // Used only to describe a failed comparison. Keep token boundaries, strings and comments verbatim.
@@ -286,7 +329,7 @@ internal static class VbaModuleSource
         return result.ToString();
     }
 
-    private static string NormalizeLines(string source) =>
+    internal static string NormalizeLines(string source) =>
         source.Replace("\r\r\n", "\n", StringComparison.Ordinal)
             .Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n');
 }

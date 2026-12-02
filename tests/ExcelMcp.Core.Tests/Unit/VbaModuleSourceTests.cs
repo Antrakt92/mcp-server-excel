@@ -43,6 +43,57 @@ public sealed class VbaModuleSourceTests
     }
 
     [Fact]
+    public void Replace_PreparationRunsOnlyForChangedSourceWithMatchingFingerprint()
+    {
+        const string current = "Option Explicit\nSub F()\nEnd Sub";
+        const string changed = "Option Private Module\r\nSub F()\r\nEnd Sub";
+        var state = current;
+        var hash = VbaModuleSource.ComputeHash(current);
+        var calls = new List<string>();
+        void Prepare(string before, string after)
+        {
+            Assert.Equal(current, before);
+            Assert.Equal(changed, after);
+            calls.Add("prepare");
+        }
+        void Delete() { calls.Add("delete"); state = ""; }
+        void Insert(string source) { calls.Add("insert"); state = source; }
+
+        Assert.Throws<OperationFailureException>(() => VbaModuleSource.Replace("M", new string('0', 64), changed,
+            () => state, Delete, Insert, Prepare));
+        Assert.Equal(current, VbaModuleSource.Replace("M", hash, current.Replace("\n", "\r\n", StringComparison.Ordinal),
+            () => state, Delete, Insert, Prepare));
+        Assert.Empty(calls);
+
+        Assert.Equal(changed, VbaModuleSource.Replace("M", hash, changed, () => state, Delete, Insert, Prepare));
+        Assert.Equal(["prepare", "delete", "insert"], calls);
+    }
+
+    [Fact]
+    public void Replace_CancelledAfterPreparationDoesNotReportOrAttemptAMutation()
+    {
+        using var cancellation = new CancellationTokenSource();
+        int writes = 0;
+        Assert.Throws<OperationCanceledException>(() => VbaModuleSource.Replace(
+            "M", null, "new", () => "old", () => writes++, _ => writes++,
+            (_, _) => cancellation.Cancel(), cancellation.Token));
+        Assert.Equal(0, writes);
+    }
+
+    [Fact]
+    public void Replace_PreparationFailureDoesNotReachMutation()
+    {
+        int writes = 0;
+        var primary = new InvalidOperationException("preflight failed");
+
+        var failure = Assert.Throws<InvalidOperationException>(() => VbaModuleSource.Replace(
+            "M", null, "new", () => "old", () => writes++, _ => writes++, (_, _) => throw primary));
+
+        Assert.Same(primary, failure);
+        Assert.Equal(0, writes);
+    }
+
+    [Fact]
     public void Replace_InsertFailure_ReportsReadBackAndNeverRollsBack()
     {
         var current = "old";
@@ -116,6 +167,70 @@ public sealed class VbaModuleSourceTests
             Assert.Equal(stored, VbaModuleSource.Replace("M", null, source, () => current, () => current = "", _ => current = stored));
         else
             Assert.Throws<VbaSourceEditException>(() => VbaModuleSource.Replace("M", null, source, () => current, () => current = "", _ => current = stored));
+    }
+
+    [Theory]
+    [InlineData("  x = 1 ", "  X = 1")]
+    [InlineData("  x = 1   ", "  X = 1 ")]
+    [InlineData("  x = \"A\"\" \" ", "  X = \"A\"\" \"")]
+    public void Replace_AcceptsOnlyEditorRemovedCodeLineEndSpaces(string supplied, string observed)
+    {
+        string source = $"Sub F()\n{supplied}\nEnd Sub";
+        string stored = $"Sub F()\n{observed}\nEnd Sub";
+        var current = "old";
+        string? inserted = null;
+        var result = VbaModuleSource.Replace("M", null, source, () => current, () => current = "",
+            code => { inserted = code; current = stored; });
+
+        Assert.Equal(VbaModuleSource.Normalize(source), inserted);
+        Assert.Equal(stored, result);
+        Assert.NotEqual(VbaModuleSource.ComputeHash(source), VbaModuleSource.ComputeHash(result));
+    }
+
+    [Theory]
+    [InlineData("x = 1", "x = 1 ")]
+    [InlineData("x = 1\t", "x = 1")]
+    [InlineData("x = 1 'Exact ", "x = 1 'Exact")]
+    [InlineData("If flag Then Rem Exact ", "If flag Then Rem Exact")]
+    [InlineData("Debug.Print \"Unclosed ", "Debug.Print \"Unclosed")]
+    [InlineData("Debug.Print \"Exact \" ", "Debug.Print \"Exact\"")]
+    [InlineData("Debug.Print 1 + _ ", "Debug.Print 1 + _")]
+    [InlineData("Debug.Print 1 + _\t ", "Debug.Print 1 + _\t")]
+    [InlineData("Debug.Print [A1] ", "Debug.Print [A1]")]
+    [InlineData("Debug.Print #1 Jan 2020# ", "Debug.Print #1 Jan 2020#")]
+    [InlineData("  ", "")]
+    public void Import_DoesNotAcceptUnverifiedLineEndOrLiteralChanges(string supplied, string observed)
+    {
+        var failure = Assert.Throws<VbaSourceEditException>(() => VbaModuleSource.Import(
+            "M", $"Sub F()\n{supplied}\nEnd Sub", [], () => { }, _ => { }, _ => { },
+            () => "M", () => $"Sub F()\n{observed}\nEnd Sub"));
+
+        Assert.Equal(2, failure.State.FirstDifferentLine);
+    }
+
+    [Fact]
+    public void Import_ReportsFirstSubstantiveDifferenceAfterEditorTrimmedCodeLine()
+    {
+        const string source = "Sub F()\nx = 1 \ny = 2\nEnd Sub";
+        const string observed = "Sub F()\nX = 1\nY = 3\nEnd Sub";
+        var failure = Assert.Throws<VbaSourceEditException>(() => VbaModuleSource.Import(
+            "M", source, [], () => { }, _ => { }, _ => { }, () => "M", () => observed));
+
+        Assert.Equal(3, failure.State.FirstDifferentLine);
+        Assert.Equal("sourceChanged", failure.State.MismatchKind);
+    }
+
+    [Fact]
+    public void Import_AcceptsEditorRemovedCodeLineEndSpace()
+    {
+        const string source = "Sub F()\nx = 1 \nEnd Sub";
+        const string observed = "Sub F()\nX = 1\nEnd Sub";
+        string? inserted = null;
+
+        VbaModuleSource.Import("M", source, [], () => { }, _ => { }, code => inserted = code,
+            () => "M", () => observed);
+
+        Assert.Equal(VbaModuleSource.Normalize(source), inserted);
     }
 
     [Fact]

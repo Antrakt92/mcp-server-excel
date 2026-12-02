@@ -29,6 +29,8 @@ public sealed class VbaProcedureEditTests
     [InlineData("Public Sub Run(Optional ByVal text As String = \"changed\")", "End Sub 'Keep this")]
     [InlineData("Public Sub Run(Optional ByRef text As String = \"Exact\")", "End Sub 'Keep this")]
     [InlineData("Public Sub Run(Optional ByVal text As String = \"Exact\")", "End Sub 'Changed")]
+    [InlineData("Public Sub Run(Optional ByVal text As String = \"Exact\")\t", "End Sub 'Keep this")]
+    [InlineData("Public Sub Run(Optional ByVal text As String = \"Exact\")", "End Sub 'Keep this ")]
     public void BodyEdit_DoesNotIgnoreChangedBoundaryContent(string declaration, string terminator)
     {
         const string current = "Public Sub Run(Optional ByVal text As String = \"Exact\")\r\nDebug.Print 1\r\nEnd Sub 'Keep this";
@@ -121,5 +123,15 @@ public sealed class VbaProcedureEditTests
         string returned = VbaProcedureSource.Replace("M", Source.Replace("\n", "\r\r\n", StringComparison.Ordinal),
             () => current = "", source => current = source.ToUpperInvariant(), () => current, () => current);
         Assert.Equal("SUB F()\r\nDEBUG.PRINT 1\r\nEND SUB", returned);
+    }
+
+    [Fact]
+    public void Replacement_AcceptsEditorRemovedCodeLineEndSpace()
+    {
+        const string supplied = "Sub F()\nDebug.Print 1 \nEnd Sub";
+
+        var result = VbaProcedureSource.Replace("M", supplied, () => { }, _ => { }, () => Source, () => Source);
+
+        Assert.Equal(Source, result);
     }
 }

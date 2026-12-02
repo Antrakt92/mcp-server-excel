@@ -80,7 +80,7 @@ internal static class VbaProcedureSource
             phase = "verifying";
             cancellationToken.ThrowIfCancellationRequested();
             string stored = readBody();
-            mismatch = VbaModuleSource.FindReadBackMismatch(normalized, stored);
+            mismatch = VbaModuleSource.FindReadBackMismatch(normalized, stored, allowTrimmedCodeLineEnds: true);
             if (mismatch is not null)
                 throw new InvalidOperationException("The procedure source read back from Excel differs from the supplied replacement.");
             return stored;
@@ -151,11 +151,12 @@ internal static class VbaProcedureSource
         string? text = newBody.IsEmpty ? null : string.Join("\r\n", newBody.ToArray());
         return text == string.Empty ? null : (declarationLines, oldBody.Length, text);
 
-        // Keep the existing declaration when only VBA's code casing differs.
+        // Keep the declaration on the same narrowly verified editor changes.
         // The read-back comparison still requires exact strings and comments.
         static bool MatchesBoundary(ReadOnlySpan<string> stored, ReadOnlySpan<string> supplied) =>
             stored.SequenceEqual(supplied) || VbaModuleSource.FindReadBackMismatch(
-                string.Join("\r\n", stored.ToArray()), string.Join("\r\n", supplied.ToArray())) is null;
+                string.Join("\r\n", supplied.ToArray()), string.Join("\r\n", stored.ToArray()),
+                allowTrimmedCodeLineEnds: true) is null;
     }
 
     public static string NormalizeKind(string kind)

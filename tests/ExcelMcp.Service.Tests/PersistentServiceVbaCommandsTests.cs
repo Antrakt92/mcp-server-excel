@@ -339,20 +339,54 @@ End Sub";
         const string moduleName = "ProcedureMacroOptions";
         const string procedure = "ShortcutTarget";
         const string description = "Synthetic macro description";
-        const string original = "Public Sub ShortcutTarget()\n    Debug.Print 1\nEnd Sub";
         const string replacement = "public sub shortcuttarget()\n    Debug.Print 2\n    Debug.Print 3\nend sub";
 
-        var batch = _fixture.BatchToken;
-        Import(batch, moduleName, original);
+        string fixtureDirectory = Path.GetDirectoryName(_fixture.WorkbookPath)!;
+        string fixtureModule = Path.Join(fixtureDirectory, "procedure-macro-options.bas");
+        File.WriteAllText(fixtureModule, $$"""
+            Attribute VB_Name = "{{moduleName}}"
+            Public Sub {{procedure}}()
+            Attribute {{procedure}}.VB_Description = "{{description}}"
+            Attribute {{procedure}}.VB_ProcData.VB_Invoke_Func = "D\n14"
+                Debug.Print 1
+            End Sub
+            """ + Environment.NewLine);
         _fixture.ExecuteRawVerification((ctx, _) =>
-            ctx.App.MacroOptions(Macro: $"'{ctx.Book.Name}'!{moduleName}.{procedure}",
-                Description: description, HasShortcutKey: true, ShortcutKey: "D", Category: 12));
+        {
+            Vbe.VBProject? project = null;
+            Vbe.VBComponents? components = null;
+            Vbe.VBComponent? component = null;
+            try
+            {
+                project = ctx.Book.VBProject;
+                components = project.VBComponents;
+                component = components.Import(fixtureModule);
+                Assert.Equal(moduleName, component.Name);
+            }
+            finally
+            {
+                ComUtilities.Release(ref component);
+                ComUtilities.Release(ref components);
+                ComUtilities.Release(ref project);
+            }
+        });
+        _fixture.RegisterVbaModuleForCleanup(moduleName);
         await _fixture.SaveAndReopenAsync();
 
-        var fixtureDirectory = Path.GetDirectoryName(_fixture.WorkbookPath);
         var before = ReadMacroOptions(Path.Join(fixtureDirectory, "macro-options-before.bas"));
         Assert.Contains(before, line => line.Contains("VB_ProcData.VB_Invoke_Func", StringComparison.Ordinal));
         Assert.Contains(before, line => line.Contains(description, StringComparison.Ordinal));
+
+        var batch = _fixture.BatchToken;
+        var module = RequireSuccess(_scriptCommands.View(batch, moduleName));
+        var unchanged = RequireSuccess(_scriptCommands.ReplaceModule(batch, moduleName, module.SourceHash, module.Code!));
+        Assert.Contains("No lines were rewritten", unchanged.Message, StringComparison.Ordinal);
+        Assert.Equal(module.SourceHash, unchanged.SourceHash);
+        var bodyEdit = RequireSuccess(_scriptCommands.ReplaceModule(batch, moduleName, module.SourceHash,
+            "Public Sub ShortcutTarget()\n    Debug.Print 4\nEnd Sub"));
+        Assert.Contains("existing procedure body", bodyEdit.Message, StringComparison.Ordinal);
+        await _fixture.SaveAndReopenAsync();
+        Assert.Equal(before, ReadMacroOptions(Path.Join(fixtureDirectory, "module-body-options-after.bas")));
 
         batch = _fixture.BatchToken;
         var read = RequireSuccess(_scriptCommands.Read(batch, moduleName, procedure, "Sub", null, null));
@@ -364,6 +398,14 @@ End Sub";
         Assert.Equal(before, after);
         var reopened = RequireSuccess(_scriptCommands.Read(_fixture.BatchToken, moduleName, procedure, "Sub", null, null));
         AssertStoredCode(replacement, reopened.Code);
+
+        module = RequireSuccess(_scriptCommands.View(_fixture.BatchToken, moduleName));
+        const string changedSignature = "Public Sub ShortcutTarget(ByVal value As Long)\n    Debug.Print value\nEnd Sub";
+        var rewritten = RequireSuccess(_scriptCommands.ReplaceModule(_fixture.BatchToken, moduleName, module.SourceHash,
+            changedSignature));
+        Assert.Contains("Check any assigned shortcuts", rewritten.Message, StringComparison.Ordinal);
+        await _fixture.SaveAndReopenAsync();
+        AssertStoredCode(changedSignature, RequireSuccess(_scriptCommands.View(_fixture.BatchToken, moduleName)).Code);
 
         string[] ReadMacroOptions(string path)
         {
@@ -787,12 +829,15 @@ End Sub";
         Assert.Equal(after.Code, RequireSuccess(_scriptCommands.View(_fixture.BatchToken, moduleName)).Code);
     }
 
-    [Fact]
-    public async Task ScriptCommands_ReplaceModule_ReportsCommaSpacingAfterWrite()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ScriptCommands_ReplaceModule_ReportsCommaSpacingAfterWrite(bool fullRewrite)
     {
-        const string moduleName = "CommaSpacingProbe";
+        string moduleName = fullRewrite ? "CommaRewriteProbe" : "CommaSpacingProbe";
         const string beforeSource = "Public Sub CommaProbe()\n    Debug.Print Array(\"a\", \"initial\")(0)\nEnd Sub";
-        const string replacement = "Public Sub CommaProbe()\n    Debug.Print Array(\"a\",\"b\")(0)\nEnd Sub";
+        string declaration = fullRewrite ? "Public Sub CommaProbe(ByVal value As Long)" : "Public Sub CommaProbe()";
+        string replacement = declaration + "\n    Debug.Print Array(\"a\",\"b\")(0)\nEnd Sub";
         Import(_fixture.BatchToken, moduleName, beforeSource);
         var before = RequireSuccess(_scriptCommands.View(_fixture.BatchToken, moduleName));
 
@@ -805,6 +850,7 @@ End Sub";
 
         using var state = JsonDocument.Parse(response.PartialState!);
         Assert.Equal("VbaSourceEditException", response.ExceptionType);
+        Assert.Equal(fullRewrite, response.ErrorMessage!.Contains("full module rewrite", StringComparison.Ordinal));
         Assert.Equal("verifying", state.RootElement.GetProperty("phase").GetString());
         Assert.Equal(2, state.RootElement.GetProperty("firstDifferentLine").GetInt32());
         Assert.Equal("codeSpacing", state.RootElement.GetProperty("mismatchKind").GetString());

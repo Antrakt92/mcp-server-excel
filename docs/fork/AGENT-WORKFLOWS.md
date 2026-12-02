@@ -116,6 +116,13 @@ returned `sourceHash` as `expected_source_hash` to `vba` action `replace-module`
 with `module_name` and the new `vba_code` or `vba_code_file`. CLI uses
 `vba replace-module --expected-source-hash` and `--vba-code-file`.
 
+When the tool can isolate a single supported procedure body, it retains the
+declaration and closing line. Unchanged source is left in place. Structural
+edits and modules with conditional directives use the full rewrite. Its
+result warns when a rewrite can discard assigned shortcuts or other macro
+options, even if source verification fails. Prefer `replace-procedure` when
+editing an individual procedure.
+
 If source read-back differs after a VBA edit, inspect `partialState.firstDifferentLine`
 and `partialState.mismatchKind`. The line number is relative to the supplied
 module or procedure after input normalization. `codeSpacing` identifies spacing
