@@ -15,6 +15,7 @@ namespace Sbroenne.ExcelMcp.Core.Commands;
 /// - List and view existing VBA components and their procedures
 /// - Import creates new standard modules from inline code or a file
 /// - Update/delete works on existing VBA components by name
+/// - Rename existing standard modules and worksheet VBA components
 /// - Run executes a procedure by name
 ///
 /// RUN: procedureName format is 'Module.Procedure' (e.g., 'Module1.MySub').
@@ -23,7 +24,7 @@ namespace Sbroenne.ExcelMcp.Core.Commands;
 /// </summary>
 [ServiceCategory("Vba")]
 [McpTool("vba", Title = "VBA Operations", Destructive = true, Category = "automation",
-    Description = "Inspect VBA project status and library references, search source with limited results, list procedures and source ranges, read a bounded part of a module, replace one procedure only when its source fingerprint still matches, replace a full module when its source fingerprint matches, import or update modules, configure password protection with explicit save/reopen, authenticate a known printable ASCII password for current-session project access, and invoke procedures with typed arguments and function results in .xlsm workbooks. Password verification requires an actual locked-project challenge and opens current access when accepted; it does not save, reopen or remove persisted protection. Invoke results allow at most 10,000 array elements and a conservative 4 MiB transport budget; rejected return conversion occurs after macro execution and does not roll back its effects. Project inspection requires Trust Center access; status reports blocked access without enabling it. Replacing source preserves surrounding comments but does not prove it compiles or runs correctly.")]
+    Description = "Inspect VBA project status and library references, search source with limited results, list procedures and source ranges, read a bounded part of a module, replace one procedure only when its source fingerprint still matches, replace a full module when its source fingerprint matches, import or update modules, rename standard modules or worksheet components in place, configure password protection with explicit save/reopen, authenticate a known printable ASCII password for current-session project access, and invoke procedures with typed arguments and function results in .xlsm workbooks. Password verification requires an actual locked-project challenge and opens current access when accepted; it does not save, reopen or remove persisted protection. Invoke results allow at most 10,000 array elements and a conservative 4 MiB transport budget; rejected return conversion occurs after macro execution and does not roll back its effects. Project inspection requires Trust Center access; status reports blocked access without enabling it. Replacing source preserves surrounding comments but does not prove it compiles or runs correctly.")]
 [McpReadOnlyActions("list", "view", "read", "search", "references", "status")]
 public interface IVbaCommands
 {
@@ -119,6 +120,15 @@ public interface IVbaCommands
     /// <param name="vbaCode">New VBA code. Public callers must supply either inline vbaCode or a readable vbaCodeFile, not both.</param>
     [ServiceAction("update")]
     OperationResult Update(IExcelBatch batch, [RequiredParameter] string moduleName, [RequiredParameter][FileOrValue] string vbaCode);
+
+    /// <summary>
+    /// Renames a standard module or worksheet VBA component in place in a writable owned workbook with an accessible project in Design mode. A worksheet's VBA CodeName changes and its visible tab name stays the same. The change does not rewrite references or save the workbook.
+    /// </summary>
+    /// <param name="moduleName">Current VBA component name. For a worksheet, pass its CodeName rather than its visible tab name.</param>
+    /// <param name="newName">New VBA component identifier, at most 31 characters. A conflicting component name is refused.</param>
+    [ServiceAction("rename-component")]
+    VbaComponentRenameResult RenameComponent(IExcelBatch batch, [RequiredParameter] string moduleName,
+        [RequiredParameter] string newName);
 
     /// <summary>Replaces whole-module source only when its fingerprint still matches; verifies source read back without compiling or rolling back.</summary>
     /// <param name="moduleName">Name of the component whose code is replaced, preserving the component itself</param>

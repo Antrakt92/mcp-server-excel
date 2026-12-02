@@ -141,10 +141,14 @@ internal sealed class ExcelWorkerHost : IDisposable
             if (_registration.Excel != observation.Identity && _registration.ReleasedExcel != observation.Identity)
                 throw new InvalidOperationException("The observed Excel application does not match this worker.");
             var previous = _registration.LastExcelObservation;
-            if (previous == observation
-                || previous is { State: ExcelNativeProcessState.Exited } && previous.Identity == observation.Identity
-                    && !CloseHistory.IsStrongerNativeExit(observation, previous))
+            if (previous == observation)
                 return;
+            if (previous is { State: ExcelNativeProcessState.Exited } && previous.Identity == observation.Identity)
+            {
+                if (CloseHistory.ImproveNativeExit(observation, previous) is not { } improved)
+                    return;
+                observation = improved;
+            }
             var observed = _registration with { LastExcelObservation = observation };
             _registry.Write(observed);
             _registration = observed;

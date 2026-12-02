@@ -371,7 +371,7 @@ public sealed partial class DrawingCommands
             {
                 sheet = GetSheet(ctx.Book, sheetName);
                 shapes = sheet.Shapes;
-                shape = FindShape(shapes, objectName)
+                shape = FindShape(shapes, objectName, ct)
                     ?? throw new InvalidOperationException($"Drawing object '{objectName}' not found on sheet '{sheetName}'.");
 
                 if ((linkedCell != null || inputRange != null) && ReadKind(shape) != DrawingObjectKind.FormControl)
@@ -384,6 +384,7 @@ public sealed partial class DrawingCommands
                 }
 
                 var drawingObjectsProtected = sheet.ProtectDrawingObjects;
+                ct.ThrowIfCancellationRequested();
                 if (newName != null) shape.Name = newName;
                 if (left.HasValue) shape.Left = Convert.ToSingle(left.Value);
                 if (top.HasValue) shape.Top = Convert.ToSingle(top.Value);
@@ -436,8 +437,9 @@ public sealed partial class DrawingCommands
             {
                 sheet = GetSheet(ctx.Book, sheetName);
                 shapes = sheet.Shapes;
-                shape = FindShape(shapes, objectName)
+                shape = FindShape(shapes, objectName, ct)
                     ?? throw new InvalidOperationException($"Drawing object '{objectName}' not found on sheet '{sheetName}'.");
+                ct.ThrowIfCancellationRequested();
                 shape.Delete();
                 return new OperationResult
                 {
@@ -471,7 +473,7 @@ public sealed partial class DrawingCommands
             ?? throw new InvalidOperationException($"Sheet '{sheetName}' not found.");
     }
 
-    private static Excel.Shape? FindShape(Excel.Shapes shapes, string objectName, CancellationToken ct = default)
+    private static Excel.Shape? FindShape(Excel.Shapes shapes, string objectName, CancellationToken ct)
     {
         for (var index = 1; index <= shapes.Count; index++)
         {

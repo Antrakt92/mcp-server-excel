@@ -496,18 +496,21 @@ public sealed partial class ExcelMcpServiceErrorTests
     }
 
     [Theory]
-    [InlineData(0u)]
-    [InlineData(259u)]
-    [InlineData(uint.MaxValue)]
-    public void NativeDiagnostics_ExitedPreservesUnsignedCodeAndExplicitUnknownError(uint exitCode)
+    [InlineData(0u, "0x00000000")]
+    [InlineData(259u, "0x00000103")]
+    [InlineData(uint.MaxValue, "0xFFFFFFFF")]
+    public void NativeDiagnostics_ExitedPreservesUnsignedCodeAndExplicitUnknownError(uint exitCode, string hexCode)
     {
+        var exitedAtUtc = DateTimeOffset.UnixEpoch.AddSeconds(1);
         var observation = new ExcelNativeProcessObservation(new(123, 456), ExcelNativeProcessState.Exited,
-            exitCode, null);
+            exitCode, null, exitedAtUtc);
 
         using var document = JsonDocument.Parse(MergeNativeDiagnosticsForTest(null, observation)!);
 
         var native = AssertNativeDiagnosticsIdentity(document, "Exited");
         Assert.Equal(exitCode, native.GetProperty("exitCode").GetUInt32());
+        Assert.Equal(hexCode, native.GetProperty("exitCodeHex").GetString());
+        Assert.Equal(exitedAtUtc, native.GetProperty("exitedAtUtc").GetDateTimeOffset());
         Assert.Equal(JsonValueKind.Null, native.GetProperty("nativeError").ValueKind);
     }
 
@@ -521,6 +524,8 @@ public sealed partial class ExcelMcpServiceErrorTests
 
         var native = AssertNativeDiagnosticsIdentity(document, "Exited");
         Assert.Equal(JsonValueKind.Null, native.GetProperty("exitCode").ValueKind);
+        Assert.Equal(JsonValueKind.Null, native.GetProperty("exitCodeHex").ValueKind);
+        Assert.Equal(JsonValueKind.Null, native.GetProperty("exitedAtUtc").ValueKind);
         Assert.Equal(5, native.GetProperty("nativeError").GetInt32());
     }
 
@@ -537,6 +542,8 @@ public sealed partial class ExcelMcpServiceErrorTests
 
         var native = AssertNativeDiagnosticsIdentity(document, expectedState);
         Assert.Equal(JsonValueKind.Null, native.GetProperty("exitCode").ValueKind);
+        Assert.Equal(JsonValueKind.Null, native.GetProperty("exitCodeHex").ValueKind);
+        Assert.Equal(JsonValueKind.Null, native.GetProperty("exitedAtUtc").ValueKind);
         if (state == ExcelNativeProcessState.Indeterminate)
             Assert.Equal(5, native.GetProperty("nativeError").GetInt32());
         else
@@ -575,7 +582,8 @@ public sealed partial class ExcelMcpServiceErrorTests
     private static JsonElement AssertNativeDiagnosticsIdentity(JsonDocument document, string expectedState)
     {
         var native = document.RootElement.GetProperty("diagnostics").GetProperty("nativeProcess");
-        Assert.Equal(5, native.EnumerateObject().Count());
+        Assert.Equal(["exitCode", "exitCodeHex", "exitedAtUtc", "nativeError", "processId", "startedAtUtcFileTime", "state"],
+            native.EnumerateObject().Select(property => property.Name).Order(StringComparer.Ordinal));
         Assert.Equal(123, native.GetProperty("processId").GetInt32());
         Assert.Equal("456", native.GetProperty("startedAtUtcFileTime").GetString());
         Assert.Equal(expectedState, native.GetProperty("state").GetString());

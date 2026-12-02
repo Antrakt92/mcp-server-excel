@@ -141,16 +141,27 @@ internal sealed class CloseHistory
         ["hresult"] = failure.HResult
     };
 
-    // An exact exit probe can arrive after a failed exit-code read. Keep that
-    // failure until a matching observation supplies a numeric exit code.
-    internal static bool IsStrongerNativeExit(ExcelNativeProcessObservation candidate,
-        ExcelNativeProcessObservation? previous) =>
-        candidate.State == ExcelNativeProcessState.Exited
-        && (previous is null || previous.Identity == candidate.Identity
-            && (previous.ExitCode is null
-                && (candidate.ExitCode is not null || previous.NativeError is null && candidate.NativeError is not null)
-                || previous.ExitCode == candidate.ExitCode && previous.NativeError == candidate.NativeError
-                    && previous.ExitedAtUtc is null && candidate.ExitedAtUtc is not null));
+    // Exit time and exit code can arrive in separate reads of the same process.
+    internal static ExcelNativeProcessObservation? ImproveNativeExit(
+        ExcelNativeProcessObservation candidate, ExcelNativeProcessObservation? previous)
+    {
+        if (candidate.State != ExcelNativeProcessState.Exited)
+            return null;
+        if (previous is null)
+            return candidate;
+        if (previous.Identity != candidate.Identity)
+            return null;
+
+        if (previous.ExitCode is null
+            && (candidate.ExitCode is not null || previous.NativeError is null && candidate.NativeError is not null))
+            return candidate with { ExitedAtUtc = previous.ExitedAtUtc ?? candidate.ExitedAtUtc };
+
+        if (previous.ExitedAtUtc is null && candidate.ExitedAtUtc is not null
+            && (candidate.ExitCode is null || candidate.ExitCode == previous.ExitCode))
+            return previous with { ExitedAtUtc = candidate.ExitedAtUtc };
+
+        return null;
+    }
 
     internal static JsonObject NativeDiagnostic(ExcelNativeProcessObservation observation) => new()
     {
@@ -158,6 +169,9 @@ internal sealed class CloseHistory
         ["startedAtUtcFileTime"] = observation.Identity.StartedAtUtcFileTime.ToString(CultureInfo.InvariantCulture),
         ["state"] = observation.State.ToString(),
         ["exitCode"] = observation.ExitCode,
-        ["nativeError"] = observation.NativeError
+        ["nativeError"] = observation.NativeError,
+        ["exitCodeHex"] = observation.ExitCode?.ToString("X8", CultureInfo.InvariantCulture) is { } hex
+            ? "0x" + hex : null,
+        ["exitedAtUtc"] = observation.ExitedAtUtc
     };
 }

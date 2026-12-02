@@ -136,7 +136,9 @@ even if a partial state reports that an individual callback completed.
 Disconnect errors also include `partialState.diagnostics.nativeProcess` when
 the execution owner retained a native observation. Check `state` (`Alive`,
 `Exited` or `Indeterminate`), `exitCode` and `nativeError` separately. An unknown
-exit code is null, not zero. `startedAtUtcFileTime` is an exact decimal string;
+exit code is null, not zero. When available, `exitCodeHex` shows the same code
+in hexadecimal and `exitedAtUtc` gives the observed exit time.
+`startedAtUtcFileTime` is an exact decimal string;
 keep those digits intact when comparing process identities.
 
 `session.list` includes `recentExcelExits`, capped at 16 exact PID/creation-time

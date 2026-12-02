@@ -135,8 +135,8 @@ internal static class VbaProcedureSource
         }
 
         if (updated.Length < declarationLines + 1 ||
-            !current[..declarationLines].SequenceEqual(updated.AsSpan(0, declarationLines)) ||
-            current[^1] != updated[^1])
+            !MatchesBoundary(current[..declarationLines], updated.AsSpan(0, declarationLines)) ||
+            !MatchesBoundary(current[^1..], updated.AsSpan(updated.Length - 1)))
         {
             return null;
         }
@@ -150,6 +150,12 @@ internal static class VbaProcedureSource
         // replacement path when the new body consists of one empty physical line.
         string? text = newBody.IsEmpty ? null : string.Join("\r\n", newBody.ToArray());
         return text == string.Empty ? null : (declarationLines, oldBody.Length, text);
+
+        // Keep the existing declaration when only VBA's code casing differs.
+        // The read-back comparison still requires exact strings and comments.
+        static bool MatchesBoundary(ReadOnlySpan<string> stored, ReadOnlySpan<string> supplied) =>
+            stored.SequenceEqual(supplied) || VbaModuleSource.FindReadBackMismatch(
+                string.Join("\r\n", stored.ToArray()), string.Join("\r\n", supplied.ToArray())) is null;
     }
 
     public static string NormalizeKind(string kind)

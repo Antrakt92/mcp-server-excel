@@ -63,7 +63,11 @@ public sealed class OperationReceiptsTests
         receipts.ObserveNativeExit(new(excel, ExcelNativeProcessState.Exited, null, null));
         var exitWithoutCode = Lookup(receipts, id, session).GetProperty("operationEvidence").GetProperty("nativeExit");
         Assert.Equal(JsonValueKind.Null, exitWithoutCode.GetProperty("exitCode").ValueKind);
+        Assert.Equal(JsonValueKind.Null, exitWithoutCode.GetProperty("exitCodeHex").ValueKind);
+        Assert.Equal(JsonValueKind.Null, exitWithoutCode.GetProperty("exitedAtUtc").ValueKind);
         Assert.Equal(5, exitWithoutCode.GetProperty("nativeError").GetInt32());
+        var observedAt = new DateTimeOffset(2026, 11, 24, 2, 45, 8, TimeSpan.Zero);
+        receipts.ObserveNativeExit(new(excel, ExcelNativeProcessState.Exited, null, 5, observedAt));
         receipts.ObserveNativeExit(new(excel, ExcelNativeProcessState.Exited, 0xC0000005u, null));
         receipts.ObserveNativeExit(new(excel, ExcelNativeProcessState.Exited, 0, null));
 
@@ -80,6 +84,8 @@ public sealed class OperationReceiptsTests
         Assert.Equal("0x800706BE", evidence.GetProperty("workerFailure").GetProperty("hresult").GetString());
         Assert.Equal("0x800706BE", evidence.GetProperty("initialFailure").GetProperty("hresult").GetString());
         Assert.Equal(0xC0000005u, evidence.GetProperty("nativeExit").GetProperty("exitCode").GetUInt32());
+        Assert.Equal("0xC0000005", evidence.GetProperty("nativeExit").GetProperty("exitCodeHex").GetString());
+        Assert.Equal(observedAt, evidence.GetProperty("nativeExit").GetProperty("exitedAtUtc").GetDateTimeOffset());
         Assert.Equal(OperationReceipts.Admission.Duplicate, receipts.TryBegin(id, command, session, out _));
 
         clock.Now += TimeSpan.FromMinutes(15);
