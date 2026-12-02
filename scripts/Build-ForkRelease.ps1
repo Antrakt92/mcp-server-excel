@@ -17,7 +17,7 @@ pwsh -NoProfile -File scripts/Build-ForkRelease.ps1 -Version 5.0.0 -OutputDirect
 #>
 [CmdletBinding()]
 param(
-    [string]$Version = '5.0.0',
+    [string]$Version,
     [string]$OutputDirectory,
     [string]$DotNetExecutable = 'dotnet',
     [switch]$AllowDirtySource,
@@ -25,6 +25,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
+if ([string]::IsNullOrWhiteSpace($Version)) { throw 'Pass -Version explicitly with an unused fork version, or the version already tagged at HEAD.' }
 . (Join-Path $PSScriptRoot 'PackageHelpers.ps1')
 $root = [IO.Path]::GetFullPath((Split-Path $PSScriptRoot -Parent))
 if (-not $IsWindows) { throw 'Portable fork builds require Windows.' }
