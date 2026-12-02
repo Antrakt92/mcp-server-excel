@@ -103,6 +103,8 @@ public static partial class ExcelFileTool
     /// If the result is unknown, inspect the workbook before repeating the command.
     /// process-diagnostics samples resources of the owned Excel process or reports an exact recorded exit for the session.
     /// It reads the local Application log only when include_crash_event is true and an abnormal exit was confirmed.
+    /// include_windows samples top-level windows on the current desktop for a live owned Excel process, including VBA form frames.
+    /// It reports visibility and screen bounds without reading window text or interacting with Excel.
     /// compare-packages compares two saved XLSX/XLSM files without opening Excel.
     /// It returns added, removed and changed part names and SHA-256 hashes.
     /// matchesAllowlist reports whether every difference was allowed. A mismatch still returns the complete diff.
@@ -113,6 +115,7 @@ public static partial class ExcelFileTool
     /// <param name="workbook_session_id">Session for notices, operation-result, or process-diagnostics. Attach a discovered Protected View workbook before inspecting notices. Batch entry key: sessionId (outside args).</param>
     /// <param name="operation_id">UUID supplied with the tracked command. Required for operation-result. Batch args key: operationId.</param>
     /// <param name="include_crash_event">Check the local Application log for a confirmed abnormal exit during process-diagnostics. Batch args key: includeCrashEvent.</param>
+    /// <param name="include_windows">Sample current-desktop top-level window visibility and bounds for the live owned process during process-diagnostics. Batch args key: includeWindows.</param>
     /// <param name="before_path">Absolute Windows path to the original saved XLSX/XLSM. Required for compare-packages. Batch args key: beforePath.</param>
     /// <param name="after_path">Absolute Windows path to the resulting saved XLSX/XLSM. Required for compare-packages. Batch args key: afterPath.</param>
     /// <param name="allowed_parts">Exact package part names allowed to change. Omit to allow no changes. Batch args key: allowedParts.</param>
@@ -132,6 +135,7 @@ public static partial class ExcelFileTool
         [DefaultValue(null)] string? workbook_session_id = null,
         [McpActionParameter("operation-result", Required = true), DefaultValue(null)] string? operation_id = null,
         [McpActionParameter("process-diagnostics"), DefaultValue(false)] bool include_crash_event = false,
+        [McpActionParameter("process-diagnostics"), DefaultValue(false)] bool include_windows = false,
         [McpActionParameter("compare-packages", Required = true), DefaultValue(null)] string? before_path = null,
         [McpActionParameter("compare-packages", Required = true), DefaultValue(null)] string? after_path = null,
         [McpActionParameter("compare-packages"), DefaultValue(null)] string[]? allowed_parts = null,
@@ -145,7 +149,11 @@ public static partial class ExcelFileTool
                     new { operationId = operation_id }, cancellationToken), cancellationToken),
             FileReadAction.ProcessDiagnostics => ExcelToolsBase.ExecuteToolActionAsync("file_read", "process-diagnostics",
                 () => ExcelToolsBase.ForwardToServiceAsync(bridge, ExcelController.ProcessDiagnosticsCommand, workbook_session_id,
-                    new { includeCrashEvent = include_crash_event }, cancellationToken), cancellationToken),
+                    new
+                    {
+                        includeCrashEvent = include_crash_event,
+                        includeWindows = include_windows ? true : (bool?)null
+                    }, cancellationToken), cancellationToken),
             FileReadAction.ComparePackages => ExcelToolsBase.ExecuteToolActionAsync("file_read", "compare-packages",
                 () => ExcelToolsBase.ForwardToServiceAsync(bridge, ExcelController.PackageComparisonCommand, null,
                     new

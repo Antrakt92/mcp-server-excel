@@ -18,12 +18,14 @@ internal sealed partial class ExcelController
         using var args = JsonDocument.Parse(request.Args ?? "{}");
         var includeCrashEvent = args.RootElement.TryGetProperty("includeCrashEvent", out var option)
             && option.GetBoolean();
+        var includeWindows = args.RootElement.TryGetProperty("includeWindows", out var windowsOption)
+            && windowsOption.GetBoolean();
         if (!_processDiagnostics.Wait(0, request.CallerCancellation))
             return ExcelWorkerHost.Failure(request, "ServiceBusy", "Another Excel process diagnostic is running.");
 
         try
         {
-            return await Task.Run(() => ReadProcessDiagnostics(request, request.SessionId, includeCrashEvent),
+            return await Task.Run(() => ReadProcessDiagnostics(request, request.SessionId, includeCrashEvent, includeWindows),
                 request.CallerCancellation);
         }
         finally
@@ -32,18 +34,21 @@ internal sealed partial class ExcelController
         }
     }
 
-    private ServiceResponse ReadProcessDiagnostics(ServiceRequest request, string sessionId, bool includeCrashEvent)
+    private ServiceResponse ReadProcessDiagnostics(ServiceRequest request, string sessionId, bool includeCrashEvent, bool includeWindows)
     {
         var binding = FindOwnedProcess(sessionId);
         if (binding is { } owned)
         {
+            var windowSnapshot = includeWindows ? ExcelProcessWindowProbe.Read(owned.Identity, request.CallerCancellation) : null;
+            // Keep the existing identity-checked liveness sample after the optional desktop scan.
             var resources = ExcelProcessResourceProbe.Read(owned.Identity);
             if (resources.Status is ExcelProcessResourceStatus.Observed or ExcelProcessResourceStatus.Partial
                 && FindOwnedProcess(sessionId) == binding)
                 return ProcessDiagnosticResult(request, "active", ExcelMcpService.DescribeExcelProcess(owned.Identity),
-                    resources, nativeExit: null, crashEvent: null);
+                    resources, nativeExit: null, crashEvent: null, windowSnapshot);
         }
 
+        var unavailableWindows = includeWindows ? ExcelProcessWindowSnapshot.Unavailable : null;
         // Once the live binding is gone, use only exact retained evidence for this session.
         var terminal = _closedSessions.GetValueOrDefault(sessionId);
         if (!_sessions.ContainsKey(sessionId)
@@ -53,11 +58,11 @@ internal sealed partial class ExcelController
         {
             var crashEvent = includeCrashEvent ? ExcelCrashEventReader.Read(exit, request.CallerCancellation) : null;
             return ProcessDiagnosticResult(request, "exited", ExcelMcpService.DescribeExcelProcess(identity),
-                resources: null, CloseHistory.NativeDiagnostic(exit), crashEvent);
+                resources: null, CloseHistory.NativeDiagnostic(exit), crashEvent, unavailableWindows);
         }
 
         return ProcessDiagnosticResult(request, "unknown", ExcelMcpService.DescribeExcelProcess(null),
-            resources: null, nativeExit: null, crashEvent: null);
+            resources: null, nativeExit: null, crashEvent: null, unavailableWindows);
     }
 
     private bool WasOwnedSession(ExcelWorkerClient worker, string sessionId, ExcelProcessIdentity? identity) =>
@@ -88,7 +93,7 @@ internal sealed partial class ExcelController
 
     private static ServiceResponse ProcessDiagnosticResult(ServiceRequest request, string status,
         SessionExcelProcess excelProcess, ExcelProcessResourceSnapshot? resources, JsonObject? nativeExit,
-        ExcelCrashEventResult? crashEvent)
+        ExcelCrashEventResult? crashEvent, ExcelProcessWindowSnapshot? windowSnapshot)
     {
         return new ServiceResponse
         {
@@ -102,7 +107,8 @@ internal sealed partial class ExcelController
                 excelProcess,
                 resources,
                 nativeExit,
-                crashEvent
+                crashEvent,
+                windowSnapshot
             }, ServiceProtocol.JsonOptions)
         };
     }

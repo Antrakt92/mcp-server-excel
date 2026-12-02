@@ -18,8 +18,10 @@ namespace Sbroenne.ExcelMcp.McpServer.Tests.Unit;
 [Trait("RequiresExcel", "false")]
 public sealed class ProgramTestTransportLifecycleTests(ITestOutputHelper output)
 {
-    [Fact]
-    public async Task ProcessDiagnostics_UnknownSessionRemainsUnknownThroughToolAndBatch()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ProcessDiagnostics_UnknownSessionRemainsUnknownThroughToolAndBatch(bool includeWindows)
     {
         using var cancellation = new CancellationTokenSource();
         var input = new Pipe();
@@ -32,19 +34,20 @@ public sealed class ProgramTestTransportLifecycleTests(ITestOutputHelper output)
             {
                 ["action"] = "process-diagnostics",
                 ["workbook_session_id"] = session,
-                ["include_crash_event"] = true
+                ["include_crash_event"] = true,
+                ["include_windows"] = includeWindows
             }, cancellationToken: cancellation.Token);
             Assert.False(response.IsError, response.StructuredContent?.GetRawText());
-            AssertUnknownProcess(response.StructuredContent!.Value, session);
+            AssertUnknownProcess(response.StructuredContent!.Value, session, includeWindows);
 
             var batch = await host.Client.CallToolAsync("batch", new Dictionary<string, object?>
             {
                 ["action"] = "run",
                 ["workbook_session_id"] = session,
-                ["commands"] = new[] { new { command = "session.process-diagnostics", args = new { includeCrashEvent = true } } }
+                ["commands"] = new[] { new { command = "session.process-diagnostics", args = new { includeCrashEvent = true, includeWindows } } }
             }, cancellationToken: cancellation.Token);
             Assert.False(batch.IsError, batch.StructuredContent?.GetRawText());
-            AssertUnknownProcess(Assert.Single(batch.StructuredContent!.Value.GetProperty("results").EnumerateArray()), session);
+            AssertUnknownProcess(Assert.Single(batch.StructuredContent!.Value.GetProperty("results").EnumerateArray()), session, includeWindows);
         }
         finally
         {
@@ -52,7 +55,7 @@ public sealed class ProgramTestTransportLifecycleTests(ITestOutputHelper output)
         }
     }
 
-    private static void AssertUnknownProcess(JsonElement payload, string sessionId)
+    private static void AssertUnknownProcess(JsonElement payload, string sessionId, bool includeWindows)
     {
         Assert.Equal(sessionId, payload.GetProperty("sessionId").GetString());
         Assert.False(payload.TryGetProperty("workbook_session_id", out _));
@@ -61,6 +64,12 @@ public sealed class ProgramTestTransportLifecycleTests(ITestOutputHelper output)
         Assert.Equal("unknown", process.GetProperty("status").GetString());
         Assert.False(process.TryGetProperty("processId", out _));
         Assert.False(payload.TryGetProperty("crashEvent", out _));
+        Assert.Equal(includeWindows, payload.TryGetProperty("windowSnapshot", out var snapshot));
+        if (includeWindows)
+        {
+            Assert.Equal("unavailable", snapshot.GetProperty("status").GetString());
+            Assert.Empty(snapshot.GetProperty("windows").EnumerateArray());
+        }
     }
 
     [Fact]

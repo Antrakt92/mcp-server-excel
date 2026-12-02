@@ -16,24 +16,30 @@ public sealed class WorksheetViewOutlineHyperlinkToolTests(
     private readonly RecordingProgramTransportFixture _fixture = fixture;
 
     [Theory]
-    [InlineData(null)]
-    [InlineData("A1")]
-    [InlineData("H30:I32")]
-    public async Task SetView_MapsInputsAndReturnsObservedView(string? select)
+    [InlineData("E20", null)]
+    [InlineData("E20", "A1")]
+    [InlineData("E20", "H30:I32")]
+    [InlineData(null, "H30:I32")]
+    public async Task SetView_MapsInputsAndReturnsObservedView(string? topLeftCell, string? select)
     {
         Dictionary<string, object?> inputs = new()
         {
             ["action"] = "set-view",
             ["workbook_session_id"] = SessionId,
-            ["sheet_name"] = "Dashboard",
-            ["top_left_cell"] = "E20"
+            ["sheet_name"] = "Dashboard"
         };
+        Dictionary<string, string> expected = new() { ["sheetName"] = "Dashboard" };
+        if (topLeftCell is not null)
+        {
+            inputs["top_left_cell"] = topLeftCell;
+            expected["topLeftCell"] = topLeftCell;
+        }
         if (select is not null)
+        {
             inputs["select"] = select;
-        var expected = select is null
-            ? """{"sheetName":"Dashboard","topLeftCell":"E20"}"""
-            : JsonSerializer.Serialize(new { sheetName = "Dashboard", topLeftCell = "E20", select });
-        var output = await CallAsync("window", inputs, "window.set-view", expected,
+            expected["select"] = select;
+        }
+        var output = await CallAsync("window", inputs, "window.set-view", JsonSerializer.Serialize(expected),
             """{"success":true,"topLeftCell":"$E$20","selectionKind":"range","selectedRangeAddress":"$H$30:$I$32","activeCellAddress":"$H$30"}""");
         using var json = JsonDocument.Parse(output);
         Assert.Equal("$E$20", json.RootElement.GetProperty("topLeftCell").GetString());
@@ -43,8 +49,8 @@ public sealed class WorksheetViewOutlineHyperlinkToolTests(
     }
 
     [Theory]
-    [InlineData("sheet_name", "Dashboard", "top_left_cell")]
     [InlineData("top_left_cell", "A1", "sheet_name")]
+    [InlineData("select", "A1", "sheet_name")]
     public async Task SetView_MissingRequiredInput_IsProtocolError(string supplied, string value, string missing)
     {
         var result = await _fixture.CallResultWithoutDispatchAsync("window", new()

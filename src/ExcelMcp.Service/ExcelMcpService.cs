@@ -509,6 +509,7 @@ public sealed class ExcelMcpService : IDisposable
         ["allowReopen"] = "true only after separate approval to close and reopen the saved workbook; opening macros can run",
         ["operationId"] = "UUID from a tracked table.append, session.save, or vba.invoke request",
         ["includeCrashEvent"] = "whether to check the local Windows Application log for a confirmed abnormal exit",
+        ["includeWindows"] = "whether to sample top-level windows of the live owned process",
     };
 
     internal static void ValidateSessionActionArguments(string action, string? argsJson)
@@ -523,7 +524,7 @@ public sealed class ExcelMcpService : IDisposable
             "enable-editing" or "enable-connections" => ["approved", "allowRememberedTrust"],
             "enable-macros" => ["approved", "allowReopen"],
             "operation-result" => ["operationId"],
-            "process-diagnostics" => ["includeCrashEvent"],
+            "process-diagnostics" => ["includeCrashEvent", "includeWindows"],
             "compare-packages" => ["beforePath", "afterPath", "allowedParts", "includeStructure", "includeVbaProject"],
             _ => []
         };

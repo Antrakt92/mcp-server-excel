@@ -14,17 +14,20 @@ namespace Sbroenne.ExcelMcp.CLI.Tests.Integration;
 public sealed class WindowViewContractCliTests
 {
     [Theory]
-    [InlineData(null)]
-    [InlineData("A1")]
-    [InlineData("H30:I32")]
-    public async Task SetView_MapsInputsAndReturnsObservedView(string? select)
+    [InlineData("E20", null)]
+    [InlineData("E20", "A1")]
+    [InlineData("E20", "H30:I32")]
+    [InlineData(null, "H30:I32")]
+    public async Task SetView_MapsInputsAndReturnsObservedView(string? topLeftCell, string? select)
     {
         ServiceRequest? captured = null;
         List<string> command =
         [
             "-q", "window", "set-view", "--session", "session-1",
-            "--sheet-name", "Dashboard", "--top-left-cell", "E20"
+            "--sheet-name", "Dashboard"
         ];
+        if (topLeftCell is not null)
+            command.AddRange(["--top-left-cell", topLeftCell]);
         if (select is not null)
             command.AddRange(["--select", select]);
         var result = await InProcessCliHelper.RunAsync(command.ToArray(), request =>
@@ -42,7 +45,7 @@ public sealed class WindowViewContractCliTests
         Assert.Equal("session-1", captured.SessionId);
         using var args = JsonDocument.Parse(captured.Args!);
         Assert.Equal("Dashboard", args.RootElement.GetProperty("sheetName").GetString());
-        Assert.Equal("E20", args.RootElement.GetProperty("topLeftCell").GetString());
+        Assert.Equal(topLeftCell, args.RootElement.TryGetProperty("topLeftCell", out var origin) ? origin.GetString() : null);
         Assert.Equal(select, args.RootElement.TryGetProperty("select", out var selection) ? selection.GetString() : null);
         using var output = JsonDocument.Parse(result.Stdout);
         var data = output.RootElement.GetProperty("data");
@@ -54,7 +57,7 @@ public sealed class WindowViewContractCliTests
 
     [Theory]
     [InlineData("--top-left-cell", "A1")]
-    [InlineData("--sheet-name", "Dashboard")]
+    [InlineData("--select", "A1")]
     public async Task SetView_MissingRequiredInput_DoesNotDispatch(string flag, string value)
     {
         var dispatched = false;
