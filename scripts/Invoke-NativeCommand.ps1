@@ -195,8 +195,8 @@ public static async System.Threading.Tasks.Task<string> CaptureOutput(
             if ($handle -ne [IntPtr]::Zero -and -not [ExcelMcpValidation.JobApi]::CloseHandle($handle)) {
                 $cleanup.Add([ComponentModel.Win32Exception]::new())
             }
-            if ($process) { $process.Dispose() }
         }
+        if ($process) { $process.Dispose() }
         foreach ($pointer in @($information, $environmentBlock)) {
             if ($pointer -ne [IntPtr]::Zero) { [Runtime.InteropServices.Marshal]::FreeHGlobal($pointer) }
         }

@@ -204,6 +204,135 @@ public sealed class BatchCommandTests : IDisposable
         }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Batch_DaemonConnectionFailure_ReturnsIndexedUnsentResults(bool stopOnError)
+    {
+        using var output = new FlushRecordingWriter();
+        using var error = new StringWriter();
+        var client = new StartupFailingBatchClient(_ =>
+            Task.FromException<ICliRequestClient>(new TimeoutException("Test daemon startup did not complete.")));
+        var runtime = new CliCommandRuntime(client,
+            new StringReader("""
+                [
+                    {"command":"diag.ping"},
+                    {"command":"session.list"},
+                    {"command":"diag.echo","args":{"message":"unsent"}}
+                ]
+                """),
+            output, error, isOutputRedirected: true, daemonConnection: client);
+        string[] args = stopOnError ? ["--quiet", "batch", "--stop-on-error"] : ["--quiet", "batch"];
+
+        var exitCode = await Program.RunAsync(args, runtime);
+
+        Assert.Equal(1, exitCode);
+        Assert.Equal(1, client.ConnectAttempts);
+        var lines = output.ToString().Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries);
+        var expectedCount = stopOnError ? 1 : 3;
+        Assert.Equal(expectedCount, lines.Length);
+        Assert.Equal(expectedCount, output.Flushes);
+        var expectedProgress = $"Batch 1/3: diag.ping failed.{Environment.NewLine}";
+        if (!stopOnError)
+        {
+            expectedProgress += $"Batch 2/3: session.list started.{Environment.NewLine}" +
+                $"Batch 2/3: session.list completed.{Environment.NewLine}" +
+                $"Batch 3/3: diag.echo failed.{Environment.NewLine}";
+        }
+        Assert.Equal(expectedProgress, error.ToString());
+
+        (int Index, string Command)[] unsentCommands = stopOnError ? [(0, "diag.ping")]
+            : [(0, "diag.ping"), (2, "diag.echo")];
+        foreach (var (index, command) in unsentCommands)
+        {
+            using var json = JsonDocument.Parse(lines[index]);
+            var item = json.RootElement;
+            Assert.Equal(index, item.GetProperty("index").GetInt32());
+            Assert.Equal(command, item.GetProperty("command").GetString());
+            Assert.False(item.GetProperty("success").GetBoolean());
+            var failure = item.GetProperty("error");
+            Assert.Equal("Timeout", failure.GetProperty("category").GetString());
+            Assert.Equal(nameof(TimeoutException), failure.GetProperty("exceptionType").GetString());
+            Assert.Contains("Test daemon startup did not complete.", failure.GetProperty("message").GetString());
+            Assert.Equal("not-dispatched", item.GetProperty("partialState").GetProperty("outcome").GetString());
+        }
+
+        Assert.Equal(stopOnError ? 0 : 1, client.ControlRequests);
+        if (!stopOnError)
+        {
+            using var json = JsonDocument.Parse(lines[1]);
+            var diagnostic = json.RootElement;
+            Assert.Equal(1, diagnostic.GetProperty("index").GetInt32());
+            Assert.Equal("session.list", diagnostic.GetProperty("command").GetString());
+            Assert.True(diagnostic.GetProperty("success").GetBoolean());
+            Assert.Equal("running", diagnostic.GetProperty("data").GetProperty("daemonState").GetString());
+        }
+    }
+
+    [Fact]
+    public async Task Batch_CanceledDuringDaemonConnection_ReportsNoDispatchedEntries()
+    {
+        using var cancellation = new CancellationTokenSource();
+        using var output = new StringWriter();
+        using var error = new StringWriter();
+        var pending = new TaskCompletionSource<ICliRequestClient>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var client = new StartupFailingBatchClient(token =>
+        {
+            started.TrySetResult();
+            return pending.Task.WaitAsync(token);
+        });
+        var runtime = new CliCommandRuntime(client,
+            new StringReader("""[{"command":"diag.ping"},{"command":"session.list"}]"""),
+            output, error, isOutputRedirected: true, daemonConnection: client);
+        var execution = Program.RunAsync(["--quiet", "batch"], runtime, cancellationToken: cancellation.Token);
+
+        try
+        {
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        }
+        finally
+        {
+            cancellation.Cancel();
+        }
+
+        Assert.Equal(1, await execution.WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.Equal(1, client.ConnectAttempts);
+        Assert.Equal(0, client.ControlRequests);
+        Assert.Empty(output.ToString());
+        Assert.Equal($"Batch canceled before command 1/2 was sent.{Environment.NewLine}", error.ToString());
+    }
+
+    private sealed class StartupFailingBatchClient(Func<CancellationToken, Task<ICliRequestClient>> connect)
+        : ICliRequestClientFactory, ICliDaemonConnection
+    {
+        internal int ConnectAttempts { get; private set; }
+        internal int ControlRequests { get; private set; }
+
+        public Task<ICliRequestClient> ConnectAsync(CancellationToken cancellationToken)
+        {
+            ConnectAttempts++;
+            return connect(cancellationToken);
+        }
+
+        public DaemonConnectionPolicy.DaemonObservation Observe(string pipeName) =>
+            new(DaemonRunning: true, StartupInProgress: false);
+
+        public Task<ServiceResponse> SendControlRequestAsync(
+            string pipeName,
+            ServiceRequest request,
+            CancellationToken cancellationToken,
+            TimeSpan timeout)
+        {
+            ControlRequests++;
+            Assert.Equal("session.list", request.Command);
+            return Task.FromResult(new ServiceResponse { Success = true, Result = """{"sessions":[],"count":0}""" });
+        }
+
+        public DaemonConnectionPolicy.DaemonFailureState ResolveFailureState(
+            string pipeName, ServiceResponse response) => new(DaemonConnectionPolicy.RunningState, true);
+    }
+
     private sealed class FlushRecordingWriter(Action<int>? onFlush = null) : StringWriter
     {
         internal int Flushes { get; private set; }

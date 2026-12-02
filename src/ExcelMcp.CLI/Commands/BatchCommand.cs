@@ -163,6 +163,7 @@ internal sealed class BatchCommand : AsyncCommand<BatchCommand.Settings>
         using var connection = new BatchConnection(CliCommandRuntime.Current);
 
         string? activeSession = settings.SessionId;
+        Exception? connectionFailure = null;
         bool hasErrors = false;
 
         for (int i = 0; i < commands.Count; i++)
@@ -199,13 +200,49 @@ internal sealed class BatchCommand : AsyncCommand<BatchCommand.Settings>
 
             if (!diagnostic)
             {
-                try
+                if (connectionFailure is null)
                 {
-                    await connection.ConnectAsync(cancellationToken);
+                    try
+                    {
+                        await connection.ConnectAsync(cancellationToken);
+                    }
+                    catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                    {
+                        return ReportCancellation(i + 1, commands.Count);
+                    }
+                    catch (Exception ex)
+                    {
+                        // Keep one startup deadline per batch. Diagnostic reads can still use the control endpoint.
+                        connectionFailure = ex;
+                    }
                 }
-                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+
+                if (connectionFailure is not null)
                 {
-                    return ReportCancellation(i + 1, commands.Count);
+                    if (cancellationToken.IsCancellationRequested)
+                        return ReportCancellation(i + 1, commands.Count);
+
+                    var durationMs = itemTimer.ElapsedMilliseconds + validationDurations[i];
+                    var category = OperationFailureClassifier.Classify(connectionFailure) ?? "ServiceStartup";
+                    var failure = new ServiceResponse
+                    {
+                        Command = command,
+                        SessionId = sessionId,
+                        ErrorMessage = $"Daemon connection failed before command dispatch: {connectionFailure.Message}",
+                        ErrorCategory = category,
+                        ExceptionType = connectionFailure.GetType().Name,
+                        HResult = OperationFailureClassifier.GetComHResult(connectionFailure),
+                        InnerError = connectionFailure.InnerException?.Message,
+                        PartialState = JsonSerializer.Serialize(new { outcome = "not-dispatched" }, ServiceProtocol.JsonOptions)
+                    };
+                    CliTelemetry.TrackLocalFailure(command, durationMs, category);
+                    CliResultOutput.Write(failure, cmd.Command, durationMs, i);
+                    await CliCommandRuntime.Current.Output.FlushAsync(CancellationToken.None);
+                    CliCommandRuntime.Current.Error.WriteLine($"Batch {i + 1}/{commands.Count}: {cmd.Command} failed.");
+                    hasErrors = true;
+                    if (settings.StopOnError)
+                        break;
+                    continue;
                 }
             }
 

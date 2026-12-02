@@ -385,6 +385,69 @@ public sealed partial class PersistentServiceDrawingTests
         Assert.Empty(_drawingCommands.ListSparklines(batch, _sheetName).Sparklines);
     }
 
+    [Fact]
+    public void Sparklines_RetainSourceWorksheetAcrossCreateUpdateAndReads()
+    {
+        var batch = _fixture.BatchToken;
+        var sourceSheet = _fixture.CreateNamedTestSheet(batch, "Source O'Brien !$");
+        _rangeCommands.SetValues(batch, sourceSheet, "B2:E3", [[2, 4, 6, 8], [8, 6, 4, 2]]);
+        WriteSparklineData(batch);
+
+        const string qualifier = "'Source O''Brien !$'!";
+        var created = _drawingCommands.AddSparkline(batch, _sheetName, qualifier + "B2:E2", "F2");
+        Assert.True(created.Success, created.ErrorMessage);
+        Assert.EndsWith(qualifier[1..] + "B2:E2", created.Sparkline.SourceRange, StringComparison.Ordinal);
+
+        var updated = _drawingCommands.UpdateSparkline(batch, _sheetName, "F2",
+            sourceRange: qualifier + "B3:E3");
+        Assert.True(updated.Success, updated.ErrorMessage);
+        Assert.EndsWith(qualifier[1..] + "B3:E3", updated.Sparkline.SourceRange, StringComparison.Ordinal);
+
+        var read = _drawingCommands.GetSparkline(batch, _sheetName, "F2");
+        Assert.True(read.Success, read.ErrorMessage);
+        Assert.Equal(updated.Sparkline.SourceRange, read.Sparkline.SourceRange);
+        var listed = _drawingCommands.ListSparklines(batch, _sheetName);
+        Assert.True(listed.Success, listed.ErrorMessage);
+        Assert.Equal(updated.Sparkline.SourceRange, Assert.Single(listed.Sparklines).SourceRange);
+    }
+
+    [Fact]
+    public void Sparklines_RejectConflictingLocationQualifiersWithoutChangingEitherWorksheet()
+    {
+        var batch = _fixture.BatchToken;
+        var otherSheet = _fixture.CreateNamedTestSheet(batch, "Other Sparkline Sheet");
+        WriteSparklineData(batch);
+        _rangeCommands.SetValues(batch, otherSheet, "B2:E3", [[2, 4, 6, 8], [8, 6, 4, 2]]);
+        Assert.True(_drawingCommands.AddSparkline(batch, _sheetName, "B2:E2", $"'{_sheetName}'!$F$2").Success);
+        Assert.True(_drawingCommands.AddSparkline(batch, otherSheet, "B2:E2", "F2").Success);
+
+        var otherLocation = $"'{otherSheet}'!$F$2";
+        Assert.Throws<ArgumentException>(() => _drawingCommands.GetSparkline(batch, _sheetName, otherLocation));
+        Assert.Throws<ArgumentException>(() => _drawingCommands.UpdateSparkline(batch, _sheetName,
+            otherLocation, sourceRange: "B3:E3"));
+        Assert.Throws<ArgumentException>(() => _drawingCommands.DeleteSparkline(batch, _sheetName, otherLocation));
+        Assert.Throws<ArgumentException>(() => _drawingCommands.AddSparkline(batch, _sheetName,
+            "B3:E3", $"'{otherSheet}'!F3"));
+        Assert.Throws<ArgumentException>(() => _drawingCommands.DeleteSparkline(batch, _sheetName,
+            $"'[Other.xlsx]{_sheetName}'!F2"));
+        var workbookName = Path.GetFileName(_fixture.WorkbookPath);
+        Assert.Throws<ArgumentException>(() => _drawingCommands.DeleteSparkline(batch, _sheetName,
+            $@"'C:\Other\[{workbookName}]{_sheetName}'!F2"));
+
+        var target = _drawingCommands.GetSparkline(batch, _sheetName, $"'[{workbookName}]{_sheetName}'!F2");
+        Assert.True(target.Success, target.ErrorMessage);
+        Assert.Equal("B2:E2", target.Sparkline.SourceRange);
+        Assert.Equal("F2", Assert.Single(_drawingCommands.ListSparklines(batch, _sheetName).Sparklines).LocationRange);
+        var other = Assert.Single(_drawingCommands.ListSparklines(batch, otherSheet).Sparklines);
+        Assert.Equal("F2", other.LocationRange);
+        Assert.Equal("B2:E2", other.SourceRange);
+
+        var updated = _drawingCommands.UpdateSparkline(batch, _sheetName,
+            $"'[{workbookName}]{_sheetName}'!$F$2", sourceRange: "B3:E3");
+        Assert.True(updated.Success, updated.ErrorMessage);
+        Assert.Equal("B3:E3", updated.Sparkline.SourceRange);
+    }
+
     [Theory]
     [InlineData("font")]
     [InlineData("fill")]

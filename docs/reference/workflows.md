@@ -154,8 +154,13 @@ Batch commands use the same group and action names as the CLI
 (`group.action`, for example `worksheetstyle.set-tab-color`). Arguments use
 camel-case names, not CLI flags; for example, `--timeout-seconds` becomes
 `timeoutSeconds`. Check every NDJSON success
-flag, the exit status, and expected command count. Use `--stop-on-error`;
-otherwise errors do not stop later commands. Keep save/close outside the batch.
+flag, the exit status, and expected command count. Use `--stop-on-error` to
+stop at the first failed item. Cancellation or an unconfirmed outcome after
+dispatch can stop the batch even without that flag. If the CLI cannot connect
+to the daemon, affected items carry their original indexes and
+`partialState.outcome: "not-dispatched"`. Without `--stop-on-error`, independent
+diagnostic reads such as `session.list` can still run. Keep save/close outside
+the batch.
 
 ### Reading results
 

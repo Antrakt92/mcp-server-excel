@@ -2282,6 +2282,57 @@ public sealed partial class ServiceWorkbookLifecycleTests
     }
 
     [Fact]
+    public async Task Discovery_OwnedPathUpdateOutlivesWait_KeepsBatchAndClaimsInSync()
+    {
+        await RunWithCleanupAsync(async (service, directory, sessions) =>
+        {
+            var original = Path.Join(directory, "owned-path-before-timeout.xlsx");
+            var target = Path.Join(directory, "owned-path-after-timeout.xlsx");
+            var sessionId = await CreateSessionAsync(service, original);
+            sessions[sessionId] = 0;
+            var manager = service.SessionManager;
+            var owned = Assert.IsType<ExcelBatch>(manager.GetSession(sessionId));
+            var selection = await DiscoverReviewWorkbookAsync(service, Path.GetFileName(original));
+            owned.Execute((context, _) => context.Book.SaveAs(target));
+
+            var updating = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var releaseUpdate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            manager.BeforeDiscoveredOwnedPathUpdateHookForTests = () =>
+            {
+                updating.TrySetResult();
+                releaseUpdate.Task.WaitAsync(TimeSpan.FromSeconds(15)).GetAwaiter().GetResult();
+            };
+            var discovery = service.ProcessAsync(new ServiceRequest { Command = "session.discover" });
+            try
+            {
+                await updating.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                var response = await discovery.WaitAsync(TimeSpan.FromSeconds(10));
+                RequireSuccess(response);
+                using var result = JsonDocument.Parse(response.Result!);
+                Assert.False(result.RootElement.GetProperty("complete").GetBoolean());
+                Assert.Contains(result.RootElement.GetProperty("errors").EnumerateArray(),
+                    error => error.GetProperty("message").GetString()!.Contains(
+                        "Excel wait expired", StringComparison.Ordinal));
+            }
+            finally
+            {
+                manager.BeforeDiscoveredOwnedPathUpdateHookForTests = null;
+                releaseUpdate.TrySetResult();
+                await discovery;
+                await WaitForFixtureExcelReadyAsync(owned);
+            }
+
+            Assert.Equal(original, owned.WorkbookPath, ignoreCase: true);
+            Assert.Equal(original, Assert.Single(manager.GetOwnedFilePaths(sessionId)), ignoreCase: true);
+            var recovered = await DiscoverReviewWorkbookAsync(service, Path.GetFileName(target));
+            Assert.Equal(sessionId, recovered.GetProperty("sessionId").GetString());
+            Assert.Equal(selection.GetProperty("workbookId").GetString(), recovered.GetProperty("workbookId").GetString());
+            Assert.Equal(target, owned.WorkbookPath, ignoreCase: true);
+            Assert.Equal(target, Assert.Single(manager.GetOwnedFilePaths(sessionId)), ignoreCase: true);
+        });
+    }
+
+    [Fact]
     public async Task Shutdown_WorkbookOpenedAfterEmptyCheck_PreservesNewUnsavedWorkbook()
     {
         await RunWithCleanupAsync(async (service, directory, sessions) =>

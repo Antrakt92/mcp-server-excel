@@ -50,6 +50,12 @@ Finish or explicitly hand over current workbook work with the old version before
 
 ## When an MCP connection closes
 
+First check whether the client exposes the Excel MCP tools. If it does not,
+check that the server is enabled in the client's settings and inspect the
+client's startup log. An absent tool list provides no result from Excel.
+Verify server initialization and tool discovery on a fresh connection before
+opening a workbook.
+
 `Transport closed` means the client lost its connection to that server.
 The message alone gives no outcome for the last operation. If the client can
 reconnect the server, use that control. Otherwise start a fresh client session

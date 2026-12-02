@@ -386,6 +386,7 @@ public class PersistentServicePivotTableDataModelTests(
         Assert.Equal(PivotFieldArea.Filter, selection.Area);
         Assert.True(selection.LayoutAvailable);
         Assert.True(selection.SelectionStateAvailable);
+        Assert.Null(selection.SelectionError);
         Assert.False(selection.ShowAll);
         Assert.Equal([memberName], selection.SelectedMemberUniqueNames);
         Assert.Equal(1, selection.SelectedMemberCount);
