@@ -193,6 +193,7 @@ public partial class PivotTableCommands
         else
         {
             result.SelectionStateAvailable = true;
+            result.SelectionError = null;
             result.ShowAll = memberState.Value.ShowAll;
             result.MultipleSelectionEnabled = memberState.Value.MultipleSelectionEnabled;
             result.SelectedMemberCount = memberState.Value.SelectedMemberCount;
@@ -325,6 +326,7 @@ public partial class PivotTableCommands
             else
             {
                 result.SelectionStateAvailable = true;
+                result.SelectionError = null;
                 result.ShowAll = memberState.Value.ShowAll;
                 result.MultipleSelectionEnabled = memberState.Value.MultipleSelectionEnabled;
                 result.SelectedMemberCount = memberState.Value.SelectedMemberCount;

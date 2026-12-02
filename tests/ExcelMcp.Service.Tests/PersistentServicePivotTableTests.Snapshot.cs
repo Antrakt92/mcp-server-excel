@@ -78,6 +78,7 @@ public sealed partial class PersistentServicePivotTableTests
         var region = Assert.Single(snapshot.FieldSelections,
             selection => selection.FieldName == "Region");
         Assert.True(product.SelectionStateAvailable);
+        Assert.Null(product.SelectionError);
         Assert.False(product.ShowAll);
         Assert.Equal(["Widget"], product.SelectedMemberUniqueNames);
         Assert.Equal(1, product.SelectedMemberCount);
@@ -88,6 +89,7 @@ public sealed partial class PersistentServicePivotTableTests
         Assert.Equal("Widget", filter.Value1);
 
         Assert.True(region.SelectionStateAvailable);
+        Assert.Null(region.SelectionError);
         Assert.False(region.ShowAll);
         Assert.Empty(region.SelectedMemberUniqueNames);
         Assert.Equal(1, region.SelectedMemberCount);
@@ -120,6 +122,7 @@ public sealed partial class PersistentServicePivotTableTests
         Assert.Equal(PivotFieldArea.Row, region.Area);
         Assert.Equal(1, region.Position);
         Assert.True(region.SelectionStateAvailable);
+        Assert.Null(region.SelectionError);
         Assert.True(region.ShowAll);
         Assert.Null(region.MultipleSelectionEnabled);
         Assert.Empty(region.SelectedMemberUniqueNames);
