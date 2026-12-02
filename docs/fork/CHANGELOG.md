@@ -65,7 +65,6 @@ retains the original project's version numbers and contributor credits.
 ### Development dependencies
 
 - CodeQL Action 4.39.4 → 4.39.5.
-- MkDocs Material 9.8.1 → 9.8.2.
 
 ## 5.11.2 — 2026-12-01
 
