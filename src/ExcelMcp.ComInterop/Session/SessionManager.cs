@@ -523,6 +523,7 @@ public sealed class SessionManager : IDisposable
     internal Action<ExcelBatch>? AfterOwnedCloseDiscoveryHookForTests { get; set; }
     internal Action? AfterAttachmentRefreshHookForTests { get; set; }
     internal Action? AfterOwnedWorkbookMatchHookForTests { get; set; }
+    internal Action? BeforeDiscoveredOwnedPathUpdateHookForTests { get; set; }
 
     /// <summary>Discovers already-open workbooks in the current user's Windows session.</summary>
     public Task<WorkbookDiscoveryResult> DiscoverOpenWorkbooksAsync() => DiscoverOpenWorkbooksAsync(null);
@@ -843,25 +844,54 @@ public sealed class SessionManager : IDisposable
                         ValidateOwnedWorkbookLocations(ownedCandidates);
                         reserved = ReserveSessionFilePath(ownedSessionId, currentPath);
                     }
+                    var updateGate = new Lock();
+                    var acceptingPathUpdate = true;
+                    var pathUpdated = false;
                     try
                     {
                         ExcelBatchWait.Execute(owned, TimeSpan.FromSeconds(2),
                             (_, _) =>
                             {
-                                if (owned.FindOwnedWorkbookPathOnExcelThread(workbook) is null)
+                                var updatePath = owned.PrepareOwnedWorkbookPathUpdateOnExcelThread(
+                                    previousPath, currentPath);
+                                if (!string.Equals(owned.FindOwnedWorkbookPathOnExcelThread(workbook),
+                                    previousPath, StringComparison.OrdinalIgnoreCase))
                                 {
                                     throw new InvalidOperationException(
                                         "The owned workbook location changed during discovery. Discover open workbooks again.");
                                 }
-                                owned.UpdateOwnedWorkbookPath(previousPath, currentPath);
+                                BeforeDiscoveredOwnedPathUpdateHookForTests?.Invoke();
+                                lock (updateGate)
+                                {
+                                    if (acceptingPathUpdate)
+                                    {
+                                        updatePath();
+                                        pathUpdated = true;
+                                    }
+                                }
                                 return 0;
                             });
-                        UpdateSessionFilePath(ownedSessionId, currentPath, previousPath);
-                        ownedCandidates[index] = (ownedSessionId, owned, owned.LocationRevision);
                     }
                     finally
                     {
-                        ReleaseSessionFilePathReservation(ownedSessionId, reserved);
+                        // COM may finish its probe after the wait expires. Do not let a
+                        // late callback change the batch path after releasing its claim.
+                        lock (updateGate)
+                        {
+                            acceptingPathUpdate = false;
+                            try
+                            {
+                                if (pathUpdated)
+                                {
+                                    UpdateSessionFilePath(ownedSessionId, currentPath, previousPath);
+                                    ownedCandidates[index] = (ownedSessionId, owned, owned.LocationRevision);
+                                }
+                            }
+                            finally
+                            {
+                                ReleaseSessionFilePathReservation(ownedSessionId, reserved);
+                            }
+                        }
                     }
                 }
                 return ownedSessionId;

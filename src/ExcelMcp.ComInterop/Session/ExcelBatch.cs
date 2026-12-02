@@ -1172,47 +1172,52 @@ internal sealed partial class ExcelBatch : IExcelBatch, IExcelBatchTeardownState
 
     public string WorkbookPath => _workbookPath;
 
-    public void UpdateWorkbookPath(string workbookPath) => UpdateOwnedWorkbookPath(_workbookPath, workbookPath);
-
-    internal void UpdateOwnedWorkbookPath(string previousWorkbookPath, string workbookPath)
+    public void UpdateWorkbookPath(string workbookPath)
     {
         ObjectDisposedException.ThrowIf(_disposed != 0, nameof(ExcelBatch));
-        var previousPath = WorkbookLocation.Normalize(previousWorkbookPath);
-        var normalizedPath = WorkbookLocation.Normalize(workbookPath);
-
-        void UpdatePath()
-        {
-            if (_workbooks == null || _excel == null || _workbook == null)
-            {
-                throw new InvalidOperationException("Workbooks not initialized");
-            }
-
-            var index = Array.FindIndex(_allWorkbookPaths,
-                path => string.Equals(path, previousPath, StringComparison.OrdinalIgnoreCase));
-            if (index < 0)
-                throw new InvalidOperationException($"Tracked workbook path '{previousPath}' was not found.");
-            if (!_workbooks.Remove(previousPath, out var workbook))
-            {
-                throw new InvalidOperationException($"Tracked workbook '{previousPath}' was not found.");
-            }
-
-            _workbooks[normalizedPath] = workbook;
-            _allWorkbookPaths[index] = normalizedPath;
-            if (index == 0)
-            {
-                _workbookPath = normalizedPath;
-                _context = new ExcelContext(normalizedPath, _excel, _workbook, _context!.Capabilities)
-                {
-                    ProcessIdentity = _excelProcessIdentity
-                };
-            }
-            InvalidateLocationSnapshot();
-        }
-
+        var previousPath = _workbookPath;
+        void UpdatePath() => PrepareOwnedWorkbookPathUpdateOnExcelThread(previousPath, workbookPath)();
         if (Thread.CurrentThread == _staThread)
             UpdatePath();
         else
             Execute((_, _) => UpdatePath());
+    }
+
+    // Prepare everything that can call Excel before publishing the managed path change.
+    internal Action PrepareOwnedWorkbookPathUpdateOnExcelThread(string previousWorkbookPath, string workbookPath)
+    {
+        ObjectDisposedException.ThrowIf(_disposed != 0, nameof(ExcelBatch));
+        var previousPath = WorkbookLocation.Normalize(previousWorkbookPath);
+        var normalizedPath = WorkbookLocation.Normalize(workbookPath);
+        var workbooks = _workbooks;
+        if (workbooks == null || _excel == null || _workbook == null)
+            throw new InvalidOperationException("Workbooks not initialized");
+
+        var index = Array.FindIndex(_allWorkbookPaths,
+            path => string.Equals(path, previousPath, StringComparison.OrdinalIgnoreCase));
+        if (index < 0)
+            throw new InvalidOperationException($"Tracked workbook path '{previousPath}' was not found.");
+        if (!workbooks.TryGetValue(previousPath, out var workbook))
+            throw new InvalidOperationException($"Tracked workbook '{previousPath}' was not found.");
+
+        var updatedContext = index == 0
+            ? new ExcelContext(normalizedPath, _excel, _workbook, _context!.Capabilities)
+            {
+                ProcessIdentity = _excelProcessIdentity
+            }
+            : null;
+        return () =>
+        {
+            workbooks.Remove(previousPath);
+            workbooks[normalizedPath] = workbook;
+            _allWorkbookPaths[index] = normalizedPath;
+            if (updatedContext is not null)
+            {
+                _workbookPath = normalizedPath;
+                _context = updatedContext;
+            }
+            InvalidateLocationSnapshot();
+        };
     }
 
     public ILogger Logger => _logger;
