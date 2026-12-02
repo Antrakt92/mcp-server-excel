@@ -1,4 +1,5 @@
 using Sbroenne.ExcelMcp.CLI.Infrastructure;
+using Sbroenne.ExcelMcp.Service;
 using Xunit;
 
 namespace Sbroenne.ExcelMcp.CLI.Tests.Unit;
@@ -10,6 +11,39 @@ namespace Sbroenne.ExcelMcp.CLI.Tests.Unit;
 [Trait("Speed", "Fast")]
 public sealed class DaemonStateObservationTests
 {
+    [Theory]
+    [InlineData("service.shutdown", "Timeout", false)]
+    [InlineData("service.shutdown", "ServiceUnavailable", false)]
+    [InlineData("service.status", "Timeout", true)]
+    [InlineData("service.ping", "ServiceUnavailable", true)]
+    [InlineData("session.list", "Timeout", true)]
+    public async Task ObservedControl_WhenDaemonAppearsAfterTransportFailure_RetriesOnlyObservation(
+        string command, string errorCategory, bool shouldRetry)
+    {
+        var observations = 0;
+        var connectTimeouts = new List<TimeSpan?>();
+        var failure = new ServiceResponse { ErrorCategory = errorCategory };
+        var secondResponse = new ServiceResponse { Success = true };
+
+        var response = await DaemonConnectionPolicy.SendObservedControlRequestAsync(
+            command,
+            DaemonConnectionPolicy.ControlTimeout,
+            () => new DaemonConnectionPolicy.DaemonObservation(
+                DaemonRunning: observations++ != 0, StartupInProgress: false),
+            (_, connectTimeout) =>
+            {
+                connectTimeouts.Add(connectTimeout);
+                return Task.FromResult(connectTimeouts.Count == 1 ? failure : secondResponse);
+            });
+
+        Assert.Equal(shouldRetry ? 2 : 1, observations);
+        Assert.Equal(shouldRetry ? 2 : 1, connectTimeouts.Count);
+        Assert.Equal(DaemonConnectionPolicy.StoppedConnectTimeout, connectTimeouts[0]);
+        if (shouldRetry)
+            Assert.Null(connectTimeouts[1]);
+        Assert.Same(shouldRetry ? secondResponse : failure, response);
+    }
+
     [Fact]
     public async Task IsDaemonMutexHeld_LegacyDaemonMutexIsHeld_ReturnsTrue()
     {

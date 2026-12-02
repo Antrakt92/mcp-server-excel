@@ -1,6 +1,8 @@
+using Sbroenne.ExcelMcp.ComInterop;
 using Sbroenne.ExcelMcp.ComInterop.Session;
 using Sbroenne.ExcelMcp.Core.Commands.Drawing;
 using Xunit;
+using Excel = Microsoft.Office.Interop.Excel;
 
 namespace Sbroenne.ExcelMcp.Service.Tests;
 
@@ -446,6 +448,162 @@ public sealed partial class PersistentServiceDrawingTests
             $"'[{workbookName}]{_sheetName}'!$F$2", sourceRange: "B3:E3");
         Assert.True(updated.Success, updated.ErrorMessage);
         Assert.Equal("B3:E3", updated.Sparkline.SourceRange);
+    }
+
+    [Theory]
+    [InlineData("get-object")]
+    [InlineData("update-object")]
+    [InlineData("delete-object")]
+    [InlineData("duplicate-object")]
+    public async Task DrawingObject_AmbiguousExistingName_RefusesSelectionAndPreservesBothDrawings(string action)
+    {
+        var batch = _fixture.BatchToken;
+        var first = RequireSuccess(_drawingCommands.AddShape(batch, _sheetName, DrawingShapeType.Rectangle,
+            "FirstShape", left: 10, top: 20, text: "First")).DrawingObject;
+        var second = RequireSuccess(_drawingCommands.AddShape(batch, _sheetName, DrawingShapeType.Rectangle,
+            "SecondShape", left: 30, top: 40, text: "Second")).DrawingObject;
+        _fixture.ExecuteRawVerification((context, _) =>
+        {
+            Excel.Worksheet? sheet = null;
+            Excel.Shapes? shapes = null;
+            Excel.Shape? shape = null;
+            try
+            {
+                sheet = ComUtilities.FindSheet(context.Book, _sheetName);
+                Assert.NotNull(sheet);
+                shapes = sheet.Shapes;
+                shape = shapes.Item("SecondShape");
+                shape.Name = "firstshape";
+                Assert.Equal("FirstShape", shape.Name, ignoreCase: true);
+                Assert.Equal(2, shapes.Count);
+            }
+            finally
+            {
+                ComUtilities.Release(ref shape);
+                ComUtilities.Release(ref shapes);
+                ComUtilities.Release(ref sheet);
+            }
+        });
+
+        var response = await _fixture.SendForFailureAsync($"drawing.{action}", action == "update-object"
+            ? new { sheetName = _sheetName, objectName = "FirstShape", newName = "WouldChange", left = 99, text = "Changed" }
+            : (object)new { sheetName = _sheetName, objectName = "FirstShape" });
+
+        Assert.Equal("Conflict", response.ErrorCategory);
+        Assert.Contains("Multiple drawing objects match", response.ErrorMessage, StringComparison.Ordinal);
+        var remaining = RequireSuccess(_drawingCommands.ListObjects(batch, _sheetName)).DrawingObjects;
+        Assert.Equal(2, remaining.Count);
+        foreach (var original in new[] { first, second })
+        {
+            var actual = Assert.Single(remaining, drawing => drawing.Left == original.Left);
+            Assert.Equal("FirstShape", actual.Name, ignoreCase: true);
+            Assert.Equal(original.Top, actual.Top);
+            Assert.Equal(original.Text, actual.Text);
+        }
+    }
+
+    [Theory]
+    [InlineData("image")]
+    [InlineData("shape")]
+    [InlineData("text box")]
+    [InlineData("connector")]
+    [InlineData("form control")]
+    public void AddObject_DuplicateName_DoesNotLeaveAnObject(string kind)
+    {
+        var batch = _fixture.BatchToken;
+        var original = _drawingCommands.AddShape(batch, _sheetName, DrawingShapeType.Rectangle,
+            "RetainedShape", left: 10, top: 20, text: "Before", fillColor: "#4472C4");
+        Assert.True(original.Success, original.ErrorMessage);
+
+        const string duplicate = "retainedshape";
+        var exception = Assert.Throws<ArgumentException>(() =>
+        {
+            _ = kind switch
+            {
+                "image" => _drawingCommands.AddImage(batch, _sheetName, CreateTestPng(), duplicate),
+                "shape" => _drawingCommands.AddShape(batch, _sheetName, name: duplicate),
+                "text box" => _drawingCommands.AddTextBox(batch, _sheetName, "Attempted", name: duplicate),
+                "connector" => _drawingCommands.AddConnector(batch, _sheetName, name: duplicate),
+                _ => _drawingCommands.AddFormControl(batch, _sheetName, name: duplicate),
+            };
+        });
+
+        Assert.Contains("already exists on this worksheet", exception.Message, StringComparison.Ordinal);
+        AssertRetainedShape(batch);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void UpdateObject_InvalidName_PreservesNameGeometryAndText(bool overlong)
+    {
+        var batch = _fixture.BatchToken;
+        var created = _drawingCommands.AddShape(batch, _sheetName, DrawingShapeType.Rectangle,
+            "RetainedShape", left: 10, top: 20, text: "Before", fillColor: "#4472C4");
+        Assert.True(created.Success, created.ErrorMessage);
+
+        string invalidName = overlong ? new string('N', 255) : " ";
+        var exception = Assert.Throws<ArgumentException>(() =>
+            _drawingCommands.UpdateObject(batch, _sheetName, "RetainedShape",
+                newName: invalidName, left: 99, text: "After"));
+
+        Assert.Contains("nonempty and at most 254 characters", exception.Message, StringComparison.Ordinal);
+        AssertRetainedShape(batch);
+    }
+
+    [Theory]
+    [InlineData("FirstShape")]
+    [InlineData("firstshape")]
+    public void UpdateObject_DuplicateName_PreservesBothDrawings(string duplicateName)
+    {
+        var batch = _fixture.BatchToken;
+        var first = _drawingCommands.AddShape(batch, _sheetName, DrawingShapeType.Rectangle,
+            "FirstShape", left: 10, top: 20, text: "First");
+        var second = _drawingCommands.AddShape(batch, _sheetName, DrawingShapeType.Rectangle,
+            "SecondShape", left: 30, top: 40, text: "Second");
+        Assert.True(first.Success, first.ErrorMessage);
+        Assert.True(second.Success, second.ErrorMessage);
+
+        var exception = Assert.Throws<ArgumentException>(() =>
+            _drawingCommands.UpdateObject(batch, _sheetName, "SecondShape",
+                newName: duplicateName, left: 99, top: 88, text: "Changed"));
+
+        Assert.Contains("already exists on this worksheet", exception.Message, StringComparison.Ordinal);
+        var listed = _drawingCommands.ListObjects(batch, _sheetName);
+        Assert.True(listed.Success, listed.ErrorMessage);
+        Assert.Equal(2, listed.DrawingObjects.Count);
+        foreach (var original in new[] { first.DrawingObject, second.DrawingObject })
+        {
+            var actual = Assert.Single(listed.DrawingObjects, drawing => drawing.Name == original.Name);
+            Assert.Equal(original.Left, actual.Left);
+            Assert.Equal(original.Top, actual.Top);
+            Assert.Equal(original.Width, actual.Width);
+            Assert.Equal(original.Height, actual.Height);
+            Assert.Equal(original.Text, actual.Text);
+        }
+    }
+
+    [Theory]
+    [InlineData("OriginalShape")]
+    [InlineData("originalshape")]
+    public void UpdateObject_SameName_AllowsUpdatingDrawing(string newName)
+    {
+        var batch = _fixture.BatchToken;
+        var created = _drawingCommands.AddShape(batch, _sheetName, DrawingShapeType.Rectangle,
+            "OriginalShape", left: 10, top: 20, text: "Before");
+        Assert.True(created.Success, created.ErrorMessage);
+
+        var updated = _drawingCommands.UpdateObject(batch, _sheetName, "OriginalShape",
+            newName: newName, left: 99, text: "After");
+
+        Assert.True(updated.Success, updated.ErrorMessage);
+        var listed = _drawingCommands.ListObjects(batch, _sheetName);
+        Assert.True(listed.Success, listed.ErrorMessage);
+        var actual = Assert.Single(listed.DrawingObjects);
+        Assert.Equal(updated.DrawingObject.Name, actual.Name);
+        Assert.Equal(newName, actual.Name, ignoreCase: true);
+        Assert.Equal(99, actual.Left, precision: 1);
+        Assert.Equal("After", actual.Text);
     }
 
     [Theory]

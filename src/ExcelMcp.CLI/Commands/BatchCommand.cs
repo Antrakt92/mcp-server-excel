@@ -198,7 +198,9 @@ internal sealed class BatchCommand : AsyncCommand<BatchCommand.Settings>
                 continue;
             }
 
-            if (!diagnostic)
+            var readOnlyServiceControl = command is "service.status" or "service.ping";
+            // Service controls observe or stop an existing daemon. Only ordinary work may start one.
+            if (!diagnostic && !readOnlyServiceControl && command != "service.shutdown")
             {
                 if (connectionFailure is null)
                 {
@@ -320,7 +322,7 @@ internal sealed class BatchCommand : AsyncCommand<BatchCommand.Settings>
             {
                 hasErrors = true;
                 if (settings.StopOnError || cancellationToken.IsCancellationRequested ||
-                    outcome.CompletionUnconfirmed) break;
+                    (outcome.CompletionUnconfirmed && !readOnlyServiceControl)) break;
             }
         }
 

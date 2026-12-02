@@ -182,7 +182,7 @@ public sealed partial class DrawingCommands
         Excel.Shape? existing = null;
         try
         {
-            existing = FindShape(shapes, name, ct);
+            existing = FindShape(shapes, name, ct, requireUnique: false);
             if (existing != null) throw new ArgumentException($"Drawing object '{name}' already exists on this worksheet.");
         }
         finally
