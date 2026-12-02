@@ -438,10 +438,14 @@ public sealed class InProcessCliCommandTests
         var path = Path.Combine(Path.GetTempPath(), $"missing-{Guid.NewGuid():N}", "result.json");
         var factory = new RecordingClientFactory(new ServiceResponse { Success = true, Result = data });
         var output = new StringWriter();
-        var exit = await Program.RunAsync(
-            ["--quiet", "chartconfig", "get-axis-number-format", "--session", "target",
-                "--chart-name", "Revenue", "--axis", "Value", "--output", path],
-            CreateRuntime(factory, output, new StringWriter()));
+        // A chart axis always supplies a format. Exercise explicit null data on
+        // the legacy write-result path, where an absent result is still allowed.
+        string[] command = data == "null"
+            ? ["--quiet", "range", "set-values", "--session", "target", "--sheet-name", "Data",
+                "--range-address", "A1", "--values", "[[1]]", "--output", path]
+            : ["--quiet", "chartconfig", "get-axis-number-format", "--session", "target",
+                "--chart-name", "Revenue", "--axis", "Value", "--output", path];
+        var exit = await Program.RunAsync(command, CreateRuntime(factory, output, new StringWriter()));
         Assert.Equal(1, exit);
         Assert.Single(factory.Requests);
         using var result = JsonDocument.Parse(output.ToString());
@@ -673,6 +677,8 @@ public sealed class InProcessCliCommandTests
     [InlineData(true, null)]
     [InlineData(false, " ")]
     [InlineData(true, " ")]
+    [InlineData(false, "null")]
+    [InlineData(true, "null")]
     public async Task ReadWithoutPayload_ReportsInvalidResponse(bool batch, string? payload)
     {
         var factory = new RecordingClientFactory(new ServiceResponse { Success = true, Result = payload });
@@ -2216,15 +2222,14 @@ public sealed class InProcessCliCommandTests
             Responder = request =>
             {
                 trace.Add($"connected:{request.Command}");
-                return Task.FromResult(request.Command == "session.list" ? list
-                    : new ServiceResponse { Success = true, Result = """{"success":true}""" });
+                return Task.FromResult(new ServiceResponse { Success = true, Result = """{"success":true}""" });
             }
         };
         var daemon = new RecordingDaemonConnection(list, new(DaemonConnectionPolicy.RunningState, Running: true))
         {
             Responder = (request, _) =>
             {
-                Assert.Equal(0, factory.ConnectionCount);
+                Assert.Equal(trace.Count == 0 ? 0 : 1, factory.ConnectionCount);
                 trace.Add($"observed:{request.Command}");
                 return Task.FromResult(list);
             }
@@ -2240,7 +2245,7 @@ public sealed class InProcessCliCommandTests
 
         Assert.Equal(0, exit);
         Assert.Equal(1, factory.ConnectionCount);
-        Assert.Equal(["observed:session.list", "connected:range.set-values", "connected:session.list"], trace);
+        Assert.Equal(["observed:session.list", "connected:range.set-values", "observed:session.list"], trace);
         var lines = output.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries);
         using var before = JsonDocument.Parse(lines[0]);
         using var after = JsonDocument.Parse(lines[2]);

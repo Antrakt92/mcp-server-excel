@@ -199,8 +199,9 @@ internal sealed class BatchCommand : AsyncCommand<BatchCommand.Settings>
             }
 
             var readOnlyServiceControl = command is "service.status" or "service.ping";
-            // Service controls observe or stop an existing daemon. Only ordinary work may start one.
-            if (!diagnostic && !readOnlyServiceControl && command != "service.shutdown")
+            var useControlDeadline = diagnostic || readOnlyServiceControl || command == "service.shutdown";
+            // Diagnostics and service controls operate on an existing daemon. Only ordinary work may start one.
+            if (!useControlDeadline)
             {
                 if (connectionFailure is null)
                 {
@@ -274,7 +275,7 @@ internal sealed class BatchCommand : AsyncCommand<BatchCommand.Settings>
             {
                 response = await CliTelemetry.TrackCommandAsync(
                     request,
-                    () => connection.SendAsync(request, cancellationToken));
+                    () => connection.SendAsync(request, useControlDeadline, cancellationToken));
             }
             catch (Exception ex)
             {
@@ -294,7 +295,23 @@ internal sealed class BatchCommand : AsyncCommand<BatchCommand.Settings>
                 };
             }
 
-            var outcome = connection.ReadResponse(request, response, receiptLookups[i]);
+            ResultJson outcome;
+            try
+            {
+                outcome = connection.ReadResponse(request, response, receiptLookups[i]);
+            }
+            // Duplicate JSON properties can throw ArgumentException when JsonObject first reads them.
+            catch (Exception ex) when (ex is JsonException or ArgumentException &&
+                (readOnlyServiceControl || ServiceRegistry.GetResultContract(command) is { ReadOnly: true }))
+            {
+                outcome = ResultJson.Read(null, command, delivered: false,
+                    message: (!response.Success ? response.ErrorMessage : null)
+                        ?? "The daemon returned an invalid response for this read operation.",
+                    category: (!response.Success ? response.ErrorCategory : null) ?? "InvalidResponse",
+                    sessionId: response.SessionId ?? request.SessionId,
+                    exceptionType: response.ExceptionType ?? ex.GetType().Name,
+                    hresult: response.HResult, innerError: response.InnerError);
+            }
             // Auto-capture sessionId from session.open/create/attach results
             if (outcome.Success && activeSession == null &&
                 command is "session.open" or "session.attach" or "session.create")
@@ -349,10 +366,14 @@ internal sealed class BatchCommand : AsyncCommand<BatchCommand.Settings>
         internal async Task ConnectAsync(CancellationToken cancellationToken) =>
             _client ??= await runtime.ClientFactory.ConnectAsync(cancellationToken);
 
-        internal Task<ServiceResponse> SendAsync(ServiceRequest request, CancellationToken cancellationToken) =>
-            _client is { } client ? client.SendAsync(request, cancellationToken)
-                : runtime.DaemonConnection.SendControlRequestAsync(
-                    _pipeName, request, cancellationToken, DaemonConnectionPolicy.ControlTimeout);
+        internal Task<ServiceResponse> SendAsync(
+            ServiceRequest request, bool useControlDeadline, CancellationToken cancellationToken) =>
+            // A cached workbook client still uses the workbook request timeout on its control pipe.
+            useControlDeadline
+                ? runtime.DaemonConnection.SendControlRequestAsync(
+                    _pipeName, request, cancellationToken, DaemonConnectionPolicy.ControlTimeout)
+                : (_client ?? throw new InvalidOperationException("The batch client is not connected."))
+                    .SendAsync(request, cancellationToken);
 
         internal ResultJson ReadResponse(ServiceRequest request, ServiceResponse response, Guid? lookupId) =>
             request.Command switch

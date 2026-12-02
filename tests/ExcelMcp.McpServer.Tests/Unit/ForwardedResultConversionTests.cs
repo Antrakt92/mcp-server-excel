@@ -44,7 +44,12 @@ public sealed class ForwardedResultConversionTests
         Assert.True(JsonElement.DeepEquals(typedJson.RootElement, typed.StructuredContent!.Value));
         Assert.True(JsonElement.DeepEquals(previous.StructuredContent!.Value, typed.StructuredContent.Value));
         Assert.Equal(previousTelemetry, typedTelemetry);
-        Assert.Equal(scenario is "failure" or "nested-failure" or "diagnostic", typed.IsError);
+        Assert.Equal(scenario is "failure" or "nested-failure" or "diagnostic" or "null", typed.IsError);
+        if (scenario == "null")
+        {
+            Assert.Equal("InvalidResponse", typedJson.RootElement.GetProperty("errorCategory").GetString());
+            Assert.False(typedJson.RootElement.TryGetProperty("result", out _));
+        }
         if (scenario == "failure")
         {
             Assert.Equal("Conflict", typedJson.RootElement.GetProperty("errorCategory").GetString());
@@ -120,6 +125,7 @@ public sealed class ForwardedResultConversionTests
     [Theory]
     [InlineData(null)]
     [InlineData(" ")]
+    [InlineData("null")]
     public async Task TypedForwarding_ReadWithoutResultReportsInvalidResponse(string? payload)
     {
         ToolInvocationResult? telemetry = null;
