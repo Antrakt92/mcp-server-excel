@@ -7,6 +7,7 @@ retains the original project's version numbers and contributor credits.
 
 | Version | Published | Summary |
 | --- | --- | --- |
+| [5.12.1](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.12.1) | 2026-12-02 | VBA edits, drawing names, and session shutdown |
 | [5.12.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.12.0) | 2026-12-02 | VBA component rename and clearer Excel diagnostics |
 | [5.11.2](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.11.2) | 2026-12-01 | VBA macro options, filtered range copy, and dependency updates |
 | [5.11.1](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.11.1) | 2026-11-28 | Safer workbook edits and clearer session errors |
@@ -41,6 +42,22 @@ retains the original project's version numbers and contributor credits.
 | [3.0.1](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v3.0.1) | 2026-10-29 | Named-range and chart fixes, idle-resource repair, dependency updates |
 | [3.0.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v3.0.0) | 2026-10-29 | Audit sessions, bounded reads, guarded VBA and CLI migration |
 | [2.5.4](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v2.5.4) | 2026-10-25 | First stable fork: process lifetime and portable packages |
+
+## 5.12.1 — 2026-12-02
+
+### VBA
+
+- VBA import and source replacement now accept trailing spaces that the editor removes after ordinary code. Verification still checks changes inside strings, comments, and continuation lines, and hashes reflect the source Excel stored.
+- When a change fits inside one supported VBA procedure body, module replacement and update keep the procedure's declaration and closing line in place. This preserves existing macro shortcuts and descriptions in the verified case. Unchanged source stays in place. Changes that require a full module rewrite warn you to check macro options afterward.
+
+### Drawings
+
+- Creating or renaming a drawing object rejects duplicate names before changing the workbook. Renaming also rejects blank names and names longer than 254 characters. If a sheet already contains duplicates, commands that target an object by name report the ambiguity. Listing the drawings still shows every object.
+
+### Sessions and CLI
+
+- A second close request for the same session returns Busy while the first request saves and closes the workbook. Shutdown leaves an Excel process alone while a close is already in progress, including when that process owns other workbooks.
+- CLI batch commands for service status, ping, and shutdown use an existing daemon. A status or ping timeout lets the next entry run unless `--stop-on-error` is set. A shutdown request with an uncertain result is never replayed.
 
 ## 5.12.0 — 2026-12-02
 
