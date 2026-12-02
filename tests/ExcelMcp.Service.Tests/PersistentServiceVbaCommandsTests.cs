@@ -345,6 +345,7 @@ End Sub";
         string fixtureModule = Path.Join(fixtureDirectory, "procedure-macro-options.bas");
         File.WriteAllText(fixtureModule, $$"""
             Attribute VB_Name = "{{moduleName}}"
+            Option Explicit
             Public Sub {{procedure}}()
             Attribute {{procedure}}.VB_Description = "{{description}}"
             Attribute {{procedure}}.VB_ProcData.VB_Invoke_Func = "D\n14"
@@ -382,8 +383,19 @@ End Sub";
         var unchanged = RequireSuccess(_scriptCommands.ReplaceModule(batch, moduleName, module.SourceHash, module.Code!));
         Assert.Contains("No lines were rewritten", unchanged.Message, StringComparison.Ordinal);
         Assert.Equal(module.SourceHash, unchanged.SourceHash);
-        var bodyEdit = RequireSuccess(_scriptCommands.ReplaceModule(batch, moduleName, module.SourceHash,
-            "Public Sub ShortcutTarget()\n    Debug.Print 4\nEnd Sub"));
+        string paddedCode = module.Code!.Replace("Option Explicit", "Option Explicit ", StringComparison.Ordinal);
+        Assert.NotEqual(module.Code, paddedCode);
+        var padded = RequireSuccess(_scriptCommands.ReplaceModule(batch, moduleName, module.SourceHash, paddedCode));
+        Assert.Contains("No lines were rewritten", padded.Message, StringComparison.Ordinal);
+        Assert.Equal(module.SourceHash, padded.SourceHash);
+        await _fixture.SaveAndReopenAsync();
+        Assert.Equal(before, ReadMacroOptions(Path.Join(fixtureDirectory, "module-padded-options-after.bas")));
+
+        batch = _fixture.BatchToken;
+        module = RequireSuccess(_scriptCommands.View(batch, moduleName));
+        string changedBody = module.Code!.Replace("Debug.Print 1", "Debug.Print 4", StringComparison.Ordinal);
+        Assert.NotEqual(module.Code, changedBody);
+        var bodyEdit = RequireSuccess(_scriptCommands.ReplaceModule(batch, moduleName, module.SourceHash, changedBody));
         Assert.Contains("existing procedure body", bodyEdit.Message, StringComparison.Ordinal);
         await _fixture.SaveAndReopenAsync();
         Assert.Equal(before, ReadMacroOptions(Path.Join(fixtureDirectory, "module-body-options-after.bas")));

@@ -70,6 +70,40 @@ public sealed class VbaModuleSourceTests
     }
 
     [Fact]
+    public void Replace_EditorTrimmedSourceAlreadyMatches_LeavesModuleUntouched()
+    {
+        const string current = "Option Explicit\r\nPublic Sub ShortcutTarget()\r\n    Debug.Print \"literal \"\r\nEnd Sub";
+        const string supplied = "Option Explicit  \nPublic Sub ShortcutTarget()\n    Debug.Print \"literal \" \nEnd Sub  ";
+        var hash = VbaModuleSource.ComputeHash(current);
+        var calls = new List<string>();
+
+        var result = VbaModuleSource.Replace("M", hash, supplied, () => current,
+            () => calls.Add("delete"), _ => calls.Add("insert"), (_, _) => calls.Add("prepare"));
+
+        Assert.Equal(current, result);
+        Assert.Empty(calls);
+    }
+
+    [Theory]
+    [InlineData("Debug.Print \"literal \"", "Debug.Print \"literal\"")]
+    [InlineData("Debug.Print 1 'comment ", "Debug.Print 1 'comment")]
+    [InlineData("Debug.Print 1 + _ ", "Debug.Print 1 + _")]
+    [InlineData("Debug.Print 1\t", "Debug.Print 1")]
+    [InlineData("Debug.Print 1", "Debug.Print 1 ")]
+    [InlineData("Debug.Print Example ", "Debug.Print EXAMPLE")]
+    public void Replace_OnlyVerifiedTrimmingQualifiesForNoOp(string supplied, string current)
+    {
+        var changed = false;
+        var state = current;
+
+        var result = VbaModuleSource.Replace("M", VbaModuleSource.ComputeHash(current), supplied,
+            () => state, () => changed = true, source => state = source, (_, _) => { });
+
+        Assert.True(changed);
+        Assert.Equal(supplied, result);
+    }
+
+    [Fact]
     public void Replace_CancelledAfterPreparationDoesNotReportOrAttemptAMutation()
     {
         using var cancellation = new CancellationTokenSource();
