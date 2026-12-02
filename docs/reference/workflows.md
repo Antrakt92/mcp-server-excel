@@ -122,7 +122,12 @@ actions through its tool inputs. See
 [VBA project passwords](../fork/AGENT-WORKFLOWS.md#vba-project-passwords).
 
 Other actions also accept `--input <file>`. Omitting `--input` or passing
-`--input -` reads stdin. For example, this PowerShell check needs no workbook:
+`--input -` reads stdin. Send UTF-8 JSON without a BOM when redirecting stdin
+to `excelcli.exe` from another process. A shell wrapper may transcode the stream.
+If you must send the JSON through a legacy PowerShell wrapper whose encoding
+you do not control, escape non-ASCII characters in the serialized JSON.
+
+This PowerShell check needs no workbook:
 
 ```cli
 @'

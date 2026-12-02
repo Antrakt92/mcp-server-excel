@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using System.Text;
 using System.Text.Json;
 using Sbroenne.ExcelMcp.CLI.Infrastructure;
 using Sbroenne.ExcelMcp.CLI.Tests.Helpers;
@@ -521,6 +523,51 @@ public sealed class BatchCommandTests : IDisposable
 [Collection("Service")]
 public sealed class BatchProcessSmokeTests
 {
+    [Fact]
+    public async Task Batch_RedirectedUtf8_PreservesUnicodeBeforeDispatch()
+    {
+        const string command = "diag.unknown-Łódź-試験";
+        var result = await RunRedirectedBatchAsync(new UTF8Encoding(encoderShouldEmitUTF8Identifier: false),
+            $$"""{"command":"{{command}}"}""");
+        Assert.Equal(1, result.ExitCode);
+        using var json = JsonDocument.Parse(result.Stdout);
+        Assert.Equal(command, json.RootElement.GetProperty("command").GetString());
+        Assert.Equal("InvalidInput", json.RootElement.GetProperty("error").GetProperty("category").GetString());
+    }
+
+    [Fact]
+    public async Task Batch_RedirectedNonUtf8_RejectsInputWithoutEchoingIt()
+    {
+        var result = await RunRedirectedBatchAsync(Encoding.Latin1,
+            """{"command":"diag.unknown-café"}""");
+        Assert.Equal(1, result.ExitCode);
+        using var json = JsonDocument.Parse(result.Stdout);
+        var error = json.RootElement.GetProperty("error");
+        Assert.Equal("InvalidInput", error.GetProperty("category").GetString());
+        Assert.StartsWith("Batch input must be UTF-8.", error.GetProperty("message").GetString());
+        Assert.DoesNotContain("caf", result.Stdout);
+        Assert.Empty(result.Stderr);
+    }
+
+    private static Task<CliResult> RunRedirectedBatchAsync(Encoding encoding, string input)
+    {
+        var startInfo = new ProcessStartInfo(CliProcessHelper.GetExePath())
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            StandardInputEncoding = encoding
+        };
+        startInfo.ArgumentList.Add("-q");
+        startInfo.ArgumentList.Add("batch");
+        startInfo.Environment["EXCELMCP_TELEMETRY_MODE"] = "off";
+
+        return CliProcessHelper.RunProcessAsync(startInfo, "batch encoding validation",
+            15000, environmentVariables: null, standardInput: input);
+    }
+
     [Fact]
     public async Task Batch_SinglePingCommand_ReturnsSuccess()
     {
