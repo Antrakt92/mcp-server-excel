@@ -33,34 +33,41 @@ internal static class DaemonConnectionPolicy
             cancellationToken);
     }
 
-    internal static async Task<ServiceResponse> SendObservedControlRequestAsync(
+    internal static Task<ServiceResponse> SendObservedControlRequestAsync(
         string pipeName,
         ServiceRequest request,
         CancellationToken cancellationToken,
-        TimeSpan? timeout = null)
+        TimeSpan? timeout = null) =>
+        SendObservedControlRequestAsync(
+            request.Command,
+            timeout ?? ControlTimeout,
+            () => Observe(pipeName),
+            (remaining, connectTimeout) => SendControlRequestAsync(
+                pipeName, request, cancellationToken, remaining, connectTimeout));
+
+    internal static async Task<ServiceResponse> SendObservedControlRequestAsync(
+        string command,
+        TimeSpan timeout,
+        Func<DaemonObservation> observe,
+        Func<TimeSpan, TimeSpan?, Task<ServiceResponse>> send)
     {
-        var deadline = OperationDeadline.Start(timeout ?? ControlTimeout);
-        var observation = Observe(pipeName);
-        var response = await SendControlRequestAsync(
-            pipeName,
-            request,
-            cancellationToken,
+        var deadline = OperationDeadline.Start(timeout);
+        var observation = observe();
+        var response = await send(
             deadline.Remaining,
             observation.IsStopped ? StoppedConnectTimeout : null);
 
-        // A startup marker can appear during the short connection probe.
-        if (observation.IsStopped
+        // A startup marker can appear during the probe, but a lost shutdown response
+        // cannot establish whether the first daemon already received the request.
+        if (!string.Equals(command, "service.shutdown", StringComparison.OrdinalIgnoreCase)
+            && observation.IsStopped
             && IsTransportFailure(response)
-            && !Observe(pipeName).IsStopped)
+            && !observe().IsStopped)
         {
             var remaining = deadline.Remaining;
             if (remaining > TimeSpan.Zero)
             {
-                return await SendControlRequestAsync(
-                    pipeName,
-                    request,
-                    cancellationToken,
-                    remaining);
+                return await send(remaining, null);
             }
         }
 

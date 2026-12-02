@@ -303,7 +303,94 @@ public sealed class BatchCommandTests : IDisposable
         Assert.Equal($"Batch canceled before command 1/2 was sent.{Environment.NewLine}", error.ToString());
     }
 
-    private sealed class StartupFailingBatchClient(Func<CancellationToken, Task<ICliRequestClient>> connect)
+    [Theory]
+    [InlineData("Service.Status", "service.status")]
+    [InlineData("service.ping", "service.ping")]
+    [InlineData("service.shutdown", "service.shutdown")]
+    public async Task Batch_ServiceControlCommand_DoesNotStartAnUnavailableDaemon(string inputCommand, string command)
+    {
+        using var output = new FlushRecordingWriter();
+        using var error = new StringWriter();
+        var client = new StartupFailingBatchClient(
+            _ => Task.FromException<ICliRequestClient>(new InvalidOperationException("The batch tried to start the daemon.")),
+            request =>
+            {
+                Assert.Equal(command, request.Command);
+                return new ServiceResponse
+                {
+                    Command = request.Command,
+                    ErrorCategory = "ServiceUnavailable",
+                    ErrorMessage = "The daemon is unavailable."
+                };
+            });
+        var runtime = new CliCommandRuntime(client,
+            new StringReader($$"""{"command":"{{inputCommand}}"}"""),
+            output, error, isOutputRedirected: true, daemonConnection: client);
+
+        var exitCode = await Program.RunAsync(["--quiet", "batch"], runtime);
+
+        Assert.Equal(1, exitCode);
+        Assert.Equal(0, client.ConnectAttempts);
+        Assert.Equal(1, client.ControlRequests);
+        Assert.Equal(1, output.Flushes);
+        using var json = JsonDocument.Parse(output.ToString());
+        var item = json.RootElement;
+        Assert.Equal(0, item.GetProperty("index").GetInt32());
+        Assert.Equal(inputCommand, item.GetProperty("command").GetString());
+        Assert.False(item.GetProperty("success").GetBoolean());
+        Assert.Equal("ServiceUnavailable", item.GetProperty("error").GetProperty("category").GetString());
+    }
+
+    [Theory]
+    [InlineData("service.status", false, true)]
+    [InlineData("service.ping", false, true)]
+    [InlineData("service.status", true, false)]
+    [InlineData("service.ping", true, false)]
+    [InlineData("service.shutdown", false, false)]
+    public async Task Batch_ServiceControlTimeout_ContinuesOnlyForReadsWithoutStopOnError(
+        string command, bool stopOnError, bool continues)
+    {
+        using var output = new FlushRecordingWriter();
+        using var error = new StringWriter();
+        var client = new StartupFailingBatchClient(
+            _ => Task.FromResult<ICliRequestClient>(new DeferredBatchClient()),
+            request =>
+            {
+                Assert.Equal(command, request.Command);
+                return new ServiceResponse
+                {
+                    Command = request.Command,
+                    ErrorCategory = "Timeout",
+                    ErrorMessage = "The daemon did not respond."
+                };
+            });
+        var runtime = new CliCommandRuntime(client,
+            new StringReader($$"""[{"command":"{{command}}"},{"command":"diag.ping"}]"""),
+            output, error, isOutputRedirected: true, daemonConnection: client);
+        string[] args = stopOnError ? ["--quiet", "batch", "--stop-on-error"] : ["--quiet", "batch"];
+
+        Assert.Equal(1, await Program.RunAsync(args, runtime));
+
+        Assert.Equal(1, client.ControlRequests);
+        Assert.Equal(continues ? 1 : 0, client.ConnectAttempts);
+        var lines = output.ToString().Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries);
+        Assert.Equal(continues ? 2 : 1, lines.Length);
+        Assert.Equal(lines.Length, output.Flushes);
+        using var first = JsonDocument.Parse(lines[0]);
+        Assert.False(first.RootElement.GetProperty("success").GetBoolean());
+        Assert.Equal("Timeout", first.RootElement.GetProperty("error").GetProperty("category").GetString());
+        if (continues)
+        {
+            using var second = JsonDocument.Parse(lines[1]);
+            Assert.Equal(1, second.RootElement.GetProperty("index").GetInt32());
+            Assert.Equal("diag.ping", second.RootElement.GetProperty("command").GetString());
+            Assert.True(second.RootElement.GetProperty("success").GetBoolean());
+        }
+    }
+
+    private sealed class StartupFailingBatchClient(
+        Func<CancellationToken, Task<ICliRequestClient>> connect,
+        Func<ServiceRequest, ServiceResponse>? controlResponse = null)
         : ICliRequestClientFactory, ICliDaemonConnection
     {
         internal int ConnectAttempts { get; private set; }
@@ -325,6 +412,8 @@ public sealed class BatchCommandTests : IDisposable
             TimeSpan timeout)
         {
             ControlRequests++;
+            if (controlResponse is not null)
+                return Task.FromResult(controlResponse(request));
             Assert.Equal("session.list", request.Command);
             return Task.FromResult(new ServiceResponse { Success = true, Result = """{"sessions":[],"count":0}""" });
         }
