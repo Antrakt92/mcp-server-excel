@@ -105,6 +105,8 @@ public sealed partial class DrawingCommands
             {
                 sheet = GetSheet(ctx.Book, sheetName);
                 shapes = sheet.Shapes;
+                EnsureUniqueLayoutName(shapes, name, ct);
+                ct.ThrowIfCancellationRequested();
 
                 shape = shapes.AddPicture(
                     Path.GetFullPath(imagePath),
@@ -156,6 +158,8 @@ public sealed partial class DrawingCommands
             {
                 sheet = GetSheet(ctx.Book, sheetName);
                 shapes = sheet.Shapes;
+                EnsureUniqueLayoutName(shapes, name, ct);
+                ct.ThrowIfCancellationRequested();
 
                 shape = shapes.AddShape(
                     (Office.MsoAutoShapeType)shapeType,
@@ -205,6 +209,8 @@ public sealed partial class DrawingCommands
             {
                 sheet = GetSheet(ctx.Book, sheetName);
                 shapes = sheet.Shapes;
+                EnsureUniqueLayoutName(shapes, name, ct);
+                ct.ThrowIfCancellationRequested();
 
                 shape = shapes.AddTextbox(
                     Office.MsoTextOrientation.msoTextOrientationHorizontal,
@@ -255,6 +261,8 @@ public sealed partial class DrawingCommands
             {
                 sheet = GetSheet(ctx.Book, sheetName);
                 shapes = sheet.Shapes;
+                EnsureUniqueLayoutName(shapes, name, ct);
+                ct.ThrowIfCancellationRequested();
 
                 shape = shapes.AddConnector(
                     (Office.MsoConnectorType)connectorType,
@@ -306,6 +314,8 @@ public sealed partial class DrawingCommands
             {
                 sheet = GetSheet(ctx.Book, sheetName);
                 shapes = sheet.Shapes;
+                EnsureUniqueLayoutName(shapes, name, ct);
+                ct.ThrowIfCancellationRequested();
                 shape = shapes.AddFormControl(
                     (Excel.XlFormControl)controlType,
                     nativeLeft,
@@ -350,6 +360,7 @@ public sealed partial class DrawingCommands
         string? linkedCell = null,
         string? inputRange = null)
     {
+        ValidateLayoutName(newName);
         ValidateSingleGeometry(left, top, width, height);
         ValidateSingleNumber(rotation, nameof(rotation));
         ValidateFontSize(fontSize);
@@ -382,6 +393,9 @@ public sealed partial class DrawingCommands
                 {
                     ValidateFormControlBindings((DrawingFormControlType)shape.FormControlType, linkedCell, inputRange);
                 }
+
+                if (newName != null && !string.Equals(newName, shape.Name, StringComparison.OrdinalIgnoreCase))
+                    EnsureUniqueLayoutName(shapes, newName, ct);
 
                 var drawingObjectsProtected = sheet.ProtectDrawingObjects;
                 ct.ThrowIfCancellationRequested();
@@ -473,29 +487,44 @@ public sealed partial class DrawingCommands
             ?? throw new InvalidOperationException($"Sheet '{sheetName}' not found.");
     }
 
-    private static Excel.Shape? FindShape(Excel.Shapes shapes, string objectName, CancellationToken ct)
+    private static Excel.Shape? FindShape(Excel.Shapes shapes, string objectName, CancellationToken ct, bool requireUnique = true)
     {
-        for (var index = 1; index <= shapes.Count; index++)
+        Excel.Shape? match = null;
+        try
         {
-            ct.ThrowIfCancellationRequested();
-            Excel.Shape? shape = null;
-            try
+            int count = shapes.Count;
+            for (int index = 1; index <= count; index++)
             {
-                shape = shapes.Item(index);
-                if (string.Equals(shape.Name, objectName, StringComparison.OrdinalIgnoreCase))
+                ct.ThrowIfCancellationRequested();
+                Excel.Shape? shape = null;
+                try
                 {
-                    var found = shape;
+                    shape = shapes.Item(index);
+                    if (!string.Equals(shape.Name, objectName, StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    if (match is not null)
+                        throw new OperationFailureException(OperationFailureCategory.Conflict,
+                            $"Multiple drawing objects match '{objectName}'. Give them distinct names in Excel before selecting one by name.");
+
+                    match = shape;
                     shape = null;
-                    return found;
+                    if (!requireUnique)
+                        break;
+                }
+                finally
+                {
+                    ComUtilities.Release(ref shape);
                 }
             }
-            finally
-            {
-                ComUtilities.Release(ref shape);
-            }
-        }
 
-        return null;
+            var result = match;
+            match = null;
+            return result;
+        }
+        finally
+        {
+            ComUtilities.Release(ref match);
+        }
     }
 
     private static DrawingObjectInfo ReadDrawingObject(Excel.Shape shape, string sheetName, CancellationToken ct = default,
