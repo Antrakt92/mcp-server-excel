@@ -73,6 +73,57 @@ public sealed class PersistentServiceWindowScrollTests(PersistentServiceWorkbook
     }
 
     [Theory]
+    [InlineData("none")]
+    [InlineData("frozen")]
+    [InlineData("split")]
+    public void SetView_SelectionOnly_LeavesVisibleRangeScrollAndPanesInPlace(string paneLayout)
+    {
+        var batch = _fixture.BatchToken;
+        var sheet = _fixture.CreateTestSheet(batch);
+        if (paneLayout == "frozen")
+            RequireSuccess(_commands.FreezePanes(batch, sheet, 2, 2));
+        if (paneLayout == "split")
+            RequireSuccess(_commands.SetSplit(batch, sheet, 2, 2));
+        SetNativeView(sheet, "E20", 20, 5);
+        var before = RequireSuccess(_commands.GetView(batch, sheet));
+        var firstPaneBefore = ReadFirstPane();
+
+        var response = _fixture.Send("window.set-view", new { sheetName = sheet, select = "F21:G22" });
+
+        Assert.True(response.Success, response.ErrorMessage);
+        using var json = JsonDocument.Parse(response.Result!);
+        var view = json.RootElement;
+        Assert.Equal("$E$20", view.GetProperty("topLeftCell").GetString());
+        Assert.Equal("range", view.GetProperty("selectionKind").GetString());
+        Assert.Equal("$F$21:$G$22", view.GetProperty("selectedRangeAddress").GetString());
+        Assert.Equal("$F$21", view.GetProperty("activeCellAddress").GetString());
+        Assert.Equal(before.FreezePanes, view.GetProperty("freezePanes").GetBoolean());
+        Assert.Equal(before.SplitRow, view.GetProperty("splitRow").GetInt32());
+        Assert.Equal(before.SplitColumn, view.GetProperty("splitColumn").GetInt32());
+        Assert.Equal(firstPaneBefore, ReadFirstPane());
+        AssertNativeView(20, 5, "$F$21:$G$22", "$F$21");
+    }
+
+    [Theory]
+    [InlineData(null, "Provide at least one of topLeftCell or select")]
+    [InlineData("Other!A1", "without a sheet or workbook qualifier")]
+    public async Task SetView_WithoutOrigin_InvalidRequestDoesNotActivateTarget(string? select, string expectedMessage)
+    {
+        var batch = _fixture.BatchToken;
+        var target = _fixture.CreateTestSheet(batch);
+        var active = _fixture.CreateTestSheet(batch);
+        RequireSuccess(_commands.GetView(batch, active));
+        SetNativeView(active, "H30", 20, 5);
+
+        var failure = await _fixture.SendForFailureAsync("window.set-view", new { sheetName = target, select });
+
+        Assert.Equal("InvalidInput", failure.ErrorCategory);
+        Assert.Contains(expectedMessage, failure.ErrorMessage, StringComparison.Ordinal);
+        Assert.Equal(active, Assert.Single(RequireSuccess(_commands.GetContext(batch)).Windows).SheetName);
+        AssertNativeView(20, 5, "$H$30", "$H$30");
+    }
+
+    [Theory]
     [InlineData(true, 2, 0)]
     [InlineData(true, 0, 2)]
     [InlineData(true, 2, 2)]

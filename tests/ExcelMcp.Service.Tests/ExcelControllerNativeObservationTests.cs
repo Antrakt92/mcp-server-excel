@@ -10,9 +10,11 @@ namespace Sbroenne.ExcelMcp.Service.Tests;
 public sealed partial class ExcelControllerTests
 {
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task ProcessDiagnostics_OnlyOwnedCloseCanResolveRecordedExit(bool owned)
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public async Task ProcessDiagnostics_OnlyOwnedCloseCanResolveRecordedExit(bool owned, bool includeWindows)
     {
         using var controller = new ExcelController(launcher: Launcher);
         await StopNativeObservationPollingAsync(controller);
@@ -27,12 +29,21 @@ public sealed partial class ExcelControllerTests
         var response = await controller.ProcessAsync(new ServiceRequest
         {
             Command = ExcelController.ProcessDiagnosticsCommand,
-            SessionId = session
+            SessionId = session,
+            Args = JsonSerializer.Serialize(new { includeWindows }, ServiceProtocol.JsonOptions)
         });
         Assert.True(response.Success, response.ErrorMessage);
         using var result = JsonDocument.Parse(response.Result!);
         Assert.Equal(owned ? "exited" : "unknown", result.RootElement.GetProperty("status").GetString());
         Assert.False(result.RootElement.TryGetProperty("crashEvent", out _));
+        Assert.Equal(includeWindows, result.RootElement.TryGetProperty("windowSnapshot", out var windows));
+        if (includeWindows)
+        {
+            Assert.Equal("unavailable", windows.GetProperty("status").GetString());
+            Assert.Empty(windows.GetProperty("windows").EnumerateArray());
+            Assert.False(windows.TryGetProperty("observedAtUtc", out _));
+            Assert.False(windows.TryGetProperty("coordinateSpace", out _));
+        }
         if (owned)
         {
             var exit = result.RootElement.GetProperty("nativeExit");

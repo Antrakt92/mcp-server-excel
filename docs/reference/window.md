@@ -16,9 +16,11 @@ split when exact pane counts matter, then inspect the resulting view.
 
 ### Prepare the view before saving
 
-Use `set-view` to scroll a named sheet and optionally select a cell or continuous
-range. The sheet stays active. Omitting selection keeps its existing selection.
-The command does not save the workbook; explicitly save after checking the view.
+Use `set-view` to scroll a named sheet, select a cell or continuous range, or do
+both. Supply at least one of the two inputs. The sheet stays active. Omitting
+`select` keeps the sheet's selection. Omitting `--top-left-cell` / `top_left_cell` lets Excel handle
+any scrolling it needs for the selection. Check the returned `topLeftCell` for
+the resulting position. Explicitly save after checking the view to retain it.
 
 ```cli
 excelcli -q window set-view --session $sessionId --sheet-name Dashboard --top-left-cell A1 --select A1
@@ -47,6 +49,35 @@ changes the view mode, zoom, or display options, or intentionally shows Excel.
 References to other sheets or workbooks and multi-area selections are rejected.
 If Excel fails after a view change, do not assume the change was undone.
 Inspect the view before deciding what to do next.
+
+## Inspect native windows
+
+Use process diagnostics to compare the position of a modeless VBA UserForm before
+and after scrolling a sheet.
+
+```cli
+excelcli -q session process-diagnostics --session $sessionId --include-windows
+```
+
+```mcp
+file_read(action: 'process-diagnostics', workbook_session_id: sessionId, include_windows: true)
+```
+
+`windowSnapshot` covers top-level windows on the diagnostic caller's Windows
+desktop for the confirmed Excel process. It can include windows from several
+workbooks sharing that process. Compare the process identity and the snapshot's
+`windowId` values between reads. Treat IDs as transient observations. A
+`vba-user-form` classification describes the window type and does not establish
+whether the form is modal. The visibility flag describes Windows window state.
+Coordinates come from Win32 screen space, can be DPI-virtualized, and use exclusive
+right and bottom edges. The snapshot also works for hidden windows and does not
+activate Excel or capture content.
+
+A `partial` snapshot contains only the windows that could be confirmed.
+`unavailable` means no window sample could be verified. This can happen when
+the Excel process has exited, the session is attached, or Windows exposes no
+matching windows on the current desktop.
+See [process diagnostics](../fork/RECOVERY.md#match-a-windows-crash-report).
 
 ## Visibility and placement
 

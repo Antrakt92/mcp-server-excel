@@ -40,10 +40,13 @@ public partial class WindowCommands
     }
 
     /// <inheritdoc />
-    public WorksheetViewResult SetView(IExcelBatch batch, string sheetName, string topLeftCell, string? select = null)
+    public WorksheetViewResult SetView(IExcelBatch batch, string sheetName, string? topLeftCell = null, string? select = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(sheetName);
-        ValidateViewAddress(topLeftCell, nameof(topLeftCell));
+        if (topLeftCell is null && select is null)
+            throw new ArgumentException("Provide at least one of topLeftCell or select.");
+        if (topLeftCell is not null)
+            ValidateViewAddress(topLeftCell, nameof(topLeftCell));
         if (select is not null)
             ValidateViewAddress(select, nameof(select));
 
@@ -59,8 +62,11 @@ public partial class WindowCommands
             try
             {
                 sheet = FindRequiredSheet(ctx.Book, sheetName);
-                origin = sheet.Range[topLeftCell];
-                ValidateViewRange(ctx.Book, sheet, origin, nameof(topLeftCell), singleCell: true);
+                if (topLeftCell is not null)
+                {
+                    origin = sheet.Range[topLeftCell];
+                    ValidateViewRange(ctx.Book, sheet, origin, nameof(topLeftCell), singleCell: true);
+                }
                 if (select is not null)
                 {
                     selection = sheet.Range[select];
@@ -72,10 +78,13 @@ public partial class WindowCommands
                 ct.ThrowIfCancellationRequested();
                 ActivateWorksheetView(window, sheet);
                 selection?.Select();
-                panes = window.Panes;
-                pane = panes[panes.Count];
-                pane.ScrollRow = origin.Row;
-                pane.ScrollColumn = origin.Column;
+                if (origin is not null)
+                {
+                    panes = window.Panes;
+                    pane = panes[panes.Count];
+                    pane.ScrollRow = origin.Row;
+                    pane.ScrollColumn = origin.Column;
+                }
                 return ReadWorksheetView(batch, "set-view", sheetName, window, sheet);
             }
             finally

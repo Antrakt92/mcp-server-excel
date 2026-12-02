@@ -2133,6 +2133,38 @@ public sealed class InProcessCliCommandTests
         Assert.False(root.TryGetProperty("data", out _));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ProcessDiagnostics_ForwardsOptionalWindowProbeWithoutStartingDaemon(bool batch)
+    {
+        var response = new ServiceResponse
+        {
+            Success = true,
+            Result = """{"success":true,"status":"unknown","windowSnapshot":{"status":"unavailable","windows":[]}}"""
+        };
+        var daemon = new RecordingDaemonConnection(response, new(DaemonConnectionPolicy.RunningState, Running: true));
+        var factory = new RecordingClientFactory(response);
+        var output = new StringWriter();
+        const string input = """{"command":"session.process-diagnostics","sessionId":"target","args":{"includeWindows":true}}""";
+        var runtime = CreateRuntime(factory, output, new StringWriter(), input, daemonConnection: daemon);
+        string[] direct = ["--quiet", "session", "process-diagnostics", "--session", "target", "--include-windows"];
+
+        var exit = await Program.RunAsync(batch ? ["--quiet", "batch"] : direct, runtime);
+
+        Assert.Equal(0, exit);
+        Assert.Equal(0, factory.ConnectionCount);
+        var request = Assert.Single(daemon.Requests);
+        Assert.Equal("session.process-diagnostics", request.Command);
+        Assert.Equal("target", request.SessionId);
+        using var args = JsonDocument.Parse(request.Args!);
+        Assert.True(args.RootElement.GetProperty("includeWindows").GetBoolean());
+        using var result = JsonDocument.Parse(output.ToString());
+        var snapshot = result.RootElement.GetProperty("data").GetProperty("windowSnapshot");
+        Assert.Equal("unavailable", snapshot.GetProperty("status").GetString());
+        Assert.Empty(snapshot.GetProperty("windows").EnumerateArray());
+    }
+
     [Fact]
     public async Task DiagnosticOnlyBatch_StoppedDaemon_DoesNotStartAndRetainsEvidence()
     {

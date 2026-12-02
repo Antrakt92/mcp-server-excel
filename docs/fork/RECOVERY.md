@@ -274,6 +274,11 @@ and after the action. Sample a stable control and individual actions
 separately. A single sample or an increase while Excel processes messages
 does not establish a leak.
 
+Add `--include-windows` in CLI or `include_windows: true` in MCP for a read-only
+snapshot of an owned process's top-level windows on the caller's desktop.
+Use [native window inspection](../reference/window.md#inspect-native-windows)
+to compare visibility and bounds before and after a worksheet action.
+
 After close, call the same action to look up a retained exit. A closed
 workbook can share a still-running Excel process. When the process exit
 isn't confirmed for that session the result is `unknown`.

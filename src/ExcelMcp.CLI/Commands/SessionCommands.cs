@@ -396,7 +396,11 @@ internal sealed class SessionProcessDiagnosticsCommand : AsyncCommand<SessionPro
         {
             Command = ExcelController.ProcessDiagnosticsCommand,
             SessionId = settings.SessionId,
-            Args = JsonSerializer.Serialize(new { includeCrashEvent = settings.IncludeCrashEvent }, ServiceProtocol.JsonOptions)
+            Args = JsonSerializer.Serialize(new
+            {
+                includeCrashEvent = settings.IncludeCrashEvent,
+                includeWindows = settings.IncludeWindows ? true : (bool?)null
+            }, ServiceProtocol.JsonOptions)
         };
         var response = await CliTelemetry.TrackCommandAsync(request, () => connection.SendControlRequestAsync(
             pipeName, request, cancellationToken, DaemonConnectionPolicy.ControlTimeout));
@@ -412,6 +416,10 @@ internal sealed class SessionProcessDiagnosticsCommand : AsyncCommand<SessionPro
         [CommandOption("--include-crash-event")]
         [Description("Look up a matching local Application Error event after a confirmed abnormal Excel process exit.")]
         public bool IncludeCrashEvent { get; init; }
+
+        [CommandOption("--include-windows")]
+        [Description("Sample top-level window visibility and bounds from the current desktop for the live owned Excel process.")]
+        public bool IncludeWindows { get; init; }
     }
 }
 
