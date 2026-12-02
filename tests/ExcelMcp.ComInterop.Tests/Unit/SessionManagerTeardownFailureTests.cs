@@ -501,6 +501,143 @@ public sealed class SessionManagerTeardownFailureTests
         Assert.Equal(0, manager.ActiveSessionCount);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Close_WhileAnotherCloseIsSaving_LeavesTheOriginalCloseInControl(bool force)
+    {
+        using var manager = new SessionManager();
+        using var releaseSave = new ManualResetEventSlim();
+        var saving = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var batch = new ConfigurableFailingBatch(false, false)
+        {
+            BeforeSave = () =>
+            {
+                saving.TrySetResult();
+                Assert.True(releaseSave.Wait(TimeSpan.FromSeconds(15)));
+            }
+        };
+        const string sessionId = "concurrent-close";
+        RegisterSession(manager, sessionId, Path.GetFullPath("concurrent-close.xlsx"), batch);
+
+        var firstClose = Task.Run(() => manager.CloseSession(sessionId, save: true));
+        try
+        {
+            await saving.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            var duplicate = Assert.Throws<ExcelBusyException>(() => manager.CloseSession(sessionId, force: force));
+            Assert.Contains("already closing", duplicate.Message, StringComparison.Ordinal);
+            Assert.False(manager.TryBeginOperation(sessionId, out _, out _, out var error));
+            Assert.Equal(SessionOperationError.Closing, error);
+            Assert.Equal(0, batch.CloseCallCount);
+        }
+        finally
+        {
+            releaseSave.Set();
+            Assert.True(await firstClose.WaitAsync(TimeSpan.FromSeconds(5)));
+        }
+
+        Assert.Equal(1, batch.SaveCallCount);
+        Assert.Equal(1, batch.DisposeCallCount);
+        Assert.False(manager.CloseSession(sessionId));
+        Assert.Empty(GetField<WorkbookPathReservations<string>>(manager, "_activeFilePaths"));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Dispose_DuringAnExplicitClose_RetainsTheSessionUntilThatCloseFinishes(bool pauseDuringSave)
+    {
+        using var manager = new SessionManager();
+        using var releaseClose = new ManualResetEventSlim();
+        var closeEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var entries = 0;
+        void PauseFirstClose()
+        {
+            if (Interlocked.Increment(ref entries) != 1)
+                return;
+            closeEntered.TrySetResult();
+            Assert.True(releaseClose.Wait(TimeSpan.FromSeconds(15)));
+        }
+
+        var batch = new ConfigurableFailingBatch(false, false)
+        {
+            BeforeSave = pauseDuringSave ? PauseFirstClose : null,
+            BeforeClose = pauseDuringSave ? null : PauseFirstClose
+        };
+        const string sessionId = "shutdown-during-close";
+        var path = Path.GetFullPath("shutdown-during-close.xlsx");
+        RegisterSession(manager, sessionId, path, batch);
+        var close = Task.Run(() => manager.CloseSession(sessionId, save: true));
+        try
+        {
+            await closeEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            var failure = Assert.Throws<AggregateException>(manager.Dispose);
+            var refused = Assert.Single(failure.InnerExceptions);
+            Assert.IsType<ExcelBusyException>(refused.InnerException);
+            Assert.Contains("workbook close is active", refused.Message, StringComparison.Ordinal);
+            Assert.Equal(0, batch.DisposeCallCount);
+            Assert.True(manager.TryGetFilePath(sessionId, out var retained));
+            Assert.Equal(path, retained);
+            Assert.False(manager.TryBeginOperation(sessionId, out _, out _, out var error));
+            Assert.Equal(SessionOperationError.Closing, error);
+        }
+        finally
+        {
+            releaseClose.Set();
+            Assert.True(await close.WaitAsync(TimeSpan.FromSeconds(5)));
+        }
+
+        manager.Dispose();
+        Assert.Equal(1, batch.SaveCallCount);
+        Assert.Equal(1, batch.DisposeCallCount);
+        Assert.Empty(GetField<WorkbookPathReservations<string>>(manager, "_activeFilePaths"));
+    }
+
+    [Fact]
+    public void Dispose_AttachedWorkbookIsClosing_RetainsOwnedWorkbookInTheSameProcess()
+    {
+        using var manager = new SessionManager();
+        var identity = new ExcelProcessIdentity(1234, 5678);
+        // These instances supply identity only. Shutdown must refuse before accessing Excel.
+        var application = (ExcelBatch)RuntimeHelpers.GetUninitializedObject(typeof(ExcelBatch));
+        var owned = (ExcelBatch)RuntimeHelpers.GetUninitializedObject(typeof(ExcelBatch));
+        typeof(ExcelBatch).GetField("_excelProcessIdentity", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(owned, identity);
+        var attachedPath = Path.GetFullPath("attached.xlsx");
+        var attached = new AttachedWorkbookBatch(application,
+            new OpenWorkbookInfo("fixture", "attached.xlsx", attachedPath, 123, false, null));
+        const string attachedSessionId = "attached-closing";
+        const string ownedSessionId = "owned-shares-process";
+        RegisterSession(manager, attachedSessionId, attachedPath, attached);
+        RegisterSession(manager, ownedSessionId, Path.GetFullPath("owned.xlsx"), owned);
+        var unrelated = new ConfigurableFailingBatch(false, false);
+        RegisterSession(manager, "unrelated", Path.GetFullPath("unrelated.xlsx"), unrelated);
+        var applications = GetField<Dictionary<ExcelProcessIdentity, ExcelBatch>>(manager, "_attachedApplications");
+        var closing = GetField<ConcurrentDictionary<string, byte>>(manager, "_closingSessions");
+        applications.Add(identity, application);
+        closing[attachedSessionId] = 0;
+        try
+        {
+            var failure = Assert.Throws<AggregateException>(manager.Dispose);
+            Assert.Equal(2, failure.InnerExceptions.Count);
+            Assert.All(failure.InnerExceptions, refusal =>
+            {
+                Assert.IsType<ExcelBusyException>(refusal.InnerException);
+                Assert.Contains("workbook close is active", refusal.Message, StringComparison.Ordinal);
+            });
+            Assert.Contains(failure.InnerExceptions, refusal => refusal.Message.Contains(ownedSessionId, StringComparison.Ordinal));
+            Assert.Contains(attachedSessionId, manager.ActiveSessionIds);
+            Assert.Contains(ownedSessionId, manager.ActiveSessionIds);
+            Assert.Equal(1, unrelated.DisposeCallCount);
+        }
+        finally
+        {
+            closing.Clear();
+            applications.Clear();
+            ClearAttachedLocationSession(manager, attached);
+        }
+    }
+
     [Fact]
     public void Dispose_LateCloseRefusal_RetainsBlockedSessionAndAllowsRetry()
     {
@@ -848,6 +985,7 @@ public sealed class SessionManagerTeardownFailureTests
         public bool DisposeFails { get; set; } = disposeFails;
         public bool SaveBusy { get; set; }
         public Action? BeforeSave { get; init; }
+        public Action? BeforeClose { get; init; }
         public bool CloseBusy { get; set; }
         public bool ProcessAlive { get; set; } = true;
         public WorkbookRefreshState RefreshState { get; set; } = WorkbookRefreshState.Ready;
@@ -885,6 +1023,7 @@ public sealed class SessionManagerTeardownFailureTests
 
         public void Close()
         {
+            BeforeClose?.Invoke();
             CloseCallCount++;
             if (CloseBusy)
                 ExcelBusyException.ThrowIfNotReady(WorkbookRefreshState.Refreshing, "close");

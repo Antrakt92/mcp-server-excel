@@ -1854,9 +1854,15 @@ public sealed class SessionManager : IDisposable
         var resolvedFailedTeardown = false;
         lock (sessionLock)
         {
+            ObjectDisposedException.ThrowIf(_disposed, this);
             if (!_activeSessions.TryGetValue(sessionId, out var current) || !ReferenceEquals(batch, current))
             {
                 return false;
+            }
+
+            if (_closingSessions.ContainsKey(sessionId))
+            {
+                throw new ExcelBusyException($"Session '{sessionId}' is already closing. No second close or save was started.");
             }
 
             if (batch is ExcelBatch { MacroReopenQuarantine: { } quarantine } retained
@@ -2526,10 +2532,22 @@ public sealed class SessionManager : IDisposable
         }
 
         var failures = new List<Exception>();
+        var processesWithActiveClose = new HashSet<ExcelProcessIdentity>();
         foreach (var (identity, application) in attachedApplications)
         {
+            var closeInProgress = false;
             try
             {
+                closeInProgress = sessions.Any(entry =>
+                    (entry.Value is AttachedWorkbookBatch attached && ReferenceEquals(attached.Owner, application)
+                        || entry.Value is ExcelBatch owned && owned.ProcessIdentity == identity)
+                    && IsCloseInProgress(entry.Key, entry.Value));
+                if (closeInProgress)
+                {
+                    processesWithActiveClose.Add(identity);
+                    throw new ExcelBusyException("Cannot disconnect while a workbook close is active. Its session remains connected.");
+                }
+
                 if (sessions.Any(entry => entry.Value is AttachedWorkbookBatch attached
                     && ReferenceEquals(attached.Owner, application)
                     && GetActiveOperationCount(entry.Key) > 0))
@@ -2544,7 +2562,8 @@ public sealed class SessionManager : IDisposable
             catch (Exception ex)
             {
                 // Excel stays open as it is; show its window so the user can find it.
-                application.RevealForRecovery();
+                if (!closeInProgress)
+                    application.RevealForRecovery();
                 failures.Add(new InvalidOperationException(
                     $"Could not release the connection to {DescribeExcelProcess(identity)}; its workbooks were not closed: {ex.Message}",
                     ex));
@@ -2559,6 +2578,23 @@ public sealed class SessionManager : IDisposable
                 continue;
             }
 
+            bool closeInProgress;
+            // Close checks _disposed under this same lock before it claims
+            // the session. No Excel work runs while shutdown holds the lock.
+            lock (GetSessionLock(session))
+            {
+                if (!_activeSessions.TryGetValue(sessionId, out var current) || !ReferenceEquals(current, session))
+                    continue;
+                closeInProgress = _closingSessions.ContainsKey(sessionId)
+                    || (session is ExcelBatch { ProcessIdentity: { } identity }
+                        && processesWithActiveClose.Contains(identity));
+            }
+            if (closeInProgress)
+            {
+                var busy = new ExcelBusyException("Cannot shut down while a workbook close is active. Its session remains connected.");
+                RecordRefusedShutdown(sessionId, session, busy);
+                continue;
+            }
             var teardownFailed = _teardownFailures.TryGetValue(sessionId, out var teardownFailure);
             var readOnlyValidation = _readOnlyValidationSessions.ContainsKey(sessionId);
             if (teardownFailed && TryConfirmFailedTeardown(session))
@@ -2590,10 +2626,7 @@ public sealed class SessionManager : IDisposable
             catch (ExcelBusyException ex)
             {
                 RevealForRecovery(sessionId);
-                failures.Add(new InvalidOperationException(
-                    $"Shutdown refused for session '{sessionId}' in {DescribeExcelProcess(session)}: {ex.Message}", ex));
-                _logger.LogWarning(ex,
-                    "Shutdown refused for session {SessionId}; workbook and session remain open", sessionId);
+                RecordRefusedShutdown(sessionId, session, ex);
                 continue;
             }
             catch (Exception ex)
@@ -2627,6 +2660,20 @@ public sealed class SessionManager : IDisposable
         {
             throw new AggregateException("One or more Excel sessions failed to shut down.", failures);
         }
+
+        void RecordRefusedShutdown(string sessionId, IExcelBatch session, ExcelBusyException error)
+        {
+            failures.Add(new InvalidOperationException(
+                $"Shutdown refused for session '{sessionId}' in {DescribeExcelProcess(session)}: {error.Message}", error));
+            _logger.LogWarning(error,
+                "Shutdown refused for session {SessionId}; workbook and session remain open", sessionId);
+        }
+    }
+
+    private bool IsCloseInProgress(string sessionId, IExcelBatch session)
+    {
+        lock (GetSessionLock(session))
+            return _closingSessions.ContainsKey(sessionId);
     }
 }
 
