@@ -788,6 +788,33 @@ End Sub";
     }
 
     [Fact]
+    public async Task ScriptCommands_ReplaceModule_ReportsCommaSpacingAfterWrite()
+    {
+        const string moduleName = "CommaSpacingProbe";
+        const string beforeSource = "Public Sub CommaProbe()\n    Debug.Print Array(\"a\", \"initial\")(0)\nEnd Sub";
+        const string replacement = "Public Sub CommaProbe()\n    Debug.Print Array(\"a\",\"b\")(0)\nEnd Sub";
+        Import(_fixture.BatchToken, moduleName, beforeSource);
+        var before = RequireSuccess(_scriptCommands.View(_fixture.BatchToken, moduleName));
+
+        var response = await _fixture.SendForFailureAsync("vba.replace-module", new
+        {
+            moduleName,
+            expectedSourceHash = before.SourceHash,
+            vbaCode = replacement
+        });
+
+        using var state = JsonDocument.Parse(response.PartialState!);
+        Assert.Equal("VbaSourceEditException", response.ExceptionType);
+        Assert.Equal("verifying", state.RootElement.GetProperty("phase").GetString());
+        Assert.Equal(2, state.RootElement.GetProperty("firstDifferentLine").GetInt32());
+        Assert.Equal("codeSpacing", state.RootElement.GetProperty("mismatchKind").GetString());
+        var after = RequireSuccess(_scriptCommands.View(_fixture.BatchToken, moduleName));
+        Assert.Contains("Array(\"a\", \"b\")", after.Code, StringComparison.Ordinal);
+        Assert.NotEqual(before.SourceHash, after.SourceHash);
+        Assert.Equal(after.SourceHash, state.RootElement.GetProperty("sourceHash").GetString());
+    }
+
+    [Fact]
     public void ScriptCommands_Invoke_PreservesTypedArgumentsAndTwoDimensionalReturn()
     {
         const string source = """

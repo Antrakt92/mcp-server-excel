@@ -200,7 +200,6 @@ internal static class VbaModuleSource
         int comment = CommentStart(line);
         var result = new StringBuilder(line.Length);
         bool quoted = false;
-        bool codeSpacing = false;
         for (int index = 0; index < comment; index++)
         {
             char character = line[index];
@@ -208,12 +207,16 @@ internal static class VbaModuleSource
                 return null; // Excel bracket expressions and VBA date literals need separate parsing.
             if (!quoted && character is ' ' or '\t')
             {
-                if (!codeSpacing)
+                int next = index + 1;
+                while (next < comment && line[next] is ' ' or '\t')
+                    next++;
+                // VBE can insert a space after an argument separator. A space
+                // before a continuation marker still matters.
+                if (index == 0 || line[index - 1] != ',' || next == comment || line[next] == '_')
                     result.Append(' ');
-                codeSpacing = true;
+                index = next - 1;
                 continue;
             }
-            codeSpacing = false;
             if (character == '"')
                 quoted = !quoted;
             result.Append(character);
