@@ -7,6 +7,7 @@ retains the original project's version numbers and contributor credits.
 
 | Version | Published | Summary |
 | --- | --- | --- |
+| [5.12.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.12.0) | 2026-12-02 | VBA component rename and clearer Excel diagnostics |
 | [5.11.2](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.11.2) | 2026-12-01 | VBA macro options, filtered range copy, and dependency updates |
 | [5.11.1](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.11.1) | 2026-11-28 | Safer workbook edits and clearer session errors |
 | [5.11.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.11.0) | 2026-11-26 | Excel process diagnostics, VBA package comparison, and safer workbook operations |
@@ -40,6 +41,31 @@ retains the original project's version numbers and contributor credits.
 | [3.0.1](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v3.0.1) | 2026-10-29 | Named-range and chart fixes, idle-resource repair, dependency updates |
 | [3.0.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v3.0.0) | 2026-10-29 | Audit sessions, bounded reads, guarded VBA and CLI migration |
 | [2.5.4](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v2.5.4) | 2026-10-25 | First stable fork: process lifetime and portable packages |
+
+## 5.12.0 — 2026-12-02
+
+### VBA
+
+- Rename standard modules and worksheet VBA components in place with `vba.rename-component`. A worksheet keeps its visible tab name. Update callers that refer to the old name, then save the workbook.
+- Editing a procedure body now preserves its shortcut and description when the declaration or closing line differs only in capitalization.
+- When the VBA editor inserts spaces after commas, source verification reports `codeSpacing`, the first differing line, and the fingerprint read back from Excel. This remains a verification failure, since the text was already written and still differs.
+
+### Workbook operations and diagnostics
+
+- Close history and operation receipts retain the Excel process exit time and show the hexadecimal exit code alongside the numeric code when available.
+- Workbook discovery preserves path reservations when a timed-out lookup cannot establish ownership.
+- Drawing updates and deletions honor cancellation before the first write. Sparkline edits preserve an existing source and validate destination scope.
+- A successful pivot field selection clears stale errors from earlier attempts.
+
+### CLI and MCP
+
+- CLI batch preserves UTF-8 input from redirected stdin and reports daemon startup failures for each affected item.
+- The MCP host reports transport failures on stderr. The recovery guide explains how to check tool registration before diagnosing a disconnected session.
+
+### Development dependencies
+
+- CodeQL Action 4.39.4 → 4.39.5.
+- MkDocs Material 9.8.1 → 9.8.2.
 
 ## 5.11.2 — 2026-12-01
 
