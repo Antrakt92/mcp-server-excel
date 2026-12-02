@@ -7,7 +7,7 @@ public sealed class SparklineInfo
     public string SheetName { get; set; } = string.Empty;
     /// <summary>Cell range containing the sparklines.</summary>
     public string LocationRange { get; set; } = string.Empty;
-    /// <summary>Source data range.</summary>
+    /// <summary>Source data range, including the qualifier for another worksheet or workbook.</summary>
     public string SourceRange { get; set; } = string.Empty;
     /// <summary>Sparkline chart type.</summary>
     public DrawingSparklineType SparklineType { get; set; }

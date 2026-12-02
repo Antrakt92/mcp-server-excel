@@ -51,3 +51,8 @@ Keep source data and destination cells aligned. Sparklines show compact trends,
 not a replacement for labeled charts when units or comparisons need explanation.
 Preserve neighboring content when choosing their locations, and inspect the
 result after source or layout changes.
+
+A sparkline can use source cells on another worksheet. Its readback keeps
+the source qualifier when it points outside the selected sheet. For the
+destination, use a cell or range on the selected sheet. An explicit qualifier
+must match the selected sheet and, if supplied, the current workbook name.

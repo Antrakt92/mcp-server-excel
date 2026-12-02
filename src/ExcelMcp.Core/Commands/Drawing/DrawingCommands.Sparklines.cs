@@ -26,8 +26,10 @@ public sealed partial class DrawingCommands
                     FilePath = batch.WorkbookPath
                 };
 
-                for (var index = 1; index <= groups.Count; index++)
+                int count = groups.Count;
+                for (var index = 1; index <= count; index++)
                 {
+                    ct.ThrowIfCancellationRequested();
                     Excel.SparklineGroup? group = null;
                     try
                     {
@@ -56,6 +58,7 @@ public sealed partial class DrawingCommands
     {
         return batch.Execute((ctx, ct) =>
         {
+            var locationAddress = ResolveSparklineLocationAddress(locationRange, sheetName, ctx.Book);
             Excel.Worksheet? sheet = null;
             Excel.Range? cells = null;
             Excel.SparklineGroups? groups = null;
@@ -65,7 +68,7 @@ public sealed partial class DrawingCommands
                 sheet = GetSheet(ctx.Book, sheetName);
                 cells = sheet.Cells;
                 groups = cells.SparklineGroups;
-                group = FindSparklineGroup(groups, locationRange)
+                group = FindSparklineGroup(groups, locationAddress, ct)
                     ?? throw new InvalidOperationException($"Sparkline at '{locationRange}' not found on sheet '{sheetName}'.");
                 return CreateSparklineResult(batch.WorkbookPath, ReadSparkline(group, sheetName));
             }
@@ -92,6 +95,7 @@ public sealed partial class DrawingCommands
         ValidateColors(null, null, lineColor);
         return batch.Execute((ctx, ct) =>
         {
+            var locationAddress = ResolveSparklineLocationAddress(locationRange, sheetName, ctx.Book);
             Excel.Worksheet? sheet = null;
             Excel.Range? location = null;
             Excel.SparklineGroups? groups = null;
@@ -99,13 +103,14 @@ public sealed partial class DrawingCommands
             try
             {
                 sheet = GetSheet(ctx.Book, sheetName);
-                location = sheet.Range[locationRange];
+                location = sheet.Range[locationAddress];
                 groups = location.SparklineGroups;
                 if (groups.Count > 0)
                 {
                     throw new InvalidOperationException($"Range '{locationRange}' already contains a sparkline.");
                 }
 
+                ct.ThrowIfCancellationRequested();
                 group = groups.Add((Excel.XlSparkType)sparklineType, QualifyRange(sheetName, sourceRange));
                 ApplySparklineFormatting(group, lineColor, showMarkers);
                 return CreateSparklineResult(batch.WorkbookPath, ReadSparkline(group, sheetName));
@@ -133,6 +138,7 @@ public sealed partial class DrawingCommands
         ValidateColors(null, null, lineColor);
         return batch.Execute((ctx, ct) =>
         {
+            var locationAddress = ResolveSparklineLocationAddress(locationRange, sheetName, ctx.Book);
             Excel.Worksheet? sheet = null;
             Excel.Range? cells = null;
             Excel.SparklineGroups? groups = null;
@@ -142,9 +148,10 @@ public sealed partial class DrawingCommands
                 sheet = GetSheet(ctx.Book, sheetName);
                 cells = sheet.Cells;
                 groups = cells.SparklineGroups;
-                group = FindSparklineGroup(groups, locationRange)
+                group = FindSparklineGroup(groups, locationAddress, ct)
                     ?? throw new InvalidOperationException($"Sparkline at '{locationRange}' not found on sheet '{sheetName}'.");
 
+                ct.ThrowIfCancellationRequested();
                 if (sourceRange != null)
                 {
                     group.ModifySourceData(QualifyRange(sheetName, sourceRange));
@@ -173,6 +180,7 @@ public sealed partial class DrawingCommands
     {
         return batch.Execute((ctx, ct) =>
         {
+            var locationAddress = ResolveSparklineLocationAddress(locationRange, sheetName, ctx.Book);
             Excel.Worksheet? sheet = null;
             Excel.Range? cells = null;
             Excel.SparklineGroups? groups = null;
@@ -182,8 +190,9 @@ public sealed partial class DrawingCommands
                 sheet = GetSheet(ctx.Book, sheetName);
                 cells = sheet.Cells;
                 groups = cells.SparklineGroups;
-                group = FindSparklineGroup(groups, locationRange)
+                group = FindSparklineGroup(groups, locationAddress, ct)
                     ?? throw new InvalidOperationException($"Sparkline at '{locationRange}' not found on sheet '{sheetName}'.");
+                ct.ThrowIfCancellationRequested();
                 group.Delete();
                 return new OperationResult
                 {
@@ -202,11 +211,13 @@ public sealed partial class DrawingCommands
         });
     }
 
-    private static Excel.SparklineGroup? FindSparklineGroup(Excel.SparklineGroups groups, string locationRange)
+    private static Excel.SparklineGroup? FindSparklineGroup(Excel.SparklineGroups groups, string locationAddress, CancellationToken ct)
     {
-        var normalizedTarget = NormalizeRange(locationRange);
-        for (var index = 1; index <= groups.Count; index++)
+        var normalizedTarget = RemoveAbsoluteMarkers(locationAddress);
+        int count = groups.Count;
+        for (var index = 1; index <= count; index++)
         {
+            ct.ThrowIfCancellationRequested();
             Excel.SparklineGroup? group = null;
             Excel.Range? location = null;
             try
@@ -246,7 +257,7 @@ public sealed partial class DrawingCommands
             {
                 SheetName = sheetName,
                 LocationRange = GetRangeAddress(location),
-                SourceRange = NormalizeRange(group.SourceData),
+                SourceRange = FormatSparklineSource(group.SourceData, sheetName),
                 SparklineType = (DrawingSparklineType)group.Type,
                 LineColor = FormatColor(Convert.ToInt32((object)seriesColor.Color, System.Globalization.CultureInfo.InvariantCulture)),
                 ShowMarkers = markers.Visible
@@ -312,18 +323,44 @@ public sealed partial class DrawingCommands
 
     private static string GetRangeAddress(Excel.Range range)
     {
-        return NormalizeRange(range.Address[false, false, Excel.XlReferenceStyle.xlA1]);
+        return range.Address[false, false, Excel.XlReferenceStyle.xlA1];
     }
 
-    private static string NormalizeRange(string range)
+    internal static string FormatSparklineSource(string source, string destinationSheet)
     {
-        var value = range.Trim().TrimStart('=');
+        var value = source.Trim().TrimStart('=');
         var separator = value.LastIndexOf('!');
-        if (separator >= 0)
-        {
-            value = value[(separator + 1)..];
-        }
+        if (separator < 0)
+            return RemoveAbsoluteMarkers(value);
 
-        return value.Replace("$", string.Empty, StringComparison.Ordinal);
+        var address = RemoveAbsoluteMarkers(value[(separator + 1)..]);
+        return string.Equals(UnquoteSparklineQualifier(value[..separator]), destinationSheet, StringComparison.OrdinalIgnoreCase)
+            ? address
+            : value[..(separator + 1)] + address;
     }
+
+    private static string ResolveSparklineLocationAddress(string locationRange, string sheetName, Excel.Workbook workbook)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(locationRange);
+        var value = locationRange.Trim().TrimStart('=');
+        var separator = value.LastIndexOf('!');
+        if (separator < 0)
+            return value;
+        var qualifier = UnquoteSparklineQualifier(value[..separator]);
+        if (!string.Equals(qualifier, sheetName, StringComparison.OrdinalIgnoreCase) &&
+            !(qualifier.StartsWith('[') &&
+              string.Equals(qualifier, $"[{workbook.Name}]{sheetName}", StringComparison.OrdinalIgnoreCase)))
+            throw new ArgumentException("The sparkline location must refer to the selected worksheet in the current workbook.", nameof(locationRange));
+        return value[(separator + 1)..];
+    }
+
+    private static string UnquoteSparklineQualifier(string qualifier)
+    {
+        if (qualifier.Length >= 2 && qualifier[0] == '\'' && qualifier[^1] == '\'')
+            qualifier = qualifier[1..^1].Replace("''", "'", StringComparison.Ordinal);
+        return qualifier;
+    }
+
+    private static string RemoveAbsoluteMarkers(string address) =>
+        address.Replace("$", string.Empty, StringComparison.Ordinal);
 }
