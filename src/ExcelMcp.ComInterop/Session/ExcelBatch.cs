@@ -1712,16 +1712,16 @@ internal sealed partial class ExcelBatch : IExcelBatch, IExcelBatchTeardownState
 
     private ExcelDialogProbe.Inspection InspectOperationDialog()
     {
-        (long StartedAt, string SessionId)? save;
+        (long StartedAt, string SessionId, string? Command)? running;
         lock (_statusLock)
         {
-            save = _operationState == "running" && _operationCommand == "session.save"
+            running = _operationState == "running" && ExcelOperationBlocker.SupportsCommand(_operationCommand)
                 && _operationSessionId is { } sessionId && _firstOperationBlocker is null
-                ? (_operationStartedAt, sessionId) : null;
+                ? (_operationStartedAt, sessionId, _operationCommand) : null;
         }
 
         var inspection = ExcelDialogProbe.Inspect(_excelProcessIdentity, _logger);
-        if (save is not { } observedSave || inspection.State != WorkbookRefreshState.DialogOpen)
+        if (running is not { } observed || inspection.State != WorkbookRefreshState.DialogOpen)
             return inspection;
 
         var kind = inspection.Kind switch
@@ -1735,9 +1735,9 @@ internal sealed partial class ExcelBatch : IExcelBatch, IExcelBatchTeardownState
 
         lock (_statusLock)
         {
-            // The STA may have finished the save or started another command while probing windows.
-            if (_operationStartedAt == observedSave.StartedAt && _operationSessionId == observedSave.SessionId
-                && _operationState == "running" && _operationCommand == "session.save")
+            // The STA may have finished this operation or started another one while probing windows.
+            if (_operationStartedAt == observed.StartedAt && _operationSessionId == observed.SessionId
+                && _operationState == "running" && _operationCommand == observed.Command)
                 _firstOperationBlocker ??= new(kind, DateTime.UtcNow);
         }
         return inspection;

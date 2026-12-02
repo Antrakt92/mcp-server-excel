@@ -155,7 +155,7 @@ internal sealed class OperationReceipts(TimeProvider? timeProvider = null, int c
         if (response.Success)
             return;
 
-        var blocker = ReadSaveBlocker(operation, response);
+        var blocker = ReadOperationBlocker(operation, response);
         lock (_gate)
         {
             operation.InitialFailure ??= new(response.ErrorCategory, response.ExceptionType, response.HResult);
@@ -165,9 +165,9 @@ internal sealed class OperationReceipts(TimeProvider? timeProvider = null, int c
 
     [System.Diagnostics.CodeAnalysis.SuppressMessage("ErrorHandling", "EXL002",
         Justification = "A malformed optional dialog observation does not change the original tracked operation result.")]
-    private static ExcelOperationBlocker? ReadSaveBlocker(Operation operation, ServiceResponse response)
+    private static ExcelOperationBlocker? ReadOperationBlocker(Operation operation, ServiceResponse response)
     {
-        if (operation.Command != "session.save" || response.Command != operation.Command
+        if (!ExcelOperationBlocker.SupportsCommand(operation.Command) || response.Command != operation.Command
             || response.SessionId != operation.SessionId || response.PartialState is not { } partialState)
             return null;
 

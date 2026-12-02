@@ -63,7 +63,7 @@ internal static class VbaModuleSource
             throw new OperationFailureException(OperationFailureCategory.Conflict, "The module changed after it was read. Read it again before replacing it.");
         if (prepare is not null)
         {
-            if (NormalizeLines(current).TrimEnd('\n').Equals(NormalizeLines(normalized).TrimEnd('\n'), StringComparison.Ordinal))
+            if (MatchesStoredSource(current, normalized))
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 return current;
@@ -209,6 +209,31 @@ internal static class VbaModuleSource
             return null;
 
         return (firstDifferentLine ?? sharedLines + 1, spacingOnly ? "codeSpacing" : "sourceChanged");
+    }
+
+    // Avoid rewriting an otherwise unchanged module when Excel would remove the
+    // added spaces. Keep every other difference, including casing, editable.
+    private static bool MatchesStoredSource(string stored, string supplied)
+    {
+        stored = NormalizeLines(stored).TrimEnd('\n');
+        supplied = NormalizeLines(supplied).TrimEnd('\n');
+        if (stored.Equals(supplied, StringComparison.Ordinal))
+            return true;
+        if (supplied.Length <= stored.Length)
+            return false;
+
+        string[] storedLines = stored.Split('\n');
+        string[] suppliedLines = supplied.Split('\n');
+        if (storedLines.Length != suppliedLines.Length)
+            return false;
+
+        for (int index = 0; index < storedLines.Length; index++)
+        {
+            if (storedLines[index] != suppliedLines[index] &&
+                !EditorTrimmedCodeLineEnd(suppliedLines[index], storedLines[index]))
+                return false;
+        }
+        return true;
     }
 
     private static bool EditorTrimmedCodeLineEnd(string expected, string observed)

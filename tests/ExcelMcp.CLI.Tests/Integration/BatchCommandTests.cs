@@ -388,6 +388,53 @@ public sealed class BatchCommandTests : IDisposable
         }
     }
 
+    [Theory]
+    [InlineData("service.status", "{}")]
+    [InlineData("service.ping", "{}")]
+    [InlineData("service.shutdown", "{}")]
+    [InlineData("session.list", "{}")]
+    [InlineData("session.operation-result", """{"operationId":"3e5b3e78-5c0b-4867-be55-e394d00203b0"}""")]
+    [InlineData("session.process-diagnostics", """{"includeWindows":true}""")]
+    public async Task Batch_ControlAfterOrdinaryWork_KeepsBoundedControlRoute(string command, string commandArgs)
+    {
+        using var output = new FlushRecordingWriter();
+        using var error = new StringWriter();
+        var ordinaryClient = new DeferredBatchClient();
+        ordinaryClient.Finish.SetResult(new ServiceResponse
+        {
+            Success = true,
+            Result = """{"message":"ordinary"}"""
+        });
+        var client = new StartupFailingBatchClient(
+            _ => Task.FromResult<ICliRequestClient>(ordinaryClient),
+            request =>
+            {
+                Assert.Equal(command, request.Command);
+                Assert.Equal(commandArgs, request.Args);
+                return new ServiceResponse
+                {
+                    Success = true,
+                    Result = """{"message":"control"}"""
+                };
+            });
+        var runtime = new CliCommandRuntime(client,
+            new StringReader($$$"""[{"command":"diag.ping"},{"command":"{{{command}}}","sessionId":"target","args":{{{commandArgs}}}}]"""),
+            output, error, isOutputRedirected: true, daemonConnection: client);
+
+        Assert.Equal(0, await Program.RunAsync(["--quiet", "batch"], runtime));
+
+        Assert.Equal(1, client.ConnectAttempts);
+        Assert.Equal(1, client.ControlRequests);
+        Assert.False(ordinaryClient.SecondStarted.Task.IsCompleted);
+        Assert.Equal(2, output.Flushes);
+        var lines = output.ToString().Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries);
+        Assert.Equal(2, lines.Length);
+        using var first = JsonDocument.Parse(lines[0]);
+        using var second = JsonDocument.Parse(lines[1]);
+        Assert.Equal("pong", first.RootElement.GetProperty("data").GetProperty("message").GetString());
+        Assert.Equal("control", second.RootElement.GetProperty("data").GetProperty("message").GetString());
+    }
+
     private sealed class StartupFailingBatchClient(
         Func<CancellationToken, Task<ICliRequestClient>> connect,
         Func<ServiceRequest, ServiceResponse>? controlResponse = null)
@@ -412,6 +459,7 @@ public sealed class BatchCommandTests : IDisposable
             TimeSpan timeout)
         {
             ControlRequests++;
+            Assert.Equal(DaemonConnectionPolicy.ControlTimeout, timeout);
             if (controlResponse is not null)
                 return Task.FromResult(controlResponse(request));
             Assert.Equal("session.list", request.Command);

@@ -20,7 +20,7 @@ public sealed class ExcelToolsBaseResponseParityTests
     [InlineData("[\"x\",2,null]", "{\"result\":[\"x\",2,null],\"success\":true}", false)]
     [InlineData("42", "{\"result\":42,\"success\":true}", false)]
     [InlineData("\"hello\"", "{\"result\":\"hello\",\"success\":true}", false)]
-    [InlineData("null", "{\"result\":null,\"success\":true}", false)]
+    [InlineData("null", "{\"success\":false,\"errorCategory\":\"InvalidResponse\",\"errorMessage\":\"Read operation 'range.get-values' returned no result.\",\"command\":\"range.get-values\"}", true)]
     [InlineData("{\"success\":false,\"errorCategory\":\"Timeout\"}", "{\"success\":false,\"errorCategory\":\"Timeout\",\"errorMessage\":\"The operation reported a failure.\",\"command\":\"range.get-values\"}", true)]
     [InlineData("{\"isError\":true,\"errorMessage\":\"failed\"}", "{\"success\":false,\"errorMessage\":\"failed\",\"errorCategory\":\"OperationFailed\",\"command\":\"range.get-values\"}", true)]
     public async Task PublicEntryPreservesNormalizedTextStructureAndErrorFlag(string json, string expected, bool isError)

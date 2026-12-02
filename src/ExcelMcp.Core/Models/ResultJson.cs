@@ -82,7 +82,7 @@ public sealed class ResultJson
             canOpen.TryGetValue(out openable);
         bool negative = IsNegative(root);
         bool malformedFileTest = fileTest && delivered && !negative && !hasOpenable;
-        bool missingReadResult = !fileTest && delivered && contract is { ReadOnly: true } && json is null;
+        bool missingReadResult = !fileTest && delivered && contract is { ReadOnly: true } && data is null;
         string? invalidResponse = malformedFileTest
             ? "Excel file validation returned an invalid result. Expected one boolean canOpen field."
             : missingReadResult ? $"Read operation '{command}' returned no result." : null;
@@ -101,7 +101,7 @@ public sealed class ResultJson
         {
             Success = !failed,
             Data = data,
-            HasData = json is not null,
+            HasData = json is not null && !missingReadResult,
             Warnings = ReadWarnings(root),
             PartialState = partialState is not null
                 ? JsonNode.Parse(partialState)

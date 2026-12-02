@@ -279,17 +279,21 @@ public sealed class ForkReleaseBuildTests
     }
 
     [Theory(Timeout = 30000)]
+    [InlineData(null, "Pass -Version explicitly")]
     [InlineData("invalid", "valid package version")]
     [InlineData("2.5.4-preview", "stable three-part numeric version")]
-    public async Task InvalidVersion_RejectsBeforeSdkOrBuild(string version, string expectedError)
+    public async Task InvalidVersion_RejectsBeforeSdkOrBuild(string? version, string expectedError)
     {
         var sandbox = CreateSandbox("fork-invalid-version");
         var output = Path.Combine(sandbox, "release");
         try
         {
-            var result = await RunPowerShellFileAsync(Builder,
-                ["-Version", version, "-OutputDirectory", output,
-                 "-DotNetExecutable", Path.Combine(sandbox, "must-not-run-dotnet.exe")], timeoutMs: 15000);
+            List<string> args = ["-OutputDirectory", output, "-DotNetExecutable",
+                Path.Combine(sandbox, "must-not-run-dotnet.exe")];
+            if (version is not null)
+                args.AddRange(["-Version", version]);
+
+            var result = await RunPowerShellFileAsync(Builder, args.ToArray(), timeoutMs: 15000);
             Assert.NotEqual(0, result.ExitCode);
             Assert.Contains(expectedError, result.CombinedOutput, StringComparison.Ordinal);
             Assert.False(Directory.Exists(output));

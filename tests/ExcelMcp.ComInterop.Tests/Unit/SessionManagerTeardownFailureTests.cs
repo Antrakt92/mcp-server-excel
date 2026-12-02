@@ -388,6 +388,30 @@ public sealed class SessionManagerTeardownFailureTests
     }
 
     [Fact]
+    public void Close_ActiveOperation_ReportsSupportedRecoveryAndRetainsSession()
+    {
+        using var manager = new SessionManager();
+        const string sessionId = "active-close";
+        var batch = new ConfigurableFailingBatch(false, false);
+        RegisterSession(manager, sessionId, batch.WorkbookPath, batch);
+        manager.BeginOperation(sessionId);
+        try
+        {
+            var failure = Assert.Throws<InvalidOperationException>(() => manager.CloseSession(sessionId, save: true));
+            Assert.Contains("Wait for all operations", failure.Message, StringComparison.Ordinal);
+            Assert.Contains("session list", failure.Message, StringComparison.Ordinal);
+            Assert.DoesNotContain("force", failure.Message, StringComparison.OrdinalIgnoreCase);
+            Assert.Same(batch, manager.GetSession(sessionId));
+            Assert.Equal(0, batch.SaveCallCount);
+            Assert.Equal(0, batch.CloseCallCount);
+        }
+        finally
+        {
+            manager.EndOperation(sessionId);
+        }
+    }
+
+    [Fact]
     public void ValidateClose_ReadinessRevealsExcel_ReportsUpdatedVisibility()
     {
         using var manager = new SessionManager();

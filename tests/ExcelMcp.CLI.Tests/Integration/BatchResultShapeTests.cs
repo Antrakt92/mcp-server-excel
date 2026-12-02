@@ -254,6 +254,80 @@ public sealed class BatchResultShapeTests
     }
 
     [Fact]
+    public async Task Batch_ProcessDiagnosticsRejectsJsonNullResult()
+    {
+        var result = await InProcessCliHelper.RunAsync(
+            ["batch"],
+            _ => new ServiceResponse { Success = true, Result = "null", SessionId = "target" },
+            """{"command":"session.process-diagnostics","sessionId":"target"}""");
+
+        Assert.Equal(1, result.ExitCode);
+        using var output = JsonDocument.Parse(result.Stdout);
+        var item = output.RootElement;
+        Assert.False(item.GetProperty("success").GetBoolean());
+        Assert.False(item.TryGetProperty("data", out _));
+        var error = item.GetProperty("error");
+        Assert.Equal("InvalidResponse", error.GetProperty("category").GetString());
+        Assert.Equal("target", error.GetProperty("sessionId").GetString());
+    }
+
+    [Theory]
+    [InlineData(false, false, false)]
+    [InlineData(true, false, false)]
+    [InlineData(false, true, false)]
+    [InlineData(false, false, true)]
+    public async Task Batch_MalformedReadResultReportsIndexedError(bool stopOnError, bool serviceFailure, bool duplicateProperty)
+    {
+        var malformed = duplicateProperty ? """{"success":true,"success":false}""" : "{\"invalid_fixture_payload\":";
+        var commands = new List<string>();
+        var result = await InProcessCliHelper.RunAsync(
+            stopOnError ? ["batch", "--stop-on-error"] : ["batch"],
+            request =>
+            {
+                commands.Add(request.Command);
+                return request.Command == "range.get-values"
+                    ? new ServiceResponse
+                    {
+                        Success = !serviceFailure,
+                        Result = malformed,
+                        SessionId = serviceFailure ? "target" : null,
+                        ErrorCategory = serviceFailure ? "ServiceBusy" : null,
+                        ErrorMessage = serviceFailure ? "The read was refused." : null
+                    }
+                    : new ServiceResponse { Success = true, Result = """{"message":"next"}""" };
+            },
+            """
+            {"command":"range.get-values","sessionId":"target","args":{"sheetName":"Sheet1","rangeAddress":"A1"}}
+            {"command":"diag.ping"}
+            """);
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.Equal(stopOnError ? 1 : 2, commands.Count);
+        Assert.Equal("range.get-values", commands[0]);
+        if (!stopOnError)
+            Assert.Equal("diag.ping", commands[1]);
+        Assert.DoesNotContain("invalid_fixture_payload", result.Stdout);
+        var lines = result.Stdout.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries);
+        Assert.Equal(commands.Count, lines.Length);
+        using var first = JsonDocument.Parse(lines[0]);
+        Assert.Equal(0, first.RootElement.GetProperty("index").GetInt32());
+        Assert.Equal("range.get-values", first.RootElement.GetProperty("command").GetString());
+        Assert.False(first.RootElement.GetProperty("success").GetBoolean());
+        var error = first.RootElement.GetProperty("error");
+        Assert.Equal(serviceFailure ? "ServiceBusy" : "InvalidResponse", error.GetProperty("category").GetString());
+        Assert.Equal("target", error.GetProperty("sessionId").GetString());
+        Assert.Equal(serviceFailure ? "The read was refused." : "The daemon returned an invalid response for this read operation.",
+            error.GetProperty("message").GetString());
+        if (!stopOnError)
+        {
+            using var next = JsonDocument.Parse(lines[1]);
+            Assert.Equal(1, next.RootElement.GetProperty("index").GetInt32());
+            Assert.True(next.RootElement.GetProperty("success").GetBoolean());
+            Assert.Equal("next", next.RootElement.GetProperty("data").GetProperty("message").GetString());
+        }
+    }
+
+    [Fact]
     public async Task Batch_InvalidTypePreservesOriginalCauseWithoutDispatch()
     {
         var result = await InProcessCliHelper.RunAsync(["batch"],
