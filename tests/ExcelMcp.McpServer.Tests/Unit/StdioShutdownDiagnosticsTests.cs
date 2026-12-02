@@ -11,17 +11,28 @@ namespace Sbroenne.ExcelMcp.McpServer.Tests.Unit;
 public sealed class StdioShutdownDiagnosticsTests
 {
     [Fact]
-    public async Task DisabledDiagnosticsWriteNothing()
+    public async Task OrdinaryExitWithDiagnosticsDisabledWritesNothing()
     {
         var diagnostics = new StdioShutdownDiagnostics(enabled: false);
-        diagnostics.Record(StdioStopReason.HostFailure);
+        diagnostics.Record(StdioStopReason.StdinEof);
         bool opened = false;
         Assert.False(await diagnostics.ReportAsync(() =>
         {
             opened = true;
             return TextWriter.Null;
-        }, 1));
+        }, 0));
         Assert.False(opened);
+    }
+
+    [Fact]
+    public async Task NonzeroExitWithDiagnosticsDisabledReportsHostFailure()
+    {
+        var diagnostics = new StdioShutdownDiagnostics(enabled: false);
+        diagnostics.Record(StdioStopReason.StdinEof);
+        using var output = new StringWriter();
+        Assert.True(await diagnostics.ReportAsync(() => output, 1));
+        Assert.Equal("ExcelMCP stdio stopped: reason=host_failure exit=1" + Environment.NewLine,
+            output.ToString());
     }
 
     [Fact]

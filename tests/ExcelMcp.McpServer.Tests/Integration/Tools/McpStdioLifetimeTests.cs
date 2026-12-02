@@ -87,8 +87,10 @@ public sealed class McpStdioLifetimeTests(ITestOutputHelper output)
         }, "ExcelMCP stdio stopped: reason=stdin_eof exit=0");
     }
 
-    [Fact(Timeout = 45000)]
-    public async Task StartupFailure_WithDiagnostics_HidesConfigurationAndReportsExitCode()
+    [Theory(Timeout = 45000)]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task StartupFailure_HidesConfigurationAndReportsExitCode(bool enableDiagnostics)
     {
         await RunServerAsync(useDotnet: false, "startup-failure-diagnostics", async (server, measurements) =>
         {
@@ -96,7 +98,12 @@ public sealed class McpStdioLifetimeTests(ITestOutputHelper output)
             await server.WaitForExitAsync().WaitAsync(ResponseTimeout);
             Assert.Equal(1, server.ExitCode);
         }, "ExcelMCP stdio stopped: reason=host_failure exit=1",
-            start => start.Environment["Logging__LogLevel__Default"] = "diagnostic-test-value");
+            start =>
+            {
+                start.Environment["Logging__LogLevel__Default"] = "diagnostic-test-value";
+                if (!enableDiagnostics)
+                    start.Environment.Remove("EXCELMCP_STDIO_DIAGNOSTICS");
+            });
     }
 
     [Theory(Timeout = 60000)]

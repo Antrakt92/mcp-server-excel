@@ -57,6 +57,11 @@ with the configured server. Verify that `file_read list` answers on the new
 connection. A successful response confirms that connection, and its session
 list describes only the current controller.
 
+If the server exits before initialization, check its exit code and stderr in
+the MCP client. The server reports a short failure marker on stderr when it
+can, without putting configuration values in the marker. To record ordinary
+shutdown reasons too, see [stdio diagnostics](OVERVIEW.md#stdio-diagnostics).
+
 For a local desktop workbook, rediscover the open book before opening its
 saved file again. Use MCP `file_read discover` on a working connection, or the
 CLI if that is an appropriate entry point for the workbook:
@@ -83,6 +88,24 @@ request. A fresh MCP connection or the CLI cannot recover a receipt from a
 different controller. If the original receipt is unavailable, inspect the
 book's current state and any pending work before retrying a write, save,
 or macro. Follow the recovery checks below while the operation is uncertain.
+
+## When a CLI subprocess returns no JSON
+
+If a command that should return JSON produces empty or truncated stdout,
+its result is unknown even if the subprocess exits with code zero. For Node
+`spawn`, drain stdout and stderr separately and parse stdout after the
+[`close` event](https://nodejs.org/api/child_process.html#event-close).
+For `spawnSync`, check the process error, status, and captured streams.
+For a batch, keep the complete NDJSON results and check the outcome of any
+entry without a complete result before retrying it.
+
+Try `excelcli -q session list` through the same launch path first. If a
+PowerShell wrapper still loses the response, try the configured
+`excelcli.exe` directly. Pass the same `EXCELMCP_CLI_PIPE` override if the
+wrapper uses one, so you inspect the intended daemon. For a lost `session
+open` response, look for the workbook in that daemon's session list and
+discovery before opening it again. For a write or save, verify the live or
+saved workbook state before retrying.
 
 ## After cancellation, timeout or a lost connection
 

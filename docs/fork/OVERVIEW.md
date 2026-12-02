@@ -86,7 +86,10 @@ Verification must distinguish compilation and tests without Excel, actual stdio/
 
 For lifecycle changes, include EOF, broken stdout with stdin still open, and parent exit while another writer retains stdin. Warm the same workload before comparing resources. Measure a bounded workload and shutdown; do not advertise an all-day leak guarantee or performance improvement without matching evidence.
 
-For a local shutdown trace, set `EXCELMCP_STDIO_DIAGNOSTICS=1` in the MCP
+### Stdio diagnostics
+
+The MCP server attempts one sanitized stderr line on a nonzero host exit.
+For a fuller shutdown trace, set `EXCELMCP_STDIO_DIAGNOSTICS=1` in the MCP
 client's environment for the next server launch. On managed process exit, the
 server attempts one stderr line such as
 `ExcelMCP stdio stopped: reason=stdin_eof exit=0`. The line contains the first
