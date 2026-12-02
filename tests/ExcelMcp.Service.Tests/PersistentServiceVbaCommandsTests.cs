@@ -340,7 +340,7 @@ End Sub";
         const string procedure = "ShortcutTarget";
         const string description = "Synthetic macro description";
         const string original = "Public Sub ShortcutTarget()\n    Debug.Print 1\nEnd Sub";
-        const string replacement = "Public Sub ShortcutTarget()\n    Debug.Print 2\n    Debug.Print 3\nEnd Sub";
+        const string replacement = "public sub shortcuttarget()\n    Debug.Print 2\n    Debug.Print 3\nend sub";
 
         var batch = _fixture.BatchToken;
         Import(batch, moduleName, original);

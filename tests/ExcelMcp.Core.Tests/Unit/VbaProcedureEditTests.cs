@@ -13,6 +13,31 @@ public sealed class VbaProcedureEditTests
 {
     private const string Source = "Sub F()\nDebug.Print 1\nEnd Sub";
 
+    [Fact]
+    public void BodyEdit_PreservesRecasedDeclarationAndTerminator()
+    {
+        const string current = "Public Sub Run( _\r\n    Optional ByVal text As String = \"Exact\")\r\nDebug.Print 1\r\nEnd Sub 'Keep this";
+        const string replacement = "public sub run( _\r\n    optional byval TEXT as string = \"Exact\")\r\nDebug.Print 2\r\nend sub 'Keep this";
+
+        var plan = VbaProcedureSource.PlanBodyEdit(current, 4, replacement);
+
+        Assert.True(plan.HasValue);
+        Assert.Equal((2, 1, "Debug.Print 2"), plan.GetValueOrDefault());
+    }
+
+    [Theory]
+    [InlineData("Public Sub Run(Optional ByVal text As String = \"changed\")", "End Sub 'Keep this")]
+    [InlineData("Public Sub Run(Optional ByRef text As String = \"Exact\")", "End Sub 'Keep this")]
+    [InlineData("Public Sub Run(Optional ByVal text As String = \"Exact\")", "End Sub 'Changed")]
+    public void BodyEdit_DoesNotIgnoreChangedBoundaryContent(string declaration, string terminator)
+    {
+        const string current = "Public Sub Run(Optional ByVal text As String = \"Exact\")\r\nDebug.Print 1\r\nEnd Sub 'Keep this";
+
+        var plan = VbaProcedureSource.PlanBodyEdit(current, 3, $"{declaration}\r\nDebug.Print 2\r\n{terminator}");
+
+        Assert.Null(plan);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
