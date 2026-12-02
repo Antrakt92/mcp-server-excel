@@ -43,6 +43,57 @@ public sealed class VbaModuleSourceTests
     }
 
     [Fact]
+    public void Replace_PreparationRunsOnlyForChangedSourceWithMatchingFingerprint()
+    {
+        const string current = "Option Explicit\nSub F()\nEnd Sub";
+        const string changed = "Option Private Module\r\nSub F()\r\nEnd Sub";
+        var state = current;
+        var hash = VbaModuleSource.ComputeHash(current);
+        var calls = new List<string>();
+        void Prepare(string before, string after)
+        {
+            Assert.Equal(current, before);
+            Assert.Equal(changed, after);
+            calls.Add("prepare");
+        }
+        void Delete() { calls.Add("delete"); state = ""; }
+        void Insert(string source) { calls.Add("insert"); state = source; }
+
+        Assert.Throws<OperationFailureException>(() => VbaModuleSource.Replace("M", new string('0', 64), changed,
+            () => state, Delete, Insert, Prepare));
+        Assert.Equal(current, VbaModuleSource.Replace("M", hash, current.Replace("\n", "\r\n", StringComparison.Ordinal),
+            () => state, Delete, Insert, Prepare));
+        Assert.Empty(calls);
+
+        Assert.Equal(changed, VbaModuleSource.Replace("M", hash, changed, () => state, Delete, Insert, Prepare));
+        Assert.Equal(["prepare", "delete", "insert"], calls);
+    }
+
+    [Fact]
+    public void Replace_CancelledAfterPreparationDoesNotReportOrAttemptAMutation()
+    {
+        using var cancellation = new CancellationTokenSource();
+        int writes = 0;
+        Assert.Throws<OperationCanceledException>(() => VbaModuleSource.Replace(
+            "M", null, "new", () => "old", () => writes++, _ => writes++,
+            (_, _) => cancellation.Cancel(), cancellation.Token));
+        Assert.Equal(0, writes);
+    }
+
+    [Fact]
+    public void Replace_PreparationFailureDoesNotReachMutation()
+    {
+        int writes = 0;
+        var primary = new InvalidOperationException("preflight failed");
+
+        var failure = Assert.Throws<InvalidOperationException>(() => VbaModuleSource.Replace(
+            "M", null, "new", () => "old", () => writes++, _ => writes++, (_, _) => throw primary));
+
+        Assert.Same(primary, failure);
+        Assert.Equal(0, writes);
+    }
+
+    [Fact]
     public void Replace_InsertFailure_ReportsReadBackAndNeverRollsBack()
     {
         var current = "old";

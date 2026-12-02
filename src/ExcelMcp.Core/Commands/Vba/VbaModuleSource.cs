@@ -52,7 +52,8 @@ internal static class VbaModuleSource
     [System.Diagnostics.CodeAnalysis.SuppressMessage("ErrorHandling", "EXL002",
         Justification = "After a source mutation fails, preserve the primary exception and separately transport any read-back failure in VbaSourceEditState. No failure is treated as success and no rollback runs.")]
     internal static string Replace(string moduleName, string? expectedHash, string source,
-        Func<string> read, Action delete, Action<string> insert)
+        Func<string> read, Action delete, Action<string> insert, Action<string, string>? prepare = null,
+        CancellationToken cancellationToken = default)
     {
         string normalized = Normalize(source);
         ValidateExpectedHash(expectedHash);
@@ -60,6 +61,18 @@ internal static class VbaModuleSource
         if (expectedHash is not null && !CryptographicOperations.FixedTimeEquals(
             Convert.FromHexString(ComputeHash(current)), Convert.FromHexString(expectedHash)))
             throw new OperationFailureException(OperationFailureCategory.Conflict, "The module changed after it was read. Read it again before replacing it.");
+        if (prepare is not null)
+        {
+            if (NormalizeLines(current).TrimEnd('\n').Equals(NormalizeLines(normalized).TrimEnd('\n'), StringComparison.Ordinal))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                return current;
+            }
+
+            prepare(current, normalized);
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
         string phase = "deleting";
         (int Line, string Kind)? mismatch = null;
         try
@@ -316,7 +329,7 @@ internal static class VbaModuleSource
         return result.ToString();
     }
 
-    private static string NormalizeLines(string source) =>
+    internal static string NormalizeLines(string source) =>
         source.Replace("\r\r\n", "\n", StringComparison.Ordinal)
             .Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n');
 }
