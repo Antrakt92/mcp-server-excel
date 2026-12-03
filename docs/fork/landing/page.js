@@ -16,25 +16,77 @@ if (copy && navigator.clipboard?.writeText) {
 }
 
 const demo = document.getElementById("audit-demo");
+const captions = document.querySelector(".caption-toggle");
+const track = demo.textTracks?.[0];
+
+if (captions && track) {
+  function syncCaptionButton() {
+    captions.setAttribute("aria-pressed", String(track.mode === "showing"));
+  }
+
+  captions.hidden = false;
+  syncCaptionButton();
+  demo.textTracks.addEventListener?.("change", syncCaptionButton);
+  captions.addEventListener("click", () => {
+    track.mode = track.mode === "showing" ? "disabled" : "showing";
+    syncCaptionButton();
+  });
+}
+
 const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 
-if (!reducedMotion.matches && "IntersectionObserver" in window) {
-  const visibleVideoFraction = 0.85;
-  const observer = new IntersectionObserver(([entry]) => {
-    if (entry.intersectionRatio < visibleVideoFraction) {
-      return;
-    }
-    observer.disconnect();
+if (!reducedMotion.matches && !navigator.connection?.saveData && "IntersectionObserver" in window) {
+  const startFraction = 0.85;
+  const pauseFraction = 0.25;
+  let autoStarted = false;
 
-    if (reducedMotion.matches || !demo.paused || demo.currentTime !== 0) {
+  function stopObserving() {
+    observer.disconnect();
+    reducedMotion.removeEventListener?.("change", handleMotionChange);
+  }
+
+  function finishAutoplay() {
+    delete demo.dataset.playbackMode;
+    demo.removeEventListener("pause", finishAutoplay);
+    demo.removeEventListener("ended", finishAutoplay);
+    stopObserving();
+  }
+
+  function handleMotionChange() {
+    if (reducedMotion.matches) {
+      if (autoStarted) {
+        demo.pause();
+      }
+      stopObserving();
+    }
+  }
+
+  const observer = new IntersectionObserver((entries) => {
+    const entry = entries[entries.length - 1];
+    if (autoStarted) {
+      if (entry.intersectionRatio < pauseFraction) {
+        demo.pause();
+        stopObserving();
+      }
       return;
     }
+    if (entry.intersectionRatio < startFraction) {
+      return;
+    }
+    if (reducedMotion.matches || !demo.paused || demo.currentTime !== 0) {
+      stopObserving();
+      return;
+    }
+    autoStarted = true;
     demo.muted = true;
     demo.dataset.playbackMode = "autoplay";
-    demo.play().catch(() => {
-      delete demo.dataset.playbackMode;
+    demo.addEventListener("pause", finishAutoplay);
+    demo.addEventListener("ended", finishAutoplay);
+    demo.play()?.catch(() => {
+      finishAutoplay();
       // The native controls remain available if the browser blocks autoplay.
     });
-  }, { threshold: visibleVideoFraction });
+  }, { threshold: [pauseFraction, startFraction] });
+  reducedMotion.addEventListener?.("change", handleMotionChange);
   observer.observe(demo);
 }

@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Excel MCP for Windows | Workbook Audits, VBA and Excel Automation</title>
   <meta name="description" content="Connect your AI assistant to desktop Microsoft Excel on Windows. Inspect XLSX and XLSM files read-only, make guarded VBA edits, and compare what Excel saved.">
   <meta name="theme-color" content="#101b22">
@@ -70,9 +70,9 @@
   </header>
   <aside id="analytics-preferences" class="frame analytics-panel" aria-labelledby="analytics-heading" hidden>
     <h2 id="analytics-heading" tabindex="-1">Optional website analytics</h2>
-    <p>Allow Google Analytics to measure visits, demo playback, clicks to GitHub releases and use of the copy button. Google Analytics uses cookies. This site stores your choice in this browser for up to 180 days.</p>
+    <p>Google Analytics uses cookies to count visits, video plays, release clicks and prompt copies. Your choice stays in this browser for up to 180 days.</p>
     <p id="analytics-status" role="status"></p>
-    <p><a href="https://policies.google.com/technologies/partner-sites">How Google uses this data</a>. Change your choice anytime in the footer.</p>
+    <p><a href="https://policies.google.com/technologies/partner-sites">How Google uses data</a>. Change your choice in the footer.</p>
     <div class="analytics-actions">
       <button id="allow-analytics" type="button">Allow analytics</button>
       <button id="decline-analytics" type="button">Decline analytics</button>
@@ -103,7 +103,8 @@
         <figcaption class="demo-caption">
           <p>Animated walkthrough of a verified run on a synthetic XLSM in desktop Excel.</p>
           <div class="link-row">
-            <a href="/demo/#demo-transcript">Video and transcript</a>
+            <button class="caption-toggle" type="button" aria-controls="audit-demo" aria-pressed="false" hidden>Captions</button>
+            <a href="/demo/#demo-transcript">Transcript</a>
             <a href="demo-receipt.json">Run results (JSON)</a>
             <a href="audit-demo.mp4" download>Download MP4</a>
           </div>
@@ -113,7 +114,7 @@
 
     <section class="frame section" id="demo-transcript" aria-labelledby="workflow-heading">
       <h2 id="workflow-heading">What the demo verifies</h2>
-      <ol class="cards workflow">
+      <ol class="cards workflow" role="list">
         <li><h3>Inspect a workbook</h3><p>Open with <code>file.open</code> and <code>read_only: true</code>. The attempted write returns <code>Permissions</code>. After closing, the saved workbook’s SHA‑256 stays the same.</p></li>
         <li><h3>Edit VBA with a source check</h3><p>In a writable session, read <code>AuditDemo</code> with <code>vba_read.view</code>. Pass its source hash to <code>vba.replace-module</code>, then read again to confirm <code>Draft</code> changed to <code>Reviewed</code>.</p></li>
         <li><h3>Compare saved files</h3><p><code>file_read.compare-packages</code> finds the expected change to <code>xl/vbaProject.bin</code> and an extra change to <code>docProps/core.xml</code>. Only the VBA project was on the allowlist, so the full set did not match.</p></li>
