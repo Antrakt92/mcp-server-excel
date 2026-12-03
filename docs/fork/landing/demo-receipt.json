@@ -1,0 +1,28 @@
+{
+  "native_exit_confirmed": true,
+  "fixture_closed": true,
+  "scenario": "Synthetic XLSM; installed fork MCP server and desktop Excel",
+  "version": "5.13.0",
+  "demo": {
+    "audit_only": true,
+    "write_category": "Permissions",
+    "sha256_unchanged": true,
+    "before_label": "Draft",
+    "after_label": "Reviewed",
+    "module": "AuditDemo",
+    "part_changes": [
+      {
+        "part": "docProps/core.xml",
+        "change": "changed",
+        "allowed": false
+      },
+      {
+        "part": "xl/vbaProject.bin",
+        "change": "changed",
+        "allowed": true
+      }
+    ],
+    "matches_allowlist": false,
+    "vba_status": "compared"
+  }
+}
