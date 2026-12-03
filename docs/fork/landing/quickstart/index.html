@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Install Excel MCP on Windows | Quick Start</title>
+  <meta name="description" content="Install Excel MCP for desktop Excel on Windows. Choose an MCPB extension, a local MCP server or the CLI, then run your first read-only workbook audit.">
+  <meta name="theme-color" content="#101b22">
+  <meta name="color-scheme" content="dark">
+  <meta name="robots" content="max-image-preview:large">
+  <link rel="canonical" href="https://excelmcp-antrakt.vercel.app/quickstart/">
+  <link rel="icon" href="/icon.png" type="image/png" sizes="96x96">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Excel MCP · Antrakt Fork">
+  <meta property="og:url" content="https://excelmcp-antrakt.vercel.app/quickstart/">
+  <meta property="og:title" content="Install Excel MCP on Windows">
+  <meta property="og:description" content="Choose the right package, check the connection, and try a read-only audit in desktop Excel.">
+  <meta property="og:image" content="https://excelmcp-antrakt.vercel.app/social-preview.png">
+  <meta property="og:image:width" content="1280">
+  <meta property="og:image:height" content="640">
+  <meta property="og:image:alt" content="Excel MCP for Windows and a preview of the workbook audit demo">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="stylesheet" href="/style.css">
+  <script defer src="/page.js"></script>
+  <script defer src="/analytics.js"></script>
+</head>
+<body>
+  <a class="skip" href="#content">Skip to content</a>
+  <header class="site-header">
+    <div class="frame header">
+      <a class="brand" href="/" aria-label="Excel MCP home">
+        <img src="/icon.png" alt="" width="34" height="34">
+        <span>Excel MCP <small>Antrakt Fork</small></span>
+      </a>
+      <nav aria-label="Main navigation">
+        <a href="/demo/">Demo</a>
+        <a href="#content" aria-current="page">Install</a>
+        <a href="/#agents">For agents</a>
+        <a href="https://github.com/Antrakt92/mcp-server-excel"><span>GitHub <span aria-hidden="true">↗</span></span></a>
+      </nav>
+    </div>
+  </header>
+  <aside id="analytics-preferences" class="frame analytics-panel" aria-labelledby="analytics-heading" hidden>
+    <h2 id="analytics-heading" tabindex="-1">Optional website analytics</h2>
+    <p>Google Analytics uses cookies to count visits, video plays, release clicks and prompt copies. Your choice stays in this browser for up to 180 days.</p>
+    <p id="analytics-status" role="status"></p>
+    <p><a href="https://policies.google.com/technologies/partner-sites">How Google uses data</a>. Change your choice in the footer.</p>
+    <div class="analytics-actions">
+      <button id="allow-analytics" type="button">Allow analytics</button>
+      <button id="decline-analytics" type="button">Decline analytics</button>
+    </div>
+  </aside>
+  <main id="content" tabindex="-1">
+    <section class="frame watch" aria-labelledby="headline">
+      <h1 id="headline">Install Excel MCP on Windows</h1>
+      <p class="watch-intro">Requires Windows x64, desktop Microsoft Excel 2016 or later, and an interactive Windows session.</p>
+      <div class="actions">
+        <a class="primary" data-release-link href="https://github.com/Antrakt92/mcp-server-excel/releases/latest">Download the latest release <span aria-hidden="true">↗</span></a>
+        <a class="secondary" href="/demo/">Watch the audit demo</a>
+      </div>
+    </section>
+
+    <section class="frame section" id="packages" aria-labelledby="packages-heading">
+      <div class="section-title">
+        <h2 id="packages-heading">1. Choose a package</h2>
+        <p>Download one asset from the latest GitHub release. Compare its SHA‑256 with the checksum listed in that release.</p>
+      </div>
+      <div class="cards packages">
+        <article>
+          <p class="package-type">MCPB</p>
+          <h3>Claude Desktop</h3>
+          <p>Install the MCPB file through your client's desktop extension settings.</p>
+          <a href="https://github.com/Antrakt92/mcp-server-excel#connect-an-mcp-client">Extension instructions on GitHub <span aria-hidden="true">↗</span></a>
+        </article>
+        <article>
+          <p class="package-type">MCP ZIP</p>
+          <h3>Other MCP clients</h3>
+          <p>Extract the MCP ZIP. Add the included Windows executable to your client as a local stdio server.</p>
+          <a href="https://github.com/Antrakt92/mcp-server-excel#connect-an-mcp-client">Configuration example on GitHub <span aria-hidden="true">↗</span></a>
+        </article>
+        <article>
+          <p class="package-type">CLI ZIP</p>
+          <h3>PowerShell and coding agents</h3>
+          <p>Extract the CLI ZIP and run <code>.\excelcli.exe --help</code> from the extracted folder.</p>
+          <a href="https://github.com/Antrakt92/mcp-server-excel#use-the-cli">CLI instructions on GitHub <span aria-hidden="true">↗</span></a>
+        </article>
+      </div>
+      <div class="link-row setup-links">
+        <a href="https://github.com/Antrakt92/mcp-server-excel/releases/latest/download/SHA256SUMS">Release checksums</a>
+        <a href="https://github.com/Antrakt92/mcp-server-excel/releases/latest/download/VERIFICATION-RESULTS.json">Release verification</a>
+      </div>
+    </section>
+
+    <section class="frame section" id="connection" aria-labelledby="connection-heading">
+      <div class="section-title">
+        <h2 id="connection-heading">2. Check the connection</h2>
+        <p>In an MCP client, confirm the Excel tools appear and ask the assistant to run <code>file_read</code> with <code>action: list</code>. For the CLI, run <code>.\excelcli.exe session list</code>. An empty list is normal before opening your first workbook.</p>
+      </div>
+      <div class="link-row setup-links">
+        <a href="https://github.com/Antrakt92/mcp-server-excel/blob/main/docs/fork/RECOVERY.md">Connection and upgrade help <span aria-hidden="true">↗</span></a>
+      </div>
+    </section>
+
+    <section class="frame section" id="first-audit" aria-labelledby="first-audit-heading">
+      <div class="section-title">
+        <h2 id="first-audit-heading">3. Try a read-only audit</h2>
+        <p>Replace the example path with a closed test copy of your own workbook. Paste the prompt into an MCP-connected assistant.</p>
+      </div>
+      <div class="prompt">
+        <p id="first-prompt">Open C:\Work\Example.xlsm in a read-only Excel MCP session. List the worksheets, summarize the first sheet, and close without saving.</p>
+        <button id="copy-prompt" type="button" hidden>Copy prompt</button>
+        <span id="copy-status" role="status"></span>
+      </div>
+      <div class="link-row setup-links">
+        <a href="https://github.com/Antrakt92/mcp-server-excel#try-a-read-only-audit">Run the same audit from PowerShell <span aria-hidden="true">↗</span></a>
+        <a href="/demo/#demo-transcript">See the demo and transcript</a>
+      </div>
+    </section>
+
+    <section class="frame section" aria-labelledby="next-heading">
+      <div class="section-title">
+        <h2 id="next-heading">When you’re ready to make changes</h2>
+        <p>Use a writable session for edits. Macro execution and access to a protected VBA project have separate controls. For a workbook already open in Excel, start with discovery and attach to the intended workbook.</p>
+      </div>
+      <div class="link-row setup-links">
+        <a href="https://github.com/Antrakt92/mcp-server-excel/blob/main/docs/fork/AGENT-WORKFLOWS.md">Workbook and macro workflows <span aria-hidden="true">↗</span></a>
+        <a href="https://github.com/Antrakt92/mcp-server-excel/blob/main/FEATURES.md">Full capability catalogue <span aria-hidden="true">↗</span></a>
+      </div>
+    </section>
+  </main>
+  <footer class="frame footer">
+    <p>Independent MIT-licensed fork of <a href="https://github.com/sbroenne/mcp-server-excel">Stefan Broenner’s ExcelMcp</a>.</p>
+    <nav aria-label="Project links">
+      <a href="https://github.com/Antrakt92/mcp-server-excel/blob/main/docs/fork/CHANGELOG.md">Changelog</a>
+      <a href="https://github.com/Antrakt92/mcp-server-excel/issues">Report an issue</a>
+      <button id="open-analytics-preferences" class="footer-button" type="button" aria-controls="analytics-preferences" aria-expanded="false" hidden>Analytics preferences</button>
+    </nav>
+  </footer>
+</body>
+</html>

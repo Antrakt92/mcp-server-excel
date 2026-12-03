@@ -1,10 +1,12 @@
 <h1 align="center">Excel MCP Server for Windows</h1>
 
-<p align="center">Inspect, edit, and verify workbooks in desktop Microsoft Excel from an MCP client or the excelcli command line.</p>
+<p align="center">Give your AI assistant real Excel. Build reports, refresh data, work with VBA, and verify saved workbook changes in desktop Microsoft Excel.</p>
 
 <p align="center">
-  <a href="https://github.com/Antrakt92/mcp-server-excel/releases/latest"><strong>Download for Windows</strong></a>
-  · <a href="#connect-an-mcp-client"><strong>MCP setup</strong></a>
+  <a href="https://excelmcp-antrakt.vercel.app/"><strong>Project website</strong></a>
+  · <a href="https://excelmcp-antrakt.vercel.app/quickstart/"><strong>Quick start</strong></a>
+  · <a href="https://excelmcp-antrakt.vercel.app/demo/"><strong>Watch the demo</strong></a>
+  · <a href="https://github.com/Antrakt92/mcp-server-excel/releases/latest"><strong>Download for Windows</strong></a>
   · <a href="#try-a-read-only-audit"><strong>Try a workbook audit</strong></a>
   · <a href="docs/fork/AGENT-WORKFLOWS.md">Agent workflows</a>
 </p>
