@@ -1,0 +1,21 @@
+# Excel MCP for Windows (Antrakt Fork)
+
+> A local MCP server and CLI for desktop Microsoft Excel. Audit workbooks in read-only mode, make guarded VBA edits, and compare saved XLSX/XLSM packages.
+
+Requires Windows x64, desktop Excel 2016 or later, and an interactive Windows session. The MCP server uses local stdio. Choose MCPB for a compatible desktop extension, MCP ZIP for manual stdio setup, or CLI ZIP for PowerShell and automation. Download releases from the Antrakt92 fork.
+
+## Install and verify
+
+- [Latest fork release](https://github.com/Antrakt92/mcp-server-excel/releases/latest)
+- [MCP client configuration](https://github.com/Antrakt92/mcp-server-excel#connect-an-mcp-client)
+- [CLI quick start](https://github.com/Antrakt92/mcp-server-excel#use-the-cli)
+- [Checksums](https://github.com/Antrakt92/mcp-server-excel/releases/latest/download/SHA256SUMS)
+- [Verification results](https://github.com/Antrakt92/mcp-server-excel/releases/latest/download/VERIFICATION-RESULTS.json)
+
+## Work with a workbook
+
+- [Read-only audit example](https://github.com/Antrakt92/mcp-server-excel#try-a-read-only-audit)
+- [Agent workflows](https://github.com/Antrakt92/mcp-server-excel/blob/main/docs/fork/AGENT-WORKFLOWS.md)
+- [Tool catalogue](https://github.com/Antrakt92/mcp-server-excel/blob/main/FEATURES.md)
+- [Demo transcript](https://excelmcp-antrakt.vercel.app/#demo-transcript)
+- [Demo result JSON](https://excelmcp-antrakt.vercel.app/demo-receipt.json)

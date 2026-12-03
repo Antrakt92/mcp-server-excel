@@ -13,3 +13,25 @@ if (navigator.clipboard?.writeText) {
     }
   });
 }
+
+const demo = document.getElementById("audit-demo");
+const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+
+if (!reducedMotion.matches && "IntersectionObserver" in window) {
+  const visibleVideoFraction = 0.85;
+  const observer = new IntersectionObserver(([entry]) => {
+    if (entry.intersectionRatio < visibleVideoFraction) {
+      return;
+    }
+    observer.disconnect();
+
+    if (reducedMotion.matches || !demo.paused || demo.currentTime !== 0) {
+      return;
+    }
+    demo.muted = true;
+    demo.play().catch(() => {
+      // The native controls remain available if the browser blocks autoplay.
+    });
+  }, { threshold: visibleVideoFraction });
+  observer.observe(demo);
+}

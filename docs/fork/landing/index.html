@@ -3,71 +3,162 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Excel MCP for Windows | Audit workbooks and compare XLSM changes</title>
-  <meta name="description" content="Use your MCP client with desktop Excel. Audit Excel workbooks read-only, guard VBA edits, and compare what changed in saved XLSX and XLSM files.">
-  <link rel="canonical" href="https://excelmcp-antrakt.vercel.app/">
-  <meta property="og:url" content="https://excelmcp-antrakt.vercel.app/">
-  <meta property="og:image" content="https://excelmcp-antrakt.vercel.app/demo-poster.png">
-  <meta property="og:image:alt" content="Excel MCP workbook audit demonstration title card">
-  <meta property="og:type" content="website">
-  <meta property="og:title" content="See what changed in Excel | Excel MCP for Windows">
-  <meta property="og:description" content="Read-only workbook audits, guarded VBA edits, and saved-file comparison in desktop Excel.">
+  <title>Excel MCP for Windows | Workbook Audits, VBA and Excel Automation</title>
+  <meta name="description" content="Connect your AI assistant to desktop Microsoft Excel on Windows. Inspect XLSX and XLSM files read-only, make guarded VBA edits, and compare what Excel saved.">
+  <meta name="theme-color" content="#101b22">
   <meta name="color-scheme" content="dark">
+  <link rel="canonical" href="https://excelmcp-antrakt.vercel.app/">
+  <link rel="icon" href="/icon.png" type="image/png" sizes="96x96">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Excel MCP · Antrakt Fork">
+  <meta property="og:url" content="https://excelmcp-antrakt.vercel.app/">
+  <meta property="og:title" content="Excel MCP for Windows | Audit workbooks and verify VBA changes">
+  <meta property="og:description" content="Read-only workbook audits, guarded VBA edits, and saved-file comparison in desktop Excel.">
+  <meta property="og:image" content="https://excelmcp-antrakt.vercel.app/demo-poster.png">
+  <meta property="og:image:alt" content="Excel MCP demo showing workbook auditing in desktop Excel">
+  <meta name="twitter:card" content="summary_large_image">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "name": "Excel MCP for Windows (Antrakt Fork)",
+    "description": "A local Model Context Protocol server and CLI for read-only workbook audits, guarded VBA edits, and XLSX and XLSM file comparison in desktop Excel.",
+    "url": "https://excelmcp-antrakt.vercel.app/",
+    "applicationCategory": "DeveloperApplication",
+    "operatingSystem": "Windows x64",
+    "softwareRequirements": "Desktop Microsoft Excel 2016 or later and an interactive Windows session",
+    "license": "https://github.com/Antrakt92/mcp-server-excel/blob/main/LICENSE",
+    "downloadUrl": "https://github.com/Antrakt92/mcp-server-excel/releases/latest",
+    "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
+  }
+  </script>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "VideoObject",
+    "name": "Excel workbook audit with Excel MCP",
+    "description": "A 29-second animated walkthrough of an Excel MCP 5.13.0 audit on a synthetic XLSM, including a protected read-only session, guarded VBA edit, and saved-file comparison.",
+    "thumbnailUrl": "https://excelmcp-antrakt.vercel.app/demo-poster.png",
+    "uploadDate": "2026-12-03",
+    "duration": "PT29S",
+    "contentUrl": "https://excelmcp-antrakt.vercel.app/audit-demo.mp4"
+  }
+  </script>
   <link rel="stylesheet" href="style.css">
   <script defer src="page.js"></script>
 </head>
 <body>
   <a class="skip" href="#content">Skip to content</a>
   <header class="frame header">
-    <a class="brand" href="./" aria-label="Excel MCP home"><span class="mark" aria-hidden="true">X</span> Excel MCP <small>Antrakt fork</small></a>
-    <nav aria-label="Main navigation"><a href="#demo">Demo</a><a href="#setup">Setup</a><a href="https://github.com/Antrakt92/mcp-server-excel">GitHub</a></nav>
+    <a class="brand" href="./" aria-label="Excel MCP home">
+      <img src="/icon.png" alt="" width="34" height="34">
+      <span>Excel MCP <small>Antrakt Fork</small></span>
+    </a>
+    <nav aria-label="Main navigation">
+      <a href="#demo">Demo</a>
+      <a href="#setup">Install</a>
+      <a href="#agents">For agents</a>
+      <a href="https://github.com/Antrakt92/mcp-server-excel">GitHub <span aria-hidden="true">↗</span></a>
+    </nav>
   </header>
   <main id="content">
     <section class="frame hero" aria-labelledby="headline">
-      <div>
-        <p class="platform">DESKTOP EXCEL · WINDOWS X64</p>
-        <h1 id="headline">See what changed <span>in Excel.</span></h1>
-        <p class="lead">Audit a workbook in read-only mode, make a guarded VBA edit, and compare the saved files. Excel MCP connects your assistant to the Excel you already use.</p>
+      <div class="hero-copy">
+        <p class="eyebrow">Desktop Excel · Windows x64</p>
+        <h1 id="headline">Excel MCP <span>for Windows</span></h1>
+        <p class="intro">Give your AI assistant access to desktop Excel. Inspect a workbook read-only, make a guarded VBA edit, and check exactly what changed when Excel saved the file.</p>
         <div class="actions">
-          <a class="button primary" href="https://github.com/Antrakt92/mcp-server-excel/releases/latest">Download for Windows <span aria-hidden="true">↗</span></a>
-          <a class="button secondary" href="#demo">Watch the demo <span aria-hidden="true">↓</span></a>
+          <a class="primary" href="https://github.com/Antrakt92/mcp-server-excel/releases/latest">Download for Windows <span aria-hidden="true">↗</span></a>
+          <a class="secondary" href="#setup">Choose a package</a>
         </div>
-        <p class="system">Requires desktop Microsoft Excel 2016 or later and an interactive Windows session.</p>
+        <p class="requirement">Requires desktop Excel 2016 or later and an interactive Windows session.</p>
       </div>
-      <aside class="receipt" aria-label="Workflow summary">
-        <div class="receipt-head"><span class="status"></span> Workbook audit <span class="divider"></span> XLSM</div>
-        <dl class="steps">
-          <div><dt>Open</dt><dd>Read-only audit</dd></div>
-          <div><dt>Edit</dt><dd>Check the VBA source hash</dd></div>
-          <div><dt>Verify</dt><dd>Compare the saved workbook parts</dd></div>
-        </dl>
-        <div class="receipt-foot"><code>file_read / compare-packages</code></div>
-      </aside>
+      <figure id="demo" class="demo" aria-labelledby="demo-heading">
+        <div class="demo-header">
+          <h2 id="demo-heading">A workbook audit in practice</h2>
+          <span>Excel MCP 5.13.0</span>
+        </div>
+        <video id="audit-demo" controls muted playsinline preload="none" poster="demo-poster.png" width="1280" height="720" aria-labelledby="demo-heading">
+          <source src="audit-demo.mp4" type="video/mp4">
+          <track kind="captions" src="audit-demo.vtt" srclang="en" label="English">
+          <a href="audit-demo.mp4">Download the demonstration video</a>
+        </video>
+        <figcaption class="demo-caption">
+          <p>Animated walkthrough of a verified run on a synthetic XLSM in desktop Excel.</p>
+          <div class="link-row">
+            <a href="#demo-transcript">Transcript</a>
+            <a href="demo-receipt.json">Run results (JSON)</a>
+            <a href="audit-demo.mp4" download>Download MP4</a>
+          </div>
+        </figcaption>
+      </figure>
     </section>
-    <section id="demo" class="frame demo" aria-labelledby="demo-heading">
-      <div class="section-title"><h2 id="demo-heading">A workbook audit in practice</h2><p>A synthetic XLSM, run in desktop Excel through the released MCP server. The video shows selected commands and their results.</p></div>
-      <video controls playsinline preload="none" poster="demo-poster.png" width="1280" height="720" aria-label="Excel MCP workbook audit demonstration">
-        <source src="audit-demo.mp4" type="video/mp4">
-        <track kind="captions" src="audit-demo.vtt" srclang="en" label="English">
-        <a href="audit-demo.mp4">Download the demonstration video</a>
-      </video>
-      <p class="demo-links"><a href="audit-demo.vtt">Read captions</a> <span aria-hidden="true">·</span> <a href="demo-receipt.json">Run results</a> <span aria-hidden="true">·</span> <a href="https://github.com/Antrakt92/mcp-server-excel/blob/main/README.md#try-a-read-only-audit">Follow the workbook audit example</a></p>
+
+    <section class="frame section" id="demo-transcript" aria-labelledby="workflow-heading">
+      <h2 id="workflow-heading">What the demo verifies</h2>
+      <ol class="cards workflow">
+        <li><h3>Inspect a workbook</h3><p>Open with <code>file.open</code> and <code>read_only: true</code>. The attempted write returns <code>Permissions</code>. After closing, the saved workbook’s SHA‑256 stays the same.</p></li>
+        <li><h3>Edit VBA with a source check</h3><p>In a writable session, read <code>AuditDemo</code> with <code>vba_read.view</code>. Pass its source hash to <code>vba.replace-module</code>, then read again to confirm <code>Draft</code> changed to <code>Reviewed</code>.</p></li>
+        <li><h3>Compare saved files</h3><p><code>file_read.compare-packages</code> finds the expected change to <code>xl/vbaProject.bin</code> and an extra change to <code>docProps/core.xml</code>. Only the VBA project was on the allowlist, so the full set did not match.</p></li>
+      </ol>
     </section>
-    <section id="setup" class="frame setup" aria-labelledby="setup-heading">
-      <div class="section-title"><h2 id="setup-heading">Choose your setup</h2><p>All three packages run locally on Windows. The ZIPs include the required .NET runtime.</p></div>
-      <ul class="options">
-        <li><h3>Claude Desktop</h3><p>Download the <strong>MCPB</strong> bundle and install it as a desktop extension.</p></li>
-        <li><h3>Other MCP clients</h3><p>Extract the <strong>MCP ZIP</strong> and configure the server as a local stdio command.</p></li>
-        <li><h3>PowerShell and coding agents</h3><p>Extract the <strong>CLI ZIP</strong> and run <code>excelcli.exe --help</code>.</p></li>
-      </ul>
+
+    <section id="setup" class="frame section" aria-labelledby="setup-heading">
+      <div class="section-title">
+        <h2 id="setup-heading">Install Excel MCP</h2>
+        <p>Choose an asset from the latest GitHub release. The portable packages include the .NET runtime.</p>
+      </div>
+      <div class="cards packages">
+        <article>
+          <p class="package-type">MCPB</p>
+          <h3>Claude Desktop</h3>
+          <p>Install the MCPB file as a desktop extension.</p>
+          <a href="https://github.com/Antrakt92/mcp-server-excel#connect-an-mcp-client">Extension setup <span aria-hidden="true">↗</span></a>
+        </article>
+        <article>
+          <p class="package-type">MCP ZIP</p>
+          <h3>Other MCP clients</h3>
+          <p>Extract the MCP ZIP and register the executable as a local stdio server.</p>
+          <a href="https://github.com/Antrakt92/mcp-server-excel#connect-an-mcp-client">Server configuration <span aria-hidden="true">↗</span></a>
+        </article>
+        <article>
+          <p class="package-type">CLI ZIP</p>
+          <h3>PowerShell and coding agents</h3>
+          <p>Extract the CLI ZIP and run <code>excelcli.exe --help</code>.</p>
+          <a href="https://github.com/Antrakt92/mcp-server-excel#use-the-cli">CLI quick start <span aria-hidden="true">↗</span></a>
+        </article>
+      </div>
+      <div class="link-row setup-links">
+        <a href="https://github.com/Antrakt92/mcp-server-excel/releases/latest">Release downloads</a>
+        <a href="https://github.com/Antrakt92/mcp-server-excel/releases/latest/download/SHA256SUMS">Checksums</a>
+        <a href="https://github.com/Antrakt92/mcp-server-excel/releases/latest/download/VERIFICATION-RESULTS.json">Release verification</a>
+      </div>
+    </section>
+
+    <section id="agents" class="frame section agent-section" aria-labelledby="agents-heading">
+      <div class="section-title">
+        <h2 id="agents-heading">Start with a read-only audit</h2>
+        <p>Replace the example path with the path to a closed test workbook.</p>
+      </div>
       <div class="prompt">
-        <div><h3>Try a read-only audit</h3><p id="first-prompt">Open C:\Work\Example.xlsm in a read-only Excel MCP session. List the worksheets, summarize the first sheet, and close without saving.</p><p>Replace the example path with the path to a closed test workbook.</p></div>
+        <p id="first-prompt">Open C:\Work\Example.xlsm in a read-only Excel MCP session. List the worksheets, summarize the first sheet, and close without saving.</p>
         <button id="copy-prompt" type="button" hidden>Copy prompt</button>
-        <span id="copy-status" role="status" aria-live="polite"></span>
+        <span id="copy-status" role="status"></span>
       </div>
-      <p class="demo-links"><a href="https://github.com/Antrakt92/mcp-server-excel#connect-an-mcp-client">MCP client setup</a> <span aria-hidden="true">·</span> <a href="https://github.com/Antrakt92/mcp-server-excel/releases/latest/download/VERIFICATION-RESULTS.json">Release verification</a></p>
+      <div class="link-row setup-links">
+        <a href="https://github.com/Antrakt92/mcp-server-excel/blob/main/docs/fork/AGENT-WORKFLOWS.md">Agent workflows</a>
+        <a href="https://github.com/Antrakt92/mcp-server-excel/blob/main/FEATURES.md">Tool catalogue</a>
+        <a href="llms.txt">Plain-text guide for agents</a>
+      </div>
     </section>
   </main>
-  <footer class="frame footer"><p>Independent MIT-licensed fork of <a href="https://github.com/sbroenne/mcp-server-excel">Stefan Broenner’s ExcelMcp</a>.</p><a href="https://github.com/Antrakt92/mcp-server-excel/issues">Report an installation issue</a></footer>
+  <footer class="frame footer">
+    <p>Independent MIT-licensed fork of <a href="https://github.com/sbroenne/mcp-server-excel">Stefan Broenner’s ExcelMcp</a>.</p>
+    <nav aria-label="Project links">
+      <a href="https://github.com/Antrakt92/mcp-server-excel/blob/main/docs/fork/CHANGELOG.md">Changelog</a>
+      <a href="https://github.com/Antrakt92/mcp-server-excel/issues">Report an issue</a>
+    </nav>
+  </footer>
 </body>
 </html>

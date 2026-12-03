@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://excelmcp-antrakt.vercel.app/sitemap.xml
