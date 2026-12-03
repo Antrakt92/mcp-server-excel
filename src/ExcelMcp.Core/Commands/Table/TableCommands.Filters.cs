@@ -22,7 +22,7 @@ public partial class TableCommands
             try
             {
                 table = FindTable(ctx.Book, tableName);
-                column = FindColumn(table, columnName);
+                column = FindColumn(table, columnName, token);
                 if (column is null)
                     throw new InvalidOperationException($"Column '{columnName}' not found in table '{tableName}'.");
                 range = table.Range;

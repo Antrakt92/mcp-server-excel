@@ -72,7 +72,7 @@ public interface ITableColumnCommands
     /// Removes a column from a table
     /// </summary>
     /// <param name="tableName">Name of the Excel table</param>
-    /// <param name="columnName">Name of the column to remove</param>
+    /// <param name="columnName">Name of the column to remove, matched without regard to case.</param>
     /// <exception cref="InvalidOperationException">Table or column not found</exception>
     [ServiceAction("remove-column")]
     OperationResult RemoveColumn(IExcelBatch batch, string tableName, string columnName);
@@ -81,8 +81,8 @@ public interface ITableColumnCommands
     /// Renames a column in a table
     /// </summary>
     /// <param name="tableName">Name of the Excel table</param>
-    /// <param name="oldName">Current column name</param>
-    /// <param name="newName">New column name</param>
+    /// <param name="oldName">Current column name, matched without regard to case.</param>
+    /// <param name="newName">Nonblank new column name, up to 255 characters. Other column names must be distinct regardless of case. A case-only rename succeeds with a warning and keeps the stored header spelling.</param>
     /// <exception cref="InvalidOperationException">Table or column not found</exception>
     [ServiceAction("rename-column")]
     OperationResult RenameColumn(IExcelBatch batch, string tableName, string oldName, string newName);
@@ -122,7 +122,7 @@ public interface ITableColumnCommands
     // === NUMBER FORMATTING ===
 
     /// <summary>
-    /// Gets number formats for a table column
+    /// Gets number formats for the full table column, including visible header and totals cells.
     /// </summary>
     /// <param name="batch">Excel batch session</param>
     /// <param name="tableName">Table name</param>
@@ -131,13 +131,13 @@ public interface ITableColumnCommands
     RangeNumberFormatResult GetColumnNumberFormat(IExcelBatch batch, string tableName, string columnName);
 
     /// <summary>
-    /// Sets uniform number format for entire table column
+    /// Sets one number format on the column’s data cells, preserving the header and totals cells.
     /// </summary>
     /// <param name="batch">Excel batch session</param>
     /// <param name="tableName">Name of the Excel table</param>
     /// <param name="columnName">Name of the column to format</param>
     /// <param name="formatCode">Number format code in US locale (e.g., '#,##0.00', '0%', 'yyyy-mm-dd')</param>
-    /// <exception cref="InvalidOperationException">Table or column not found, or format code invalid</exception>
+    /// <exception cref="InvalidOperationException">Table or column not found, the column has no data rows, or the format code is invalid</exception>
     [ServiceAction("set-column-number-format")]
     OperationResult SetColumnNumberFormat(IExcelBatch batch, string tableName, string columnName, string formatCode);
 }

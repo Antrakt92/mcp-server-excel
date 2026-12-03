@@ -16,8 +16,10 @@ public sealed class PersistentServiceTableColumnCoverageTests(PersistentServiceW
 {
     private readonly IPersistentTableCommands _tables = fixture.CreateCommands<IPersistentTableCommands>();
 
-    [Fact]
-    public void RemoveColumn_DeletesMiddleColumnAndKeepsRemainingRecordsAligned()
+    [Theory]
+    [InlineData("Priority")]
+    [InlineData("pRiOrItY")]
+    public void RemoveColumn_DeletesMiddleColumnAndKeepsRemainingRecordsAligned(string columnName)
     {
         var (sheet, table) = SeedTable();
         var neighborBefore = ReadNativeTable(sheet, table + "_Neighbor");
@@ -26,7 +28,7 @@ public sealed class PersistentServiceTableColumnCoverageTests(PersistentServiceW
         Assert.Equal("TableStyleLight1", neighborBefore.Style);
         Assert.Equal(1, neighborBefore.Rows);
         AssertGrid(sheet, neighborBefore.Address, [["Other", "Value"], ["untouched", 77]]);
-        RequireSuccess(_tables.RemoveColumn(_fixture.BatchToken, table, "Priority"));
+        RequireSuccess(_tables.RemoveColumn(_fixture.BatchToken, table, columnName));
         AssertGrid(sheet, "A1:B5",
             [["Group", "Record"], ["B", "b-low"], ["A", "a-low"], ["B", "b-high"], ["A", "a-high"]]);
         var native = ReadNativeTable(sheet, table);
@@ -51,6 +53,56 @@ public sealed class PersistentServiceTableColumnCoverageTests(PersistentServiceW
         Assert.Equal(["Group", "Record"], native.Headers);
         Assert.Equal(4, native.Rows);
         AssertGrid(sheet, "E8:F9", [["Other", "Value"], ["untouched", 77]]);
+    }
+
+    [Theory]
+    [InlineData("Priority", "Priority", false)]
+    [InlineData("PRIORITY", "Priority", true)]
+    [InlineData("Rank", "Rank", false)]
+    public void RenameColumn_ResolvesExistingHeaderIgnoringCase(string newName, string storedName, bool casePreserved)
+    {
+        var (sheet, table) = SeedTable();
+
+        var result = RequireSuccess(_tables.RenameColumn(_fixture.BatchToken, table, "pRiOrItY", newName));
+
+        if (casePreserved)
+        {
+            Assert.NotNull(result.Warning);
+            Assert.Equal("ColumnNameCasePreserved", result.Warning.Code);
+            Assert.Contains(storedName, result.Warning.Message, StringComparison.Ordinal);
+        }
+        else
+        {
+            Assert.Null(result.Warning);
+        }
+        var expected = OriginalRecords();
+        expected[0][1] = storedName;
+        AssertGrid(sheet, "A1:C5", expected);
+        Assert.Equal(["Group", storedName, "Record"], ReadNativeTable(sheet, table).Headers);
+    }
+
+    [Fact]
+    public async Task RenameColumn_RejectsCaseVariantOfAnotherHeaderWithoutChangingWorkbook()
+    {
+        var (sheet, table) = SeedTable();
+
+        var rejected = await _fixture.SendForFailureAsync("tablecolumn.rename-column",
+            new { tableName = table, oldName = "Priority", newName = "rEcOrD" });
+
+        Assert.Contains("already exists", rejected.ErrorMessage, StringComparison.Ordinal);
+        AssertGrid(sheet, "A1:C5", OriginalRecords());
+        Assert.Equal(["Group", "Priority", "Record"], ReadNativeTable(sheet, table).Headers);
+    }
+
+    [Fact]
+    public void SetColumnTotal_ResolvesExistingHeaderIgnoringCase()
+    {
+        var (sheet, table) = SeedTable();
+
+        RequireSuccess(_tables.SetColumnTotal(_fixture.BatchToken, table, "pRiOrItY", "sum"));
+
+        AssertGrid(sheet, "B6", [[20]]);
+        AssertGrid(sheet, "A1:C5", OriginalRecords());
     }
 
     [Theory]

@@ -68,6 +68,7 @@ public partial class TableCommands
     public OperationResult SetColumnTotal(IExcelBatch batch, string tableName, string columnName, string totalFunction)
     {
         ValidateRequiredTableName(tableName);
+        ArgumentException.ThrowIfNullOrWhiteSpace(columnName);
         ArgumentException.ThrowIfNullOrWhiteSpace(totalFunction);
         var calculation = totalFunction.ToLowerInvariant() switch
         {
@@ -88,38 +89,15 @@ public partial class TableCommands
         return batch.Execute((ctx, ct) =>
         {
             Excel.ListObject? table = null;
-            Excel.ListColumns? listColumns = null;
             Excel.ListColumn? column = null;
             try
             {
                 table = FindTable(ctx.Book, tableName);
 
-                listColumns = table.ListColumns;
-                int columnCount = listColumns.Count;
-                for (int i = 1; i <= columnCount; i++)
-                {
-                    Excel.ListColumn? col = null;
-                    try
-                    {
-                        col = listColumns[i];
-                        if (col.Name == columnName)
-                        {
-                            column = col;
-                            col = null;
-                            break;
-                        }
-                    }
-                    finally
-                    {
-                        ComUtilities.Release(ref col);
-                    }
-                }
+                column = FindColumn(table, columnName, ct)
+                    ?? throw new InvalidOperationException($"Column '{columnName}' not found in table '{tableName}'");
 
-                if (column == null)
-                {
-                    throw new InvalidOperationException($"Column '{columnName}' not found in table '{tableName}'");
-                }
-
+                ct.ThrowIfCancellationRequested();
                 if (!table.ShowTotals)
                 {
                     table.ShowTotals = true;
@@ -131,7 +109,6 @@ public partial class TableCommands
             finally
             {
                 ComUtilities.Release(ref column);
-                ComUtilities.Release(ref listColumns);
                 ComUtilities.Release(ref table);
             }
         });

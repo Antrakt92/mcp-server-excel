@@ -6,7 +6,7 @@ using Excel = Microsoft.Office.Interop.Excel;
 namespace Sbroenne.ExcelMcp.Core.Commands.Table;
 
 /// <summary>
-/// Table column management operations (NEW)
+/// Table column management operations (add, remove, and rename).
 /// </summary>
 public partial class TableCommands
 {
@@ -16,9 +16,7 @@ public partial class TableCommands
     public OperationResult AddColumn(IExcelBatch batch, string tableName, string columnName, int? position = null)
     {
         ValidateRequiredTableName(tableName);
-        ArgumentException.ThrowIfNullOrWhiteSpace(columnName);
-        if (columnName.Length > MaxTableColumnNameLength)
-            throw new ArgumentOutOfRangeException(nameof(columnName), $"Table column names cannot exceed {MaxTableColumnNameLength} characters.");
+        ValidateNewColumnName(columnName, nameof(columnName));
 
         return batch.Execute((ctx, ct) =>
         {
@@ -78,43 +76,19 @@ public partial class TableCommands
     public OperationResult RemoveColumn(IExcelBatch batch, string tableName, string columnName)
     {
         ValidateRequiredTableName(tableName);
+        ArgumentException.ThrowIfNullOrWhiteSpace(columnName);
 
         return batch.Execute((ctx, ct) =>
         {
             Excel.ListObject? table = null;
-            Excel.ListColumns? listColumns = null;
             Excel.ListColumn? column = null;
             try
             {
                 table = FindTable(ctx.Book, tableName);
+                column = FindColumn(table, columnName, ct)
+                    ?? throw new InvalidOperationException($"Column '{columnName}' not found in table '{tableName}'");
 
-                // Find column
-                listColumns = table.ListColumns;
-                for (int i = 1; i <= listColumns.Count; i++)
-                {
-                    Excel.ListColumn? col = null;
-                    try
-                    {
-                        col = listColumns[i];
-                        if (col.Name == columnName)
-                        {
-                            column = col;
-                            col = null;
-                            break;
-                        }
-                    }
-                    finally
-                    {
-                        ComUtilities.Release(ref col);
-                    }
-                }
-
-                if (column == null)
-                {
-                    throw new InvalidOperationException($"Column '{columnName}' not found in table '{tableName}'");
-                }
-
-                // Delete column
+                ct.ThrowIfCancellationRequested();
                 column.Delete();
 
                 return new OperationResult { Success = true, FilePath = batch.WorkbookPath };
@@ -122,7 +96,6 @@ public partial class TableCommands
             finally
             {
                 ComUtilities.Release(ref column);
-                ComUtilities.Release(ref listColumns);
                 ComUtilities.Release(ref table);
             }
         });
@@ -132,71 +105,55 @@ public partial class TableCommands
     public OperationResult RenameColumn(IExcelBatch batch, string tableName, string oldName, string newName)
     {
         ValidateRequiredTableName(tableName);
+        ArgumentException.ThrowIfNullOrWhiteSpace(oldName);
+        ValidateNewColumnName(newName, nameof(newName));
 
         return batch.Execute((ctx, ct) =>
         {
             Excel.ListObject? table = null;
-            Excel.ListColumns? listColumns = null;
             Excel.ListColumn? column = null;
+            Excel.ListColumn? existing = null;
             try
             {
                 table = FindTable(ctx.Book, tableName);
+                column = FindColumn(table, oldName, ct)
+                    ?? throw new InvalidOperationException($"Column '{oldName}' not found in table '{tableName}'");
 
-                // Find column
-                listColumns = table.ListColumns;
-                for (int i = 1; i <= listColumns.Count; i++)
+                string currentName = column.Name;
+                if (string.Equals(currentName, newName, StringComparison.OrdinalIgnoreCase))
                 {
-                    Excel.ListColumn? col = null;
-                    try
+                    return new OperationResult
                     {
-                        col = listColumns[i];
-                        if (col.Name == oldName)
-                        {
-                            column = col;
-                            col = null;
-                            break;
-                        }
-                    }
-                    finally
-                    {
-                        ComUtilities.Release(ref col);
-                    }
+                        Success = true,
+                        FilePath = batch.WorkbookPath,
+                        Warning = string.Equals(currentName, newName, StringComparison.Ordinal) ? null
+                            : new OperationWarning("ColumnNameCasePreserved",
+                                $"Excel treats case-only table column renames as unchanged. The header remains '{currentName}'.")
+                    };
                 }
 
-                if (column == null)
-                {
-                    throw new InvalidOperationException($"Column '{oldName}' not found in table '{tableName}'");
-                }
+                existing = FindColumn(table, newName, ct);
+                if (existing is not null)
+                    throw new InvalidOperationException($"Column '{newName}' already exists in table '{tableName}'");
 
-                // Check if new name already exists
-                for (int i = 1; i <= listColumns.Count; i++)
-                {
-                    Excel.ListColumn? col = null;
-                    try
-                    {
-                        col = listColumns[i];
-                        if (col.Name == newName)
-                        {
-                            throw new InvalidOperationException($"Column '{newName}' already exists in table '{tableName}'");
-                        }
-                    }
-                    finally
-                    {
-                        ComUtilities.Release(ref col);
-                    }
-                }
-
-                // Rename column
+                ct.ThrowIfCancellationRequested();
                 column.Name = newName;
 
                 return new OperationResult { Success = true, FilePath = batch.WorkbookPath };
             }
             finally
             {
+                ComUtilities.Release(ref existing);
                 ComUtilities.Release(ref column);
-                ComUtilities.Release(ref listColumns);
                 ComUtilities.Release(ref table);
             }
         });
+    }
+
+    private static void ValidateNewColumnName(string name, string parameterName)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(name, parameterName);
+        if (name.Length > MaxTableColumnNameLength)
+            throw new ArgumentOutOfRangeException(parameterName, $"Table column names cannot exceed {MaxTableColumnNameLength} characters.");
     }
 }
