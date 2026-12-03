@@ -99,18 +99,12 @@ button { font: inherit; font-weight: 690; cursor: pointer; }
 }
 .footer-button:hover { background: none; color: var(--accent); }
 .analytics-panel {
-  position: fixed;
-  z-index: 2;
-  right: max(1rem, env(safe-area-inset-right));
-  bottom: max(1rem, env(safe-area-inset-bottom));
-  width: min(28rem, calc(100% - 2rem));
-  max-height: calc(100dvh - 2rem);
-  overflow: auto;
+  margin-block: .85rem;
+  font-size: .9rem;
   background: #152630;
   border: 1px solid var(--line);
   border-radius: .85rem;
   padding: 1rem;
-  box-shadow: 0 1rem 2.5rem #080c10b3;
 }
 .analytics-panel h2 { font-size: 1.18rem; letter-spacing: -.02em; }
 .analytics-panel p { margin: .55rem 0; color: var(--muted); font-size: .9rem; }
@@ -124,3 +118,10 @@ button { font: inherit; font-weight: 690; cursor: pointer; }
   border-color: var(--line);
 }
 .analytics-actions button:hover { border-color: var(--accent); }
+
+#analytics-status:empty { position: absolute; }
+#analytics-status:not(:empty) { color: var(--text); }
+.watch { padding-block: clamp(1.6rem, 3.5vw, 2.8rem) 2rem; }
+.watch h1 { font-size: clamp(1.9rem, 4vw, 3.5rem); letter-spacing: -.045em; }
+.watch-intro { color: var(--muted); margin: .55rem 0 1rem; }
+.watch-demo { width: min(100%, 55rem); }

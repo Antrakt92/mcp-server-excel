@@ -1,6 +1,18 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"
+        xmlns:video="http://www.google.com/schemas/sitemap-video/1.1">
   <url>
     <loc>https://excelmcp-antrakt.vercel.app/</loc>
+  </url>
+  <url>
+    <loc>https://excelmcp-antrakt.vercel.app/demo/</loc>
+    <video:video>
+      <video:thumbnail_loc>https://excelmcp-antrakt.vercel.app/demo-poster.png</video:thumbnail_loc>
+      <video:title>Excel workbook audit with Excel MCP</video:title>
+      <video:description>A 29-second walkthrough in desktop Excel showing a refused write in read-only mode, a guarded VBA edit, and a comparison of the saved XLSM files.</video:description>
+      <video:content_loc>https://excelmcp-antrakt.vercel.app/audit-demo.mp4</video:content_loc>
+      <video:duration>29</video:duration>
+      <video:publication_date>2026-12-03</video:publication_date>
+    </video:video>
   </url>
 </urlset>

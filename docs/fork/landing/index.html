@@ -7,6 +7,7 @@
   <meta name="description" content="Connect your AI assistant to desktop Microsoft Excel on Windows. Inspect XLSX and XLSM files read-only, make guarded VBA edits, and compare what Excel saved.">
   <meta name="theme-color" content="#101b22">
   <meta name="google-site-verification" content="85dJekvZxfvtBH5_Etc_kTrDP46qn6keD-psdYk3Wjs">
+  <meta name="robots" content="max-image-preview:large">
   <meta name="color-scheme" content="dark">
   <link rel="canonical" href="https://excelmcp-antrakt.vercel.app/">
   <link rel="icon" href="/icon.png" type="image/png" sizes="96x96">
@@ -17,33 +18,36 @@
   <meta property="og:title" content="Excel MCP for Windows | Audit workbooks and verify VBA changes">
   <meta property="og:description" content="Read-only workbook audits, guarded VBA edits, and saved-file comparison in desktop Excel.">
   <meta property="og:image" content="https://excelmcp-antrakt.vercel.app/demo-poster.png">
+  <meta property="og:image:width" content="1280">
+  <meta property="og:image:height" content="720">
   <meta property="og:image:alt" content="Excel MCP demo showing workbook auditing in desktop Excel">
   <meta name="twitter:card" content="summary_large_image">
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
-    "@type": "SoftwareApplication",
-    "name": "Excel MCP for Windows (Antrakt Fork)",
-    "description": "A local Model Context Protocol server and CLI for read-only workbook audits, guarded VBA edits, and XLSX and XLSM file comparison in desktop Excel.",
-    "url": "https://excelmcp-antrakt.vercel.app/",
-    "applicationCategory": "DeveloperApplication",
-    "operatingSystem": "Windows x64",
-    "softwareRequirements": "Desktop Microsoft Excel 2016 or later and an interactive Windows session",
-    "license": "https://github.com/Antrakt92/mcp-server-excel/blob/main/LICENSE",
-    "downloadUrl": "https://github.com/Antrakt92/mcp-server-excel/releases/latest",
-    "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
-  }
-  </script>
-  <script type="application/ld+json">
-  {
-    "@context": "https://schema.org",
-    "@type": "VideoObject",
-    "name": "Excel workbook audit with Excel MCP",
-    "description": "A 29-second animated walkthrough of an Excel MCP 5.13.0 audit on a synthetic XLSM, including a protected read-only session, guarded VBA edit, and saved-file comparison.",
-    "thumbnailUrl": "https://excelmcp-antrakt.vercel.app/demo-poster.png",
-    "uploadDate": "2026-12-03",
-    "duration": "PT29S",
-    "contentUrl": "https://excelmcp-antrakt.vercel.app/audit-demo.mp4"
+    "@graph": [
+      {
+        "@type": "WebSite",
+        "@id": "https://excelmcp-antrakt.vercel.app/#website",
+        "url": "https://excelmcp-antrakt.vercel.app/",
+        "name": "Excel MCP · Antrakt Fork",
+        "inLanguage": "en",
+        "about": {
+          "@id": "https://excelmcp-antrakt.vercel.app/#source"
+        }
+      },
+      {
+        "@type": "SoftwareSourceCode",
+        "@id": "https://excelmcp-antrakt.vercel.app/#source",
+        "name": "Excel MCP for Windows (Antrakt Fork)",
+        "description": "A local Model Context Protocol server and CLI for read-only workbook audits, guarded VBA edits, and XLSX and XLSM file comparison in desktop Excel.",
+        "url": "https://excelmcp-antrakt.vercel.app/",
+        "codeRepository": "https://github.com/Antrakt92/mcp-server-excel",
+        "license": "https://github.com/Antrakt92/mcp-server-excel/blob/main/LICENSE",
+        "programmingLanguage": "C#",
+        "runtimePlatform": "Windows x64 with desktop Microsoft Excel 2016 or later"
+      }
+    ]
   }
   </script>
   <link rel="stylesheet" href="style.css">
@@ -58,13 +62,23 @@
       <span>Excel MCP <small>Antrakt Fork</small></span>
     </a>
     <nav aria-label="Main navigation">
-      <a href="#demo">Demo</a>
+      <a href="/demo/">Demo</a>
       <a href="#setup">Install</a>
       <a href="#agents">For agents</a>
       <a href="https://github.com/Antrakt92/mcp-server-excel">GitHub <span aria-hidden="true">↗</span></a>
     </nav>
   </header>
-  <main id="content">
+  <aside id="analytics-preferences" class="frame analytics-panel" aria-labelledby="analytics-heading" hidden>
+    <h2 id="analytics-heading" tabindex="-1">Optional website analytics</h2>
+    <p>Allow Google Analytics to measure visits, demo playback, clicks to GitHub releases and use of the copy button. Google Analytics uses cookies. This site stores your choice in this browser for up to 180 days.</p>
+    <p id="analytics-status" role="status"></p>
+    <p><a href="https://policies.google.com/technologies/partner-sites">How Google uses this data</a>. Change your choice anytime in the footer.</p>
+    <div class="analytics-actions">
+      <button id="allow-analytics" type="button">Allow analytics</button>
+      <button id="decline-analytics" type="button">Decline analytics</button>
+    </div>
+  </aside>
+  <main id="content" tabindex="-1">
     <section class="frame hero" aria-labelledby="headline">
       <div class="hero-copy">
         <p class="eyebrow">Desktop Excel · Windows x64</p>
@@ -89,7 +103,7 @@
         <figcaption class="demo-caption">
           <p>Animated walkthrough of a verified run on a synthetic XLSM in desktop Excel.</p>
           <div class="link-row">
-            <a href="#demo-transcript">Transcript</a>
+            <a href="/demo/#demo-transcript">Video and transcript</a>
             <a href="demo-receipt.json">Run results (JSON)</a>
             <a href="audit-demo.mp4" download>Download MP4</a>
           </div>
@@ -160,17 +174,8 @@
     <nav aria-label="Project links">
       <a href="https://github.com/Antrakt92/mcp-server-excel/blob/main/docs/fork/CHANGELOG.md">Changelog</a>
       <a href="https://github.com/Antrakt92/mcp-server-excel/issues">Report an issue</a>
-      <button id="open-analytics-preferences" class="footer-button" type="button" aria-controls="analytics-preferences" hidden>Analytics preferences</button>
+      <button id="open-analytics-preferences" class="footer-button" type="button" aria-controls="analytics-preferences" aria-expanded="false" hidden>Analytics preferences</button>
     </nav>
   </footer>
-  <aside id="analytics-preferences" class="analytics-panel" aria-labelledby="analytics-heading" hidden>
-    <h2 id="analytics-heading" tabindex="-1">Optional website analytics</h2>
-    <p>Allow Google Analytics to measure visits, demo playback, clicks to GitHub releases and use of the copy button. Google Analytics uses cookies. This site stores your choice in this browser for up to 180 days.</p>
-    <p><a href="https://policies.google.com/technologies/partner-sites">How Google uses this data</a>. Change your choice anytime in the footer.</p>
-    <div class="analytics-actions">
-      <button id="allow-analytics" type="button">Allow analytics</button>
-      <button id="decline-analytics" type="button">Decline analytics</button>
-    </div>
-  </aside>
 </body>
 </html>

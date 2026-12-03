@@ -2,7 +2,7 @@ const copy = document.getElementById("copy-prompt");
 const prompt = document.getElementById("first-prompt");
 const status = document.getElementById("copy-status");
 
-if (navigator.clipboard?.writeText) {
+if (copy && navigator.clipboard?.writeText) {
   copy.hidden = false;
   copy.addEventListener("click", async () => {
     try {
@@ -30,7 +30,9 @@ if (!reducedMotion.matches && "IntersectionObserver" in window) {
       return;
     }
     demo.muted = true;
+    demo.dataset.playbackMode = "autoplay";
     demo.play().catch(() => {
+      delete demo.dataset.playbackMode;
       // The native controls remain available if the browser blocks autoplay.
     });
   }, { threshold: visibleVideoFraction });

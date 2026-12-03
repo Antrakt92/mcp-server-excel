@@ -13,15 +13,22 @@ function setupAnalytics() {
   const settings = document.getElementById("open-analytics-preferences");
   const allow = document.getElementById("allow-analytics");
   const decline = document.getElementById("decline-analytics");
+  const notice = document.getElementById("analytics-status");
   const demo = document.getElementById("audit-demo");
+  const main = document.getElementById("content");
   const disableFlag = `ga-disable-${measurementId}`;
   let active = false;
   let pageOnlyGrant = false;
-  let demoStarted = false;
+  let panelOpenedFromFooter = false;
+  let demoEventPrefix = null;
   let demoFinished = false;
 
+  function hasDeclineCookie() {
+    return document.cookie.split(";").some((cookie) => cookie.trim() === fallbackDecline);
+  }
+
   function readPreference() {
-    if (document.cookie.split("; ").includes(fallbackDecline)) {
+    if (hasDeclineCookie()) {
       return "decline";
     }
     try {
@@ -60,7 +67,7 @@ function setupAnalytics() {
       cookie_domain: "none",
       cookie_expires: preferenceDuration,
       cookie_update: false,
-      page_location: productionOrigin + "/",
+      page_location: productionOrigin + (location.pathname === "/demo/" ? "/demo/" : "/"),
       page_referrer: document.referrer ? new URL(document.referrer).origin : "",
     });
 
@@ -84,37 +91,61 @@ function setupAnalytics() {
     }
   }
 
+  function setPanel(open, focusHeading = false) {
+    const restoreFocus = !open && panel.contains(document.activeElement);
+    panel.hidden = !open;
+    settings.setAttribute("aria-expanded", String(open));
+    if (focusHeading) {
+      panel.querySelector("h2").focus();
+    } else if (restoreFocus) {
+      (panelOpenedFromFooter ? settings : main).focus();
+    }
+    if (!open) {
+      panelOpenedFromFooter = false;
+    }
+  }
+
   function savePreference(choice) {
+    const blockedPreference = "Analytics is off on this page. Your browser blocked saving the change.";
+    if (choice === "allow" && hasDeclineCookie()) {
+      document.cookie = "excelmcp-analytics-declined=; Path=/; Max-Age=0; Secure; SameSite=Lax";
+      if (hasDeclineCookie()) {
+        disableAnalytics(false);
+        notice.textContent = blockedPreference;
+        return;
+      }
+    }
     try {
       localStorage.setItem(preferenceKey, JSON.stringify({
         choice,
         expires: Date.now() + preferenceDuration * 1000,
       }));
     } catch {
-      if (choice === "decline") {
-        try {
-          localStorage.removeItem(preferenceKey);
-        } catch {
-          // The host-only cookie overrides any older stored grant.
-        }
-        document.cookie = `${fallbackDecline}; Path=/; Max-Age=${preferenceDuration}; Secure; SameSite=Lax`;
+      // Read back the choice because some browsers silently drop writes.
+    }
+    if (choice === "decline" && readPreference() !== "decline") {
+      try {
+        localStorage.removeItem(preferenceKey);
+      } catch {
+        // A host-only decline cookie can override an older grant.
       }
+      document.cookie = `${fallbackDecline}; Path=/; Max-Age=${preferenceDuration}; Secure; SameSite=Lax`;
     }
-    if (choice === "allow" && document.cookie.split("; ").includes(fallbackDecline)) {
-      document.cookie = "excelmcp-analytics-declined=; Path=/; Max-Age=0; Secure; SameSite=Lax";
-    }
-    const restoreFocus = panel.contains(document.activeElement);
-    panel.hidden = true;
-    if (restoreFocus) {
-      settings.focus();
-    }
+
     const storedChoice = readPreference();
     pageOnlyGrant = choice === "allow" && storedChoice === null;
-    if (choice === "allow") {
+    notice.textContent = "";
+    if (choice === "allow" && storedChoice !== "decline") {
       enableAnalytics();
-    } else {
-      disableAnalytics(storedChoice === "decline");
+      setPanel(false);
+      return;
     }
+    disableAnalytics(choice === "decline" && storedChoice === "decline");
+    if (storedChoice !== choice) {
+      notice.textContent = blockedPreference;
+      return;
+    }
+    setPanel(false);
   }
 
   function checkWithdrawal() {
@@ -127,17 +158,26 @@ function setupAnalytics() {
     }
   }
 
-  function record(name) {
+  function canRecord() {
     checkWithdrawal();
-    if (active && !window[disableFlag]) {
+    return active && !window[disableFlag];
+  }
+
+  function record(name) {
+    if (canRecord()) {
       window.gtag("event", name);
     }
   }
 
   settings.hidden = false;
   settings.addEventListener("click", () => {
-    panel.hidden = false;
-    panel.querySelector("h2").focus();
+    panelOpenedFromFooter = panel.hidden;
+    setPanel(panel.hidden, panel.hidden);
+  });
+  panel.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") {
+      setPanel(false);
+    }
   });
   allow.addEventListener("click", () => savePreference("allow"));
   decline.addEventListener("click", () => savePreference("decline"));
@@ -147,7 +187,7 @@ function setupAnalytics() {
     enableAnalytics();
   } else {
     disableAnalytics();
-    panel.hidden = preference === "decline";
+    setPanel(preference !== "decline");
   }
 
   window.addEventListener("storage", (event) => {
@@ -156,7 +196,7 @@ function setupAnalytics() {
     }
     const choice = readPreference();
     pageOnlyGrant = false;
-    panel.hidden = choice !== null;
+    setPanel(choice === null);
     if (choice === "allow") {
       enableAnalytics();
     } else {
@@ -168,9 +208,32 @@ function setupAnalytics() {
   document.addEventListener("visibilitychange", checkWithdrawal);
 
   function recordReleaseLink(event) {
-    if (event.target.closest?.("[data-release-link]")) {
-      record("release_link_click");
+    const link = event.target.closest?.("[data-release-link]");
+    if (!link || event.defaultPrevented || !canRecord()) {
+      return;
     }
+    if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey ||
+        event.altKey || (link.target && link.target !== "_self")) {
+      window.gtag("event", "release_link_click");
+      return;
+    }
+
+    // Bound the delay even when the Google script fails or is blocked.
+    event.preventDefault();
+    let navigationPending = true;
+    const goToRelease = () => {
+      if (navigationPending) {
+        navigationPending = false;
+        window.clearTimeout(fallback);
+        location.assign(link.href);
+      }
+    };
+    const timeout = 250;
+    const fallback = window.setTimeout(goToRelease, timeout);
+    window.gtag("event", "release_link_click", {
+      event_callback: goToRelease,
+      event_timeout: timeout,
+    });
   }
 
   document.addEventListener("click", recordReleaseLink);
@@ -181,15 +244,22 @@ function setupAnalytics() {
   });
   window.addEventListener("prompt-copied", () => record("audit_prompt_copy"));
   demo.addEventListener("playing", () => {
-    if (!demoStarted && active && !window[disableFlag]) {
-      demoStarted = true;
-      record("demo_start");
+    if (!demoEventPrefix && canRecord()) {
+      demoEventPrefix = demo.dataset.playbackMode === "autoplay" ? "demo_autoplay" : "demo";
+      window.gtag("event", `${demoEventPrefix}_start`);
     }
   });
   demo.addEventListener("ended", () => {
-    if (demoStarted && !demoFinished && active && !window[disableFlag]) {
+    if (!demoEventPrefix || demoFinished || !canRecord()) {
+      return;
+    }
+    let watchedSeconds = 0;
+    for (let i = 0; i < demo.played.length; i++) {
+      watchedSeconds += demo.played.end(i) - demo.played.start(i);
+    }
+    if (watchedSeconds >= 0.9 * demo.duration) {
       demoFinished = true;
-      record("demo_complete");
+      window.gtag("event", `${demoEventPrefix}_complete`);
     }
   });
 }
