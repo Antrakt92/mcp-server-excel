@@ -6,6 +6,7 @@ Requires Windows x64, desktop Excel 2016 or later, and an interactive Windows se
 
 ## Install and verify
 
+- [Installation and first audit](https://excelmcp-antrakt.vercel.app/quickstart/)
 - [Latest fork release](https://github.com/Antrakt92/mcp-server-excel/releases/latest)
 - [MCP client configuration](https://github.com/Antrakt92/mcp-server-excel#connect-an-mcp-client)
 - [CLI quick start](https://github.com/Antrakt92/mcp-server-excel#use-the-cli)

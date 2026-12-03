@@ -11,6 +11,11 @@
       "source": "/demo/index.html",
       "destination": "/demo/",
       "permanent": true
+    },
+    {
+      "source": "/quickstart/index.html",
+      "destination": "/quickstart/",
+      "permanent": true
     }
   ],
   "headers": [

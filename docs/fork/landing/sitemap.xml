@@ -15,4 +15,7 @@
       <video:publication_date>2026-12-03</video:publication_date>
     </video:video>
   </url>
+  <url>
+    <loc>https://excelmcp-antrakt.vercel.app/quickstart/</loc>
+  </url>
 </urlset>

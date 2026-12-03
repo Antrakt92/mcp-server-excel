@@ -50,7 +50,7 @@ if (copy && navigator.clipboard?.writeText) {
 
 const demo = document.getElementById("audit-demo");
 const captions = document.querySelector(".caption-toggle");
-const track = demo.textTracks?.[0];
+const track = demo?.textTracks?.[0];
 
 if (captions && track) {
   function syncCaptionButton() {
@@ -68,7 +68,7 @@ if (captions && track) {
 
 const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 
-if (!reducedMotion.matches && !navigator.connection?.saveData && "IntersectionObserver" in window) {
+if (demo && !reducedMotion.matches && !navigator.connection?.saveData && "IntersectionObserver" in window) {
   const startFraction = 0.85;
   const pauseFraction = 0.25;
   let autoStarted = false;

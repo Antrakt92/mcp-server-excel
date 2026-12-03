@@ -67,7 +67,7 @@ function setupAnalytics() {
       cookie_domain: "none",
       cookie_expires: preferenceDuration,
       cookie_update: false,
-      page_location: productionOrigin + (location.pathname === "/demo/" ? "/demo/" : "/"),
+      page_location: productionOrigin + (["/demo/", "/quickstart/"].includes(location.pathname) ? location.pathname : "/"),
       page_referrer: document.referrer ? new URL(document.referrer).origin : "",
     });
 
@@ -243,13 +243,13 @@ function setupAnalytics() {
     }
   });
   window.addEventListener("prompt-copied", () => record("audit_prompt_copy"));
-  demo.addEventListener("playing", () => {
+  demo?.addEventListener("playing", () => {
     if (!demoEventPrefix && canRecord()) {
       demoEventPrefix = demo.dataset.playbackMode === "autoplay" ? "demo_autoplay" : "demo";
       window.gtag("event", `${demoEventPrefix}_start`);
     }
   });
-  demo.addEventListener("ended", () => {
+  demo?.addEventListener("ended", () => {
     if (!demoEventPrefix || demoFinished || !canRecord()) {
       return;
     }
