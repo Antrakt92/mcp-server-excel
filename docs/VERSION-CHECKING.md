@@ -19,14 +19,14 @@ excelcli --version
 
 This command:
 1. Displays current version information
-2. Checks GitHub Releases for the latest version (non-blocking, 5-second timeout)
+2. Checks GitHub Releases for the latest version with a 5-second HTTP timeout
 3. Shows a friendly message if an update is available
 4. Provides the download URL for the new release
 
 **Example output when update is available:**
 ```
 ⚠ Update available: 1.0.0 → 1.1.0
-Download: https://github.com/sbroenne/mcp-server-excel/releases/latest
+Download: https://github.com/Antrakt92/mcp-server-excel/releases/latest
 ```
 
 ### Automatic Service Notification
@@ -57,7 +57,7 @@ mcp-excel --version
 Excel MCP Server v1.0.0
 
 Update available: 1.0.0 -> 1.1.0
-Download: https://github.com/sbroenne/mcp-server-excel/releases/latest
+Download: https://github.com/Antrakt92/mcp-server-excel/releases/latest
 ```
 
 ## Implementation Details
@@ -67,7 +67,7 @@ Download: https://github.com/sbroenne/mcp-server-excel/releases/latest
 Both CLI and MCP Server use the same endpoint:
 
 ```
-GET https://api.github.com/repos/sbroenne/mcp-server-excel/releases/latest
+GET https://api.github.com/repos/Antrakt92/mcp-server-excel/releases/latest
 ```
 
 **Response:**
@@ -82,10 +82,10 @@ The `tag_name` field is stripped of the `v` prefix to get the version string: `v
 
 ### Components
 
-1. **`NuGetVersionChecker.cs`** (CLI and MCP Server) - GitHub Releases API client
-   - `GetLatestVersionAsync()` - Fetches latest release tag from GitHub
+1. **`ReleaseVersionChecker.cs`** (shared by CLI and MCP Server) - GitHub Releases API client and version comparison
+   - Fetches the latest GitHub release tag using the calling client's User-Agent
    - Returns version string (e.g., `"1.2.3"`) or `null` if check failed
-   - Non-blocking with 5-second timeout
+   - Uses asynchronous HTTP with a 5-second timeout
    - Adds `User-Agent` header (required by GitHub API)
 
 2. **`CliServiceTray.cs`** - System tray UI (CLI)
@@ -106,21 +106,4 @@ The `tag_name` field is stripped of the `v` prefix to get the version string: `v
 
 ## How to Update
 
-When a new version is available:
-
-**Standalone exe (primary):**
-1. Download the latest release from:
-   - [https://github.com/sbroenne/mcp-server-excel/releases/latest](https://github.com/sbroenne/mcp-server-excel/releases/latest)
-2. Extract the new exe(s):
-   - `ExcelMcp-MCP-Server-{version}-windows.zip` → x64 `mcp-excel.exe`
-   - `ExcelMcp-MCP-Server-{version}-windows-arm64.zip` → ARM64 `mcp-excel.exe`
-   - `ExcelMcp-CLI-{version}-windows.zip` → x64 `excelcli.exe`
-   - `ExcelMcp-CLI-{version}-windows-arm64.zip` → ARM64 `excelcli.exe`
-3. Replace the existing exe(s) in your installation directory
-4. Restart your MCP client
-
-**NuGet (secondary):**
-```powershell
-dotnet tool update --global Sbroenne.ExcelMcp.McpServer
-dotnet tool update --global Sbroenne.ExcelMcp.CLI
-```
+Follow the [upgrade instructions](../README.md#upgrading) for the fork's Windows packages.

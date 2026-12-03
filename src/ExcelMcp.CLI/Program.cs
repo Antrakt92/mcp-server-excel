@@ -1,4 +1,3 @@
-using System.Reflection;
 using System.Text;
 using Sbroenne.ExcelMcp.Service;
 using Sbroenne.ExcelMcp.CLI.Commands;
@@ -184,7 +183,7 @@ internal sealed class Program
         {
             config.ConfigureConsole(CreateOutputConsole());
             config.SetApplicationName("excelcli");
-            config.SetApplicationVersion(GetCurrentVersion());
+            config.SetApplicationVersion(ReleaseVersionChecker.ReadCurrentVersion(typeof(Program).Assembly));
             config.Settings.StrictParsing = true;
             config.SetInterceptor(new MissingValueInterceptor(filteredArgs));
             config.SetExceptionHandler((ex, _) =>
@@ -330,9 +329,9 @@ internal sealed class Program
 
     private static async Task<int> HandleVersionAsync()
     {
-        var currentVersion = GetCurrentVersion();
+        var currentVersion = ReleaseVersionChecker.ReadCurrentVersion(typeof(Program).Assembly);
         var latestVersion = await CliCommandRuntime.Current.LatestVersionProvider();
-        var updateAvailable = latestVersion != null && CompareVersions(currentVersion, latestVersion) < 0;
+        var updateAvailable = latestVersion != null && ReleaseVersionChecker.CompareVersions(currentVersion, latestVersion) < 0;
 
         // Always show banner for version output
         RenderHeader();
@@ -380,20 +379,6 @@ internal sealed class Program
         });
     }
 
-    private static string GetCurrentVersion()
-    {
-        var assembly = Assembly.GetExecutingAssembly();
-        var informational = assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
-        // Strip git hash suffix (e.g., "1.2.0+abc123" -> "1.2.0")
-        return informational?.Split('+')[0] ?? assembly.GetName().Version?.ToString() ?? "0.0.0";
-    }
-
-    private static int CompareVersions(string current, string latest)
-    {
-        if (Version.TryParse(current, out var currentVer) && Version.TryParse(latest, out var latestVer))
-            return currentVer.CompareTo(latestVer);
-        return string.Compare(current, latest, StringComparison.Ordinal);
-    }
 
     /// <summary>
     /// Runs the CLI as a daemon process with system tray icon.

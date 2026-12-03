@@ -59,7 +59,7 @@ internal sealed class CliCommandRuntime
         IsOutputRedirected = isOutputRedirected;
         DaemonConnection = daemonConnection ?? ProductionDaemonConnection;
         LatestVersionProvider = latestVersionProvider
-            ?? (() => NuGetVersionChecker.GetLatestVersionAsync());
+            ?? (() => ReleaseVersionChecker.GetLatestVersionAsync(ReleaseVersionChecker.CliUserAgent));
         TelemetryObserver = telemetryObserver;
         ServiceDaemonRunner = serviceDaemonRunner;
     }
