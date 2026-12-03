@@ -107,7 +107,7 @@ internal sealed class CliServiceTray : IDisposable
     }
 
     /// <summary>
-    /// Checks NuGet for a newer version after a 5-second delay and shows a balloon tip if available.
+    /// Checks GitHub Releases for a newer version after a 5-second delay and shows a balloon tip if available.
     /// </summary>
     [System.Diagnostics.CodeAnalysis.SuppressMessage("ErrorHandling", "EXL001",
         Justification = "Optional tray release notifications must not terminate the service or affect workbook operations when the network or notification UI is unavailable.")]
@@ -119,13 +119,13 @@ internal sealed class CliServiceTray : IDisposable
 
             if (_disposed) return;
 
-            var currentVersion = GetCurrentVersion();
+            var currentVersion = ReleaseVersionChecker.ReadCurrentVersion(typeof(CliServiceTray).Assembly);
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-            var latestVersion = await NuGetVersionChecker.GetLatestVersionAsync(cts.Token);
+            var latestVersion = await ReleaseVersionChecker.GetLatestVersionAsync(ReleaseVersionChecker.CliUserAgent, cts.Token);
 
             if (_disposed || latestVersion == null) return;
 
-            if (CompareVersions(currentVersion, latestVersion) < 0)
+            if (ReleaseVersionChecker.CompareVersions(currentVersion, latestVersion) < 0)
             {
                 ShowBalloon(
                     "Update Available",
@@ -296,20 +296,20 @@ internal sealed class CliServiceTray : IDisposable
         Justification = "Optional version metadata in the About dialog must not terminate the daemon or affect sessions; the dialog remains accurate without release-notification information.")]
     private static async void ShowAbout()
     {
-        var version = GetCurrentVersion();
+        var version = ReleaseVersionChecker.ReadCurrentVersion(typeof(CliServiceTray).Assembly);
 
         string? latestVersion = null;
         try
         {
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(3));
-            latestVersion = await NuGetVersionChecker.GetLatestVersionAsync(cts.Token);
+            latestVersion = await ReleaseVersionChecker.GetLatestVersionAsync(ReleaseVersionChecker.CliUserAgent, cts.Token);
         }
         catch
         {
             // Version check failed — show dialog without update info
         }
 
-        var updateAvailable = latestVersion != null && CompareVersions(version, latestVersion) < 0;
+        var updateAvailable = latestVersion != null && ReleaseVersionChecker.CompareVersions(version, latestVersion) < 0;
 
         using var form = new Form
         {
@@ -470,19 +470,6 @@ internal sealed class CliServiceTray : IDisposable
         }
     }
 
-    private static int CompareVersions(string current, string latest)
-    {
-        if (Version.TryParse(current, out var currentVer) && Version.TryParse(latest, out var latestVer))
-            return currentVer.CompareTo(latestVer);
-        return string.Compare(current, latest, StringComparison.Ordinal);
-    }
-
-    private static string GetCurrentVersion()
-    {
-        var assembly = Assembly.GetExecutingAssembly();
-        var informational = assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
-        return informational?.Split('+')[0] ?? assembly.GetName().Version?.ToString() ?? "0.0.0";
-    }
 
     [System.Diagnostics.CodeAnalysis.SuppressMessage("ErrorHandling", "EXL002",
         Justification = "The asynchronous tray exit boundary reports failed requested saves and leaves the controller running for the user's next decision.")]

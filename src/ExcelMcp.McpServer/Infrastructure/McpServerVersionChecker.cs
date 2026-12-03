@@ -1,4 +1,4 @@
-using System.Reflection;
+using Sbroenne.ExcelMcp.Service;
 
 namespace Sbroenne.ExcelMcp.McpServer.Infrastructure;
 
@@ -12,7 +12,9 @@ public static class McpServerVersionChecker
     /// </summary>
     /// <returns>Latest version string if update available, null otherwise.</returns>
     public static Task<string?> CheckForUpdateAsync(CancellationToken cancellationToken = default) =>
-        CheckForUpdateAsync(GetCurrentVersion, NuGetVersionChecker.GetLatestVersionAsync, cancellationToken);
+        CheckForUpdateAsync(GetCurrentVersion,
+            token => ReleaseVersionChecker.GetLatestVersionAsync(ReleaseVersionChecker.McpServerUserAgent, token),
+            cancellationToken);
 
     [System.Diagnostics.CodeAnalysis.SuppressMessage("ErrorHandling", "EXL002",
         Justification = "Optional release notification must not affect MCP host availability or tool outcomes; failed version metadata is omitted.")]
@@ -26,7 +28,7 @@ public static class McpServerVersionChecker
             var currentVersion = currentVersionProvider();
             var latestVersion = await latestVersionProvider(cancellationToken);
 
-            if (latestVersion != null && CompareVersions(currentVersion, latestVersion) < 0)
+            if (latestVersion != null && ReleaseVersionChecker.CompareVersions(currentVersion, latestVersion) < 0)
             {
                 return latestVersion;
             }
@@ -42,18 +44,6 @@ public static class McpServerVersionChecker
     /// <summary>
     /// Gets the current version of the MCP Server.
     /// </summary>
-    public static string GetCurrentVersion()
-    {
-        var assembly = Assembly.GetExecutingAssembly();
-        var informational = assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
-        // Strip git hash suffix (e.g., "1.2.0+abc123" -> "1.2.0")
-        return informational?.Split('+')[0] ?? assembly.GetName().Version?.ToString() ?? "0.0.0";
-    }
-
-    private static int CompareVersions(string current, string latest)
-    {
-        if (Version.TryParse(current, out var currentVer) && Version.TryParse(latest, out var latestVer))
-            return currentVer.CompareTo(latestVer);
-        return string.Compare(current, latest, StringComparison.Ordinal);
-    }
+    public static string GetCurrentVersion() =>
+        ReleaseVersionChecker.ReadCurrentVersion(typeof(McpServerVersionChecker).Assembly);
 }

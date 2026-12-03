@@ -96,7 +96,7 @@ public sealed partial class PersistentServicePivotTableTests
             "tblSales",
             "A1:D11",
             true,
-            TableStylePresets.Medium2));
+            "TableStyleMedium2"));
 
         var createResult = _pivotCommands.CreateFromTable(
             batch, "tblSales", _salesSheetName, "F1", "TestPivot");

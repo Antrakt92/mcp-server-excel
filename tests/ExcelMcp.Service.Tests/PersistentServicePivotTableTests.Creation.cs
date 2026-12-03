@@ -67,7 +67,7 @@ public sealed partial class PersistentServicePivotTableTests
         var batch = _fixture.BatchToken;
 
         // Create table first
-        RequireSuccess(_tableCommands.Create(batch, _salesSheetName, "SalesTable", "A1:D6", true, TableStylePresets.Medium2));
+        RequireSuccess(_tableCommands.Create(batch, _salesSheetName, "SalesTable", "A1:D6", true, "TableStyleMedium2"));
 
         // Create pivot from table
         var result = _pivotCommands.CreateFromTable(
