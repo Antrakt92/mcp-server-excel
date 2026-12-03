@@ -1,5 +1,6 @@
 using Sbroenne.ExcelMcp.ComInterop;
 using Sbroenne.ExcelMcp.ComInterop.Session;
+using Sbroenne.ExcelMcp.Core.Models;
 using Excel = Microsoft.Office.Interop.Excel;
 using Office = Microsoft.Office.Core;
 
@@ -206,22 +207,7 @@ public sealed partial class DrawingCommands
                 if (sheet.ProtectDrawingObjects)
                     throw new InvalidOperationException("Worksheet drawing objects are protected. Unprotect the worksheet before changing drawing layout.");
                 shapes = sheet.Shapes;
-                foreach (var name in names)
-                {
-                    ct.ThrowIfCancellationRequested();
-                    Excel.Shape? shape = null;
-                    try
-                    {
-                        shape = FindShape(shapes, name, ct)
-                            ?? throw new ArgumentException($"Drawing object '{name}' not found on sheet '{sheetName}'. Use list-objects to discover top-level names.");
-                        ValidateEligibleLayoutObject(shape, ct);
-                    }
-                    finally
-                    {
-                        ComUtilities.Release(ref shape);
-                    }
-                }
-                selection = shapes.Range[names.Cast<object>().ToArray()];
+                selection = shapes.Range[ResolveLayoutNames(shapes, sheetName, names, ct)];
                 return action(shapes, selection, ct);
             }
             finally
@@ -233,14 +219,88 @@ public sealed partial class DrawingCommands
         });
     }
 
+    private static object[] ResolveLayoutNames(
+        Excel.Shapes shapes, string sheetName, List<string> names, CancellationToken ct)
+    {
+        // Keep the single-object path to one scan and reuse the acquired shape.
+        if (names.Count == 1)
+        {
+            string name = names[0];
+            Excel.Shape? shape = null;
+            try
+            {
+                shape = FindShape(shapes, name, ct) ?? throw MissingLayoutObject(name, sheetName);
+                ValidateEligibleLayoutObject(shape, ct);
+                return [shape.Name];
+            }
+            finally
+            {
+                ComUtilities.Release(ref shape);
+            }
+        }
+
+        const int ambiguous = -1;
+        var positions = names.ToDictionary(name => name, _ => 0, StringComparer.OrdinalIgnoreCase);
+        int count = shapes.Count;
+        for (int index = 1; index <= count; index++)
+        {
+            ct.ThrowIfCancellationRequested();
+            Excel.Shape? shape = null;
+            try
+            {
+                shape = shapes.Item(index);
+                string name = shape.Name;
+                if (name is not null && positions.TryGetValue(name, out int previous))
+                    positions[name] = previous == 0 ? index : ambiguous;
+            }
+            finally
+            {
+                ComUtilities.Release(ref shape);
+            }
+        }
+
+        var nativeNames = new object[names.Count];
+        for (int position = 0; position < names.Count; position++)
+        {
+            ct.ThrowIfCancellationRequested();
+            string name = names[position];
+            int index = positions[name];
+            if (index == 0)
+                throw MissingLayoutObject(name, sheetName);
+            if (index == ambiguous)
+                throw AmbiguousDrawingName(name);
+
+            Excel.Shape? shape = null;
+            try
+            {
+                shape = shapes.Item(index);
+                string nativeName = shape.Name;
+                if (!string.Equals(nativeName, name, StringComparison.OrdinalIgnoreCase))
+                    throw new OperationFailureException(OperationFailureCategory.Conflict,
+                        "Drawing objects changed while resolving the selection. List the objects and retry.");
+                ValidateEligibleLayoutObject(shape, ct);
+                nativeNames[position] = nativeName;
+            }
+            finally
+            {
+                ComUtilities.Release(ref shape);
+            }
+        }
+        return nativeNames;
+    }
+
+    private static ArgumentException MissingLayoutObject(string name, string sheetName) =>
+        new($"Drawing object '{name}' not found on sheet '{sheetName}'. Use list-objects to discover top-level names.");
+
     private static void ValidateEligibleLayoutObject(Excel.Shape shape, CancellationToken ct, bool rejectMacros = false)
     {
         ct.ThrowIfCancellationRequested();
-        if (ReadKind(shape) == DrawingObjectKind.Other)
+        var kind = ReadKind(shape);
+        if (kind == DrawingObjectKind.Other)
             throw new ArgumentException($"Drawing object '{shape.Name}' has an unsupported type. ActiveX/OLE, charts and unknown drawing types are excluded.");
         if (rejectMacros && !string.IsNullOrEmpty(shape.OnAction))
             throw new ArgumentException($"Drawing object '{shape.Name}' has a macro assignment and cannot be duplicated.");
-        if (ReadKind(shape) != DrawingObjectKind.Group) return;
+        if (kind != DrawingObjectKind.Group) return;
         Excel.GroupShapes? members = null;
         try
         {

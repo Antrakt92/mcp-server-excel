@@ -455,6 +455,7 @@ public sealed partial class PersistentServiceDrawingTests
     [InlineData("update-object")]
     [InlineData("delete-object")]
     [InlineData("duplicate-object")]
+    [InlineData("group-objects")]
     public async Task DrawingObject_AmbiguousExistingName_RefusesSelectionAndPreservesBothDrawings(string action)
     {
         var batch = _fixture.BatchToken;
@@ -485,9 +486,13 @@ public sealed partial class PersistentServiceDrawingTests
             }
         });
 
-        var response = await _fixture.SendForFailureAsync($"drawing.{action}", action == "update-object"
-            ? new { sheetName = _sheetName, objectName = "FirstShape", newName = "WouldChange", left = 99, text = "Changed" }
-            : (object)new { sheetName = _sheetName, objectName = "FirstShape" });
+        object args = action switch
+        {
+            "update-object" => new { sheetName = _sheetName, objectName = "FirstShape", newName = "WouldChange", left = 99, text = "Changed" },
+            "group-objects" => new { sheetName = _sheetName, objectNames = new[] { "FirstShape", "MissingShape" } },
+            _ => new { sheetName = _sheetName, objectName = "FirstShape" }
+        };
+        var response = await _fixture.SendForFailureAsync($"drawing.{action}", args);
 
         Assert.Equal("Conflict", response.ErrorCategory);
         Assert.Contains("Multiple drawing objects match", response.ErrorMessage, StringComparison.Ordinal);

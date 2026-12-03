@@ -69,7 +69,7 @@ public sealed class PersistentServiceDrawingLayoutTests(PersistentServiceWorkboo
         _fixture.Send("drawing.align-objects", new
         {
             sheetName = sheet,
-            objectNames = new List<string> { "First", "Second" },
+            objectNames = new List<string> { "SECOND", "first" },
             alignment = "Left"
         });
         var first = Read(sheet, "First");
