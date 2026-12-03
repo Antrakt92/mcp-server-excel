@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Excel Workbook Audit Demo | Excel MCP for Windows</title>
+  <meta name="description" content="A 29-second walkthrough in desktop Excel showing a refused write in read-only mode, a guarded VBA edit, and a comparison of the saved XLSM files.">
+  <meta name="theme-color" content="#101b22">
+  <meta name="color-scheme" content="dark">
+  <meta name="robots" content="max-image-preview:large">
+  <link rel="canonical" href="https://excelmcp-antrakt.vercel.app/demo/">
+  <link rel="icon" href="/icon.png" type="image/png" sizes="96x96">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <meta property="og:type" content="video.other">
+  <meta property="og:site_name" content="Excel MCP · Antrakt Fork">
+  <meta property="og:url" content="https://excelmcp-antrakt.vercel.app/demo/">
+  <meta property="og:title" content="Excel workbook audit with Excel MCP">
+  <meta property="og:description" content="A 29-second walkthrough in desktop Excel showing a refused write in read-only mode, a guarded VBA edit, and a comparison of the saved XLSM files.">
+  <meta property="og:image" content="https://excelmcp-antrakt.vercel.app/demo-poster.png">
+  <meta property="og:image:width" content="1280">
+  <meta property="og:image:height" content="720">
+  <meta property="og:image:alt" content="Excel MCP workbook audit demonstration title card">
+  <meta property="og:video" content="https://excelmcp-antrakt.vercel.app/audit-demo.mp4">
+  <meta property="og:video:type" content="video/mp4">
+  <meta property="og:video:width" content="1280">
+  <meta property="og:video:height" content="720">
+  <meta name="twitter:card" content="summary_large_image">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "VideoObject",
+    "name": "Excel workbook audit with Excel MCP",
+    "description": "A 29-second walkthrough in desktop Excel showing a refused write in read-only mode, a guarded VBA edit, and a comparison of the saved XLSM files.",
+    "thumbnailUrl": "https://excelmcp-antrakt.vercel.app/demo-poster.png",
+    "uploadDate": "2026-12-03",
+    "duration": "PT29S",
+    "contentUrl": "https://excelmcp-antrakt.vercel.app/audit-demo.mp4",
+    "@id": "https://excelmcp-antrakt.vercel.app/demo/#video"
+  }
+  </script>
+  <link rel="stylesheet" href="/style.css">
+  <script defer src="/page.js"></script>
+  <script defer src="/analytics.js"></script>
+</head>
+<body>
+  <a class="skip" href="#content">Skip to content</a>
+  <header class="frame header">
+    <a class="brand" href="/" aria-label="Excel MCP home">
+      <img src="/icon.png" alt="" width="34" height="34">
+      <span>Excel MCP <small>Antrakt Fork</small></span>
+    </a>
+    <nav aria-label="Main navigation">
+      <a href="/demo/" aria-current="page">Demo</a>
+      <a href="/#setup">Install</a>
+      <a href="/#agents">For agents</a>
+      <a href="https://github.com/Antrakt92/mcp-server-excel">GitHub <span aria-hidden="true">↗</span></a>
+    </nav>
+  </header>
+  <aside id="analytics-preferences" class="frame analytics-panel" aria-labelledby="analytics-heading" hidden>
+    <h2 id="analytics-heading" tabindex="-1">Optional website analytics</h2>
+    <p>Allow Google Analytics to measure visits, demo playback, clicks to GitHub releases and use of the copy button. Google Analytics uses cookies. This site stores your choice in this browser for up to 180 days.</p>
+    <p id="analytics-status" role="status"></p>
+    <p><a href="https://policies.google.com/technologies/partner-sites">How Google uses this data</a>. Change your choice anytime in the footer.</p>
+    <div class="analytics-actions">
+      <button id="allow-analytics" type="button">Allow analytics</button>
+      <button id="decline-analytics" type="button">Decline analytics</button>
+    </div>
+  </aside>
+  <main id="content" tabindex="-1">
+    <div class="frame watch">
+      <h1 id="headline">Excel workbook audit with Excel MCP</h1>
+      <p class="watch-intro">29 seconds · Desktop Excel · Excel MCP 5.13.0</p>
+    <figure id="demo" class="demo watch-demo" aria-labelledby="headline">
+        <video id="audit-demo" controls muted playsinline preload="none" poster="/demo-poster.png" width="1280" height="720" aria-labelledby="headline">
+          <source src="/audit-demo.mp4" type="video/mp4">
+          <track kind="captions" src="/audit-demo.vtt" srclang="en" label="English">
+          <a href="/audit-demo.mp4">Download the demonstration video</a>
+        </video>
+        <figcaption class="demo-caption">
+          <p>Animated walkthrough of a verified run on a synthetic XLSM in desktop Excel.</p>
+          <div class="link-row">
+            <a href="#demo-transcript">Transcript</a>
+            <a href="/demo-receipt.json">Run results (JSON)</a>
+            <a href="/audit-demo.mp4" download>Download MP4</a>
+          </div>
+        </figcaption>
+    </figure>
+    </div>
+    <section class="frame section" id="demo-transcript" aria-labelledby="workflow-heading">
+      <h2 id="workflow-heading">What the demo verifies</h2>
+      <ol class="cards workflow">
+        <li><h3>Inspect a workbook</h3><p>Open with <code>file.open</code> and <code>read_only: true</code>. The attempted write returns <code>Permissions</code>. After closing, the saved workbook’s SHA‑256 stays the same.</p></li>
+        <li><h3>Edit VBA with a source check</h3><p>In a writable session, read <code>AuditDemo</code> with <code>vba_read.view</code>. Pass its source hash to <code>vba.replace-module</code>, then read again to confirm <code>Draft</code> changed to <code>Reviewed</code>.</p></li>
+        <li><h3>Compare saved files</h3><p><code>file_read.compare-packages</code> finds the expected change to <code>xl/vbaProject.bin</code> and an extra change to <code>docProps/core.xml</code>. Only the VBA project was on the allowlist, so the full set did not match.</p></li>
+      </ol>
+    </section>
+    <section class="frame section" aria-labelledby="try-heading">
+      <div class="section-title">
+        <h2 id="try-heading">Try the workbook audit</h2>
+        <p>Use a closed test workbook and follow the read-only example in the repository.</p>
+      </div>
+      <div class="link-row setup-links">
+        <a href="https://github.com/Antrakt92/mcp-server-excel#try-a-read-only-audit">Read-only audit example</a>
+        <a href="/#setup">Installation options</a>
+        <a data-release-link href="https://github.com/Antrakt92/mcp-server-excel/releases/latest">Release downloads</a>
+      </div>
+    </section>
+  </main>
+  <footer class="frame footer">
+    <p>Independent MIT-licensed fork of <a href="https://github.com/sbroenne/mcp-server-excel">Stefan Broenner’s ExcelMcp</a>.</p>
+    <nav aria-label="Project links">
+      <a href="https://github.com/Antrakt92/mcp-server-excel/blob/main/docs/fork/CHANGELOG.md">Changelog</a>
+      <a href="https://github.com/Antrakt92/mcp-server-excel/issues">Report an issue</a>
+      <button id="open-analytics-preferences" class="footer-button" type="button" aria-controls="analytics-preferences" aria-expanded="false" hidden>Analytics preferences</button>
+    </nav>
+  </footer>
+</body>
+</html>
