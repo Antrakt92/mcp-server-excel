@@ -1,0 +1,14 @@
+WEBVTT
+
+00:00:00.000 --> 00:00:05.000
+A synthetic Excel workbook goes through a read-only audit, a guarded VBA edit, and a saved-file comparison.
+
+00:00:05.000 --> 00:00:14.000
+The write request was refused. After closing the audit session, the saved workbook hash matched.
+
+00:00:14.000 --> 00:00:23.000
+The edit used the source hash just read from Excel. A second read confirmed the new VBA source.
+
+00:00:23.000 --> 00:00:34.000
+Two parts changed: docProps/core.xml and xl/vbaProject.bin.
+The full set did not match the allowlist.

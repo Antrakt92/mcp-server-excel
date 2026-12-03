@@ -77,6 +77,8 @@ MCP and CLI provide the same underlying Excel capabilities through different int
 
 ## Try a read-only audit
 
+[Download the 34-second demo (MP4)](docs/fork/landing/audit-demo.mp4) · [See the run results](docs/fork/landing/demo-receipt.json)
+
 Connect your MCP client, choose a closed test workbook, and paste this prompt with its actual path:
 
 > Open `C:\Work\Example.xlsm` in a read-only Excel MCP session. List the worksheets, summarize what is on the first sheet, and close the session without saving.
