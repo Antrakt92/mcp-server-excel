@@ -212,7 +212,7 @@ public static partial class ExcelBatchTool
         {
             var validationFailure = await Task.Run(() => ValidateCommand(entry, operation, command, sessionId, validateArguments),
                 cancellationToken).WaitAsync(cancellationToken);
-            var outcome = validationFailure ?? await ExcelToolsBase.ForwardResultToServiceAsync(
+            var outcome = validationFailure ?? await ReadBatchResponseAsync(
                 bridge, command, sessionId, entry.Args, cancellationToken, entry.OperationId);
             invocation = ExcelToolsBase.ClassifyToolOutcome(tool, action, outcome);
             return outcome;
@@ -225,6 +225,29 @@ public static partial class ExcelBatchTool
         finally
         {
             trackInvocation(tool, action, stopwatch.ElapsedMilliseconds, invocation);
+        }
+    }
+
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("ErrorHandling", "EXL002",
+        Justification = "A malformed reply becomes an indexed failed item, retains any service failure and stops on uncertain writes. Transport exceptions remain outside this conversion.")]
+    private static async Task<ResultJson> ReadBatchResponseAsync(
+        ServiceBridge.ServiceBridge bridge, string command, string? sessionId,
+        JsonElement? args, CancellationToken cancellationToken, string? operationId)
+    {
+        var response = await bridge.SendAsync(command, sessionId, args,
+            cancellationToken: cancellationToken, operationId: operationId);
+        try
+        {
+            return ExcelToolsBase.ReadServiceResponse(response, command, ServiceProtocol.BatchResponseDocumentOptions);
+        }
+        // JsonObject can also reject duplicate reply properties on first access.
+        catch (Exception ex) when (ex is JsonException or ArgumentException)
+        {
+            var readOnly = ServiceRegistry.GetResultContract(command) is { ReadOnly: true };
+            var message = readOnly
+                ? "The service returned an invalid response for this read operation."
+                : "The service returned an invalid response. Command completion could not be confirmed.";
+            return response.ReadMalformedBatchResult(command, sessionId, ex, message, readOnly);
         }
     }
 

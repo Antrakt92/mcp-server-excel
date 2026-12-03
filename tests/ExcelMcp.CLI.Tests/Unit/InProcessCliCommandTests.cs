@@ -110,6 +110,39 @@ public sealed class InProcessCliCommandTests
         }
     }
 
+    [Fact]
+    public async Task OutputFile_InvalidImageMetadataLeavesExistingDestinationUntouched()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"excelcli-image-{Guid.NewGuid():N}.png");
+        const string original = "existing image fixture";
+        var factory = new RecordingClientFactory(new ServiceResponse
+        {
+            Success = true,
+            Result = """{"success":true,"imageBase64":"AQID","width":"invalid","height":3,"mimeType":"image/png"}"""
+        });
+        var output = new StringWriter();
+        try
+        {
+            await File.WriteAllTextAsync(path, original);
+            var exit = await Program.RunAsync(
+                ["--quiet", "screenshot", "capture", "--session", "target", "--sheet-name", "Data",
+                    "--range-address", "A1", "--output", path],
+                CreateRuntime(factory, output, new StringWriter()));
+            Assert.Equal(1, exit);
+            Assert.Single(factory.Requests);
+            Assert.Equal(original, await File.ReadAllTextAsync(path));
+            using var result = JsonDocument.Parse(output.ToString());
+            var root = result.RootElement;
+            Assert.Equal("OutputWriteFailed", root.GetProperty("error").GetProperty("category").GetString());
+            Assert.True(root.GetProperty("partialState").GetProperty("operationCompleted").GetBoolean());
+            Assert.False(root.GetProperty("partialState").GetProperty("outputWriteCompleted").GetBoolean());
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
     [Theory]
     [InlineData("workbook", "save-as", "xlsx")]
     [InlineData("workbook", "save-copy-as", "xlsx")]

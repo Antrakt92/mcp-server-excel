@@ -21,6 +21,7 @@ namespace Sbroenne.ExcelMcp.Service;
 public static class ServiceProtocol
 {
     public static readonly JsonSerializerOptions JsonOptions = SharedProtocol.JsonOptions;
+    internal static readonly JsonDocumentOptions BatchResponseDocumentOptions = new() { AllowDuplicateProperties = false };
 
     public static string Serialize<T>(T message) => SharedProtocol.Serialize(message);
     public static T? Deserialize<T>(string json) => SharedProtocol.Deserialize<T>(json);
@@ -87,6 +88,41 @@ public sealed class ServiceResponse
 
     /// <summary>JSON-serialized result data.</summary>
     public string? Result { get; init; }
+
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("ErrorHandling", "EXL002",
+        Justification = "The fallback preserves the original service error or reports an invalid reply explicitly. Only malformed optional state is omitted.")]
+    internal ResultJson ReadMalformedBatchResult(
+        string command, string? requestSessionId, Exception parseError, string invalidResponseMessage, bool readOnly)
+    {
+        JsonElement? retainedState = null;
+        if (PartialState is { } state)
+        {
+            try
+            {
+                using var document = JsonDocument.Parse(state, ServiceProtocol.BatchResponseDocumentOptions);
+                retainedState = document.RootElement.Clone();
+            }
+            catch (JsonException)
+            {
+                // Never return malformed state or replace a known service failure.
+                retainedState = null;
+            }
+        }
+
+        var partialState = readOnly
+            ? retainedState?.GetRawText()
+            : JsonSerializer.Serialize(new
+            {
+                outcome = "unknown",
+                message = "Command completion could not be confirmed after an invalid reply. Inspect the affected session before continuing.",
+                operationPartialState = retainedState
+            }, ServiceProtocol.JsonOptions);
+        return ResultJson.Read(null, command, delivered: false,
+            message: (!Success ? ErrorMessage : null) ?? invalidResponseMessage,
+            category: (!Success ? ErrorCategory : null) ?? "InvalidResponse",
+            sessionId: SessionId ?? requestSessionId, exceptionType: ExceptionType ?? parseError.GetType().Name,
+            hresult: HResult, innerError: InnerError, partialState: partialState);
+    }
 
     internal ServiceResponse WithCompletionFailure(ServiceRequest request, Exception error)
     {

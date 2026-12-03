@@ -10,14 +10,14 @@ internal static class CliResultOutput
     internal static int WriteJson(string json, string? command = null) =>
         Write(new ServiceResponse { Success = true, Result = json }, command);
 
-    internal static ResultJson Read(ServiceResponse response, string command)
+    internal static ResultJson Read(ServiceResponse response, string command, JsonDocumentOptions documentOptions = default)
     {
         var partialState = response.PartialState;
         // A successful service shutdown can carry a legacy plain-text warning.
         if (response.Success && command == "service.shutdown" && partialState is not null)
             partialState = JsonSerializer.Serialize(new { shutdownWarning = partialState }, ServiceProtocol.JsonOptions);
 
-        return ResultJson.Read(response.Result, command, response.Success, response.ErrorMessage,
+        return ResultJson.Read(response.Result, command, documentOptions, response.Success, response.ErrorMessage,
             response.ErrorCategory, response.SessionId, response.ExceptionType, response.HResult,
             response.InnerError, partialState, ServiceRegistry.GetResultContract(command));
     }

@@ -272,11 +272,14 @@ public sealed class BatchResultShapeTests
     }
 
     [Theory]
-    [InlineData(false, false, false)]
-    [InlineData(true, false, false)]
-    [InlineData(false, true, false)]
-    [InlineData(false, false, true)]
-    public async Task Batch_MalformedReadResultReportsIndexedError(bool stopOnError, bool serviceFailure, bool duplicateProperty)
+    [InlineData(false, false, false, null)]
+    [InlineData(true, false, false, null)]
+    [InlineData(false, true, false, null)]
+    [InlineData(false, false, true, null)]
+    [InlineData(false, true, false, """{"outcome":"unknown","marker":"retained"}""")]
+    [InlineData(false, true, false, "{\"malformed_state\":")]
+    public async Task Batch_MalformedReadResultReportsIndexedError(
+        bool stopOnError, bool serviceFailure, bool duplicateProperty, string? partialState)
     {
         var malformed = duplicateProperty ? """{"success":true,"success":false}""" : "{\"invalid_fixture_payload\":";
         var commands = new List<string>();
@@ -292,7 +295,8 @@ public sealed class BatchResultShapeTests
                         Result = malformed,
                         SessionId = serviceFailure ? "target" : null,
                         ErrorCategory = serviceFailure ? "ServiceBusy" : null,
-                        ErrorMessage = serviceFailure ? "The read was refused." : null
+                        ErrorMessage = serviceFailure ? "The read was refused." : null,
+                        PartialState = partialState
                     }
                     : new ServiceResponse { Success = true, Result = """{"message":"next"}""" };
             },
@@ -302,11 +306,14 @@ public sealed class BatchResultShapeTests
             """);
 
         Assert.Equal(1, result.ExitCode);
-        Assert.Equal(stopOnError ? 1 : 2, commands.Count);
+        var completionUnconfirmed = partialState?.Contains("retained", StringComparison.Ordinal) == true;
+        var mustStop = stopOnError || completionUnconfirmed;
+        Assert.Equal(mustStop ? 1 : 2, commands.Count);
         Assert.Equal("range.get-values", commands[0]);
-        if (!stopOnError)
+        if (!mustStop)
             Assert.Equal("diag.ping", commands[1]);
         Assert.DoesNotContain("invalid_fixture_payload", result.Stdout);
+        Assert.DoesNotContain("malformed_state", result.Stdout);
         var lines = result.Stdout.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries);
         Assert.Equal(commands.Count, lines.Length);
         using var first = JsonDocument.Parse(lines[0]);
@@ -318,12 +325,73 @@ public sealed class BatchResultShapeTests
         Assert.Equal("target", error.GetProperty("sessionId").GetString());
         Assert.Equal(serviceFailure ? "The read was refused." : "The daemon returned an invalid response for this read operation.",
             error.GetProperty("message").GetString());
-        if (!stopOnError)
+        Assert.Equal(completionUnconfirmed, first.RootElement.TryGetProperty("partialState", out var state));
+        if (completionUnconfirmed)
+            Assert.Equal("retained", state.GetProperty("marker").GetString());
+        if (!mustStop)
         {
             using var next = JsonDocument.Parse(lines[1]);
             Assert.Equal(1, next.RootElement.GetProperty("index").GetInt32());
             Assert.True(next.RootElement.GetProperty("success").GetBoolean());
             Assert.Equal("next", next.RootElement.GetProperty("data").GetProperty("message").GetString());
+        }
+    }
+
+    [Theory]
+    [InlineData(true, "{\"malformed_write_fixture\":", null, false)]
+    [InlineData(false, """{"success":true,"success":false}""", """{"outcome":"completed","marker":"retained"}""", true)]
+    [InlineData(false, """{"saved":false}""", """{"outcome":"unknown","outcome":"completed"}""", false)]
+    [InlineData(false, """{"saved":false,"partialState":{"diagnostics":{"execution":{"complete":true,"callbackReturned":true,"callbackReturned":false}}}}""", null, false)]
+    public async Task Batch_MalformedWriteResultRetainsEarlierItemsAndStops(
+        bool serviceSuccess, string malformedResult, string? partialState, bool preservesState)
+    {
+        var commands = new List<string>();
+        var result = await InProcessCliHelper.RunAsync(
+            ["batch"],
+            request =>
+            {
+                commands.Add(request.Command);
+                return request.Command == "session.save"
+                    ? new ServiceResponse
+                    {
+                        Success = serviceSuccess,
+                        Result = malformedResult,
+                        ErrorCategory = serviceSuccess ? null : "Permissions",
+                        ErrorMessage = serviceSuccess ? null : "Original service failure.",
+                        PartialState = partialState
+                    }
+                    : new ServiceResponse { Success = true, Result = """{"message":"first"}""" };
+            },
+            """
+            {"command":"diag.ping"}
+            {"command":"session.save","sessionId":"target"}
+            {"command":"diag.ping"}
+            """);
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.Equal(["diag.ping", "session.save"], commands);
+        Assert.DoesNotContain("malformed_write_fixture", result.Stdout);
+        var lines = result.Stdout.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries);
+        Assert.Equal(2, lines.Length);
+        using var first = JsonDocument.Parse(lines[0]);
+        Assert.Equal("first", first.RootElement.GetProperty("data").GetProperty("message").GetString());
+        using var failed = JsonDocument.Parse(lines[1]);
+        var item = failed.RootElement;
+        Assert.Equal(1, item.GetProperty("index").GetInt32());
+        Assert.Equal("session.save", item.GetProperty("command").GetString());
+        Assert.False(item.GetProperty("success").GetBoolean());
+        var error = item.GetProperty("error");
+        Assert.Equal(serviceSuccess ? "InvalidResponse" : "Permissions", error.GetProperty("category").GetString());
+        Assert.Equal("target", error.GetProperty("sessionId").GetString());
+        var state = item.GetProperty("partialState");
+        Assert.Equal("unknown", state.GetProperty("outcome").GetString());
+        if (!serviceSuccess)
+            Assert.Equal("Original service failure.", error.GetProperty("message").GetString());
+        Assert.Equal(preservesState, state.TryGetProperty("operationPartialState", out var retained));
+        if (preservesState)
+        {
+            Assert.Equal("completed", retained.GetProperty("outcome").GetString());
+            Assert.Equal("retained", retained.GetProperty("marker").GetString());
         }
     }
 

@@ -67,6 +67,115 @@ public sealed class BatchToolExecutionTests
         Assert.Equal("missing", items[1].GetProperty("workbook_session_id").GetString());
     }
 
+    [Theory]
+    [InlineData(false, null, "{\"malformed_fixture\":", null)]
+    [InlineData(true, null, "{\"malformed_fixture\":", null)]
+    [InlineData(false, null, "{\"success\":true,\"success\":false}", null)]
+    [InlineData(false, "Permissions", "{\"malformed_fixture\":", null)]
+    [InlineData(false, "Timeout", "{\"malformed_fixture\":", null)]
+    [InlineData(false, "ServiceUnavailable", "{\"malformed_fixture\":", """{"outcome":"unknown","marker":"retained"}""")]
+    [InlineData(false, "Permissions", "{\"malformed_fixture\":", "{\"malformed_state\":")]
+    public async Task MalformedReadReply_ReportsIndexedErrorAndKeepsEarlierResults(
+        bool stopOnError, string? failureCategory, string payload, string? partialState)
+    {
+        var backend = new Backend(request => Task.FromResult(request.SessionId switch
+        {
+            "saved" => new ServiceResponse { Success = true, Result = """{"saved":true}""" },
+            "invalid" => new ServiceResponse
+            {
+                Success = failureCategory is null,
+                Result = payload,
+                ErrorCategory = failureCategory,
+                ErrorMessage = failureCategory is null ? null : "Original service failure.",
+                PartialState = partialState
+            },
+            _ => new ServiceResponse { Success = true, Result = """{"sheets":[{"name":"Sales"}]}""" }
+        }));
+        using var bridge = new Bridge(() => backend);
+
+        var result = await ExcelBatchTool.ExcelBatch(BatchAction.Run, bridge,
+            [
+                new() { Command = "session.save", SessionId = "saved" },
+                new() { Command = "sheet.list", SessionId = "invalid" },
+                new() { Command = "sheet.list", SessionId = "next" }
+            ], stop_on_error: stopOnError);
+
+        var completionUnconfirmed = partialState?.Contains("retained", StringComparison.Ordinal) == true;
+        var mustStop = stopOnError || failureCategory == "Timeout" || completionUnconfirmed;
+        Assert.Equal(mustStop ? 2 : 3, backend.Requests.Count);
+        Assert.True(result.IsError);
+        var output = result.StructuredContent!.Value;
+        Assert.Equal(mustStop, output.GetProperty("stoppedEarly").GetBoolean());
+        var items = output.GetProperty("results");
+        Assert.Equal(backend.Requests.Count, items.GetArrayLength());
+        Assert.True(items[0].GetProperty("saved").GetBoolean());
+        Assert.Equal(1, items[1].GetProperty("index").GetInt32());
+        Assert.Equal("sheet.list", items[1].GetProperty("command").GetString());
+        Assert.Equal("invalid", items[1].GetProperty("workbook_session_id").GetString());
+        Assert.False(items[1].GetProperty("success").GetBoolean());
+        Assert.Equal(failureCategory ?? "InvalidResponse", items[1].GetProperty("errorCategory").GetString());
+        if (failureCategory is not null)
+            Assert.Equal("Original service failure.", items[1].GetProperty("errorMessage").GetString());
+        Assert.DoesNotContain("malformed_fixture", output.GetRawText(), StringComparison.Ordinal);
+        Assert.DoesNotContain("malformed_state", output.GetRawText(), StringComparison.Ordinal);
+        Assert.Equal(completionUnconfirmed, items[1].TryGetProperty("partialState", out var state));
+        if (completionUnconfirmed)
+            Assert.Equal("retained", state.GetProperty("marker").GetString());
+        if (!mustStop)
+            Assert.Equal("Sales", items[2].GetProperty("sheets")[0].GetProperty("name").GetString());
+    }
+
+    [Theory]
+    [InlineData(true, "{\"malformed_write_fixture\":", null, false)]
+    [InlineData(false, """{"success":true,"success":false}""", """{"outcome":"completed","marker":"retained"}""", true)]
+    [InlineData(false, """{"saved":false}""", """{"outcome":"unknown","outcome":"completed"}""", false)]
+    [InlineData(false, """{"saved":false,"partialState":{"diagnostics":{"execution":{"complete":true,"callbackReturned":true,"callbackReturned":false}}}}""", null, false)]
+    public async Task MalformedWriteReply_RetainsEarlierItemsAndStops(
+        bool serviceSuccess, string malformedResult, string? partialState, bool preservesState)
+    {
+        var backend = new Backend(request => Task.FromResult(request.SessionId == "invalid"
+            ? new ServiceResponse
+            {
+                Success = serviceSuccess,
+                Result = malformedResult,
+                ErrorCategory = serviceSuccess ? null : "Permissions",
+                ErrorMessage = serviceSuccess ? null : "Original service failure.",
+                PartialState = partialState
+            }
+            : new ServiceResponse { Success = true, Result = """{"saved":true}""" }));
+        using var bridge = new Bridge(() => backend);
+        var result = await ExcelBatchTool.ExcelBatch(BatchAction.Run, bridge,
+            [
+                new() { Command = "session.save", SessionId = "saved" },
+                new() { Command = "session.save", SessionId = "invalid" },
+                new() { Command = "session.save", SessionId = "must-not-dispatch" }
+            ]);
+
+        Assert.Equal(2, backend.Requests.Count);
+        Assert.True(result.IsError);
+        var output = result.StructuredContent!.Value;
+        Assert.True(output.GetProperty("stoppedEarly").GetBoolean());
+        Assert.DoesNotContain("malformed_write_fixture", output.GetRawText(), StringComparison.Ordinal);
+        var items = output.GetProperty("results");
+        Assert.Equal(2, items.GetArrayLength());
+        Assert.True(items[0].GetProperty("saved").GetBoolean());
+        var failed = items[1];
+        Assert.Equal(1, failed.GetProperty("index").GetInt32());
+        Assert.Equal("invalid", failed.GetProperty("workbook_session_id").GetString());
+        Assert.False(failed.GetProperty("success").GetBoolean());
+        Assert.Equal(serviceSuccess ? "InvalidResponse" : "Permissions", failed.GetProperty("errorCategory").GetString());
+        var state = failed.GetProperty("partialState");
+        Assert.Equal("unknown", state.GetProperty("outcome").GetString());
+        if (!serviceSuccess)
+            Assert.Equal("Original service failure.", failed.GetProperty("errorMessage").GetString());
+        Assert.Equal(preservesState, state.TryGetProperty("operationPartialState", out var retained));
+        if (preservesState)
+        {
+            Assert.Equal("completed", retained.GetProperty("outcome").GetString());
+            Assert.Equal("retained", retained.GetProperty("marker").GetString());
+        }
+    }
+
     [Fact]
     public async Task ResultBudget_StopsBeforeNextCommandAndKeepsPriorResultsAndCrossingFailure()
     {
