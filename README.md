@@ -3,7 +3,7 @@
 <p align="center">Inspect, edit, and verify workbooks in desktop Microsoft Excel from an MCP client or the excelcli command line.</p>
 
 <p align="center">
-  <a href="https://github.com/Antrakt92/mcp-server-excel/releases/latest"><strong>Download</strong></a>
+  <a href="https://github.com/Antrakt92/mcp-server-excel/releases/latest"><strong>Download for Windows</strong></a>
   · <a href="#connect-an-mcp-client"><strong>MCP setup</strong></a>
   · <a href="#try-a-read-only-audit"><strong>Try a workbook audit</strong></a>
   · <a href="docs/fork/AGENT-WORKFLOWS.md">Agent workflows</a>
@@ -19,7 +19,7 @@ ExcelMCP — Antrakt Fork is built on [Stefan Broenner’s ExcelMcp](https://git
 
 **Requires Windows x64, installed Microsoft Excel 2016 or later, and an interactive desktop.** Portable release packages include their .NET runtime; Excel itself is not included.
 
-[Command catalogue](FEATURES.md) · [Changelog](docs/fork/CHANGELOG.md) · [Release verification](https://github.com/Antrakt92/mcp-server-excel/releases/download/v5.4.0/VERIFICATION-RESULTS.json)
+[Command catalogue](FEATURES.md) · [Changelog](docs/fork/CHANGELOG.md) · [Release verification](https://github.com/Antrakt92/mcp-server-excel/releases/latest/download/VERIFICATION-RESULTS.json)
 
 ## What this fork adds
 
@@ -31,33 +31,17 @@ See [agent workflows](docs/fork/AGENT-WORKFLOWS.md) for examples and [the fork o
 
 ## Choose a package
 
-Use the packages below to install this fork. The npm, NuGet, and marketplace packages linked from the [upstream README](README.upstream.md) install the upstream project.
+Open [the latest fork release](https://github.com/Antrakt92/mcp-server-excel/releases/latest) and choose one file under **Assets**.
 
-| Package | Use |
+| Look for | Use |
 | --- | --- |
-| [Windows MCP bundle](https://github.com/Antrakt92/mcp-server-excel/releases/download/v5.4.0/ExcelMcp-Antrakt-MCPB-5.4.0-win-x64.mcpb) | Install as a desktop extension in a client that supports MCPB. Contains the Windows x64 server and disables telemetry in its launch configuration. |
-| [Windows MCP ZIP](https://github.com/Antrakt92/mcp-server-excel/releases/download/v5.4.0/ExcelMcp-Antrakt-MCP-5.4.0-win-x64.zip) | Configure a compatible MCP client to launch the local stdio server. |
-| [Windows CLI ZIP](https://github.com/Antrakt92/mcp-server-excel/releases/download/v5.4.0/ExcelMcp-Antrakt-CLI-5.4.0-win-x64.zip) | The portable `excelcli` command line and its background service. |
+| `ExcelMcp-Antrakt-MCPB-…-win-x64.mcpb` | Install the local server as a desktop extension in Claude Desktop or another client that supports MCPB. |
+| `ExcelMcp-Antrakt-MCP-…-win-x64.zip` | Run the local stdio server from your MCP client. |
+| `ExcelMcp-Antrakt-CLI-…-win-x64.zip` | Run `excelcli.exe` directly from PowerShell or a coding agent. |
 
-Download **SHA256SUMS**, **RELEASE-MANIFEST.json** and **VERIFICATION-RESULTS.json** from the same release. The manifest identifies the source revision, upstream base, package hashes and packaging checks. The separate verification receipt records protocol, native Excel and CLI checks against the exact executable hashes. Match their source revision and executable hashes. GitHub also provides source ZIP and tar archives on the release page.
+Download [SHA256SUMS](https://github.com/Antrakt92/mcp-server-excel/releases/latest/download/SHA256SUMS) from the same release and check your package before extracting or installing it. The [release manifest](https://github.com/Antrakt92/mcp-server-excel/releases/latest/download/RELEASE-MANIFEST.json) and [verification results](https://github.com/Antrakt92/mcp-server-excel/releases/latest/download/VERIFICATION-RESULTS.json) identify the source revision, exact binaries, and checks performed on those binaries.
 
-<details>
-<summary>Download with PowerShell</summary>
-
-```powershell
-$release = 'https://github.com/Antrakt92/mcp-server-excel/releases/download/v5.4.0'
-Invoke-WebRequest "$release/ExcelMcp-Antrakt-MCP-5.4.0-win-x64.zip" -OutFile 'ExcelMcp-Antrakt-MCP-5.4.0-win-x64.zip'
-Invoke-WebRequest "$release/ExcelMcp-Antrakt-CLI-5.4.0-win-x64.zip" -OutFile 'ExcelMcp-Antrakt-CLI-5.4.0-win-x64.zip'
-Invoke-WebRequest "$release/SHA256SUMS" -OutFile 'SHA256SUMS'
-Invoke-WebRequest "$release/RELEASE-MANIFEST.json" -OutFile 'RELEASE-MANIFEST.json'
-Invoke-WebRequest "$release/VERIFICATION-RESULTS.json" -OutFile 'VERIFICATION-RESULTS.json'
-Get-FileHash .\ExcelMcp-Antrakt-*-5.4.0-win-x64.zip -Algorithm SHA256
-Get-FileHash -LiteralPath 'RELEASE-MANIFEST.json', 'VERIFICATION-RESULTS.json' -Algorithm SHA256
-```
-
-</details>
-
-Compare each hash with `SHA256SUMS` before extracting. Keep releases in separate folders when upgrading. See [recovery and verification](docs/fork/RECOVERY.md) for the full procedure.
+The npm, NuGet, and marketplace links in the [upstream README](README.upstream.md) install Stefan Broenner's distribution.
 
 ## Connect an MCP client
 
@@ -93,6 +77,12 @@ MCP and CLI provide the same underlying Excel capabilities through different int
 
 ## Try a read-only audit
 
+Connect your MCP client, choose a closed test workbook, and paste this prompt with its actual path:
+
+> Open `C:\Work\Example.xlsm` in a read-only Excel MCP session. List the worksheets, summarize what is on the first sheet, and close the session without saving.
+
+For the CLI, the script below lists the sheets and compares the workbook's SHA-256 before and after the audit.
+
 In PowerShell, run this from the extracted CLI folder. Point `$path` to a closed test copy of an XLSX or XLSM workbook.
 
 ```powershell
@@ -127,7 +117,7 @@ The output includes the sheet list and close result. In an MCP client, use `file
 
 ## Upgrading
 
-The portable release **5.4.0** is based on upstream **2.6.12**. See the [5.4.0 notes](docs/fork/CHANGELOG.md#540--2026-11-17) for the release contents.
+Use the [latest fork release](https://github.com/Antrakt92/mcp-server-excel/releases/latest) and check the [fork changelog](docs/fork/CHANGELOG.md) for what changed. Finish active workbook sessions before switching packages, then reconnect your MCP client or restart the CLI service. See [upgrade and recovery](docs/fork/RECOVERY.md).
 
 ## Migrate password calls from fork 3.6.0
 
