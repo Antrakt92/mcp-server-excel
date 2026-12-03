@@ -1,3 +1,36 @@
+const siteHeader = document.querySelector(".site-header");
+
+if (siteHeader && "ResizeObserver" in window) {
+  // Use the rendered height so anchors stay visible if the navigation wraps.
+  const syncScrollPadding = () => {
+    const height = Math.ceil(siteHeader.getBoundingClientRect().height);
+    document.documentElement.style.setProperty("--header-height", `${height}px`);
+    document.documentElement.classList.toggle("header-in-flow", height > window.innerHeight / 3);
+  };
+  syncScrollPadding();
+  new ResizeObserver(syncScrollPadding).observe(siteHeader);
+  window.addEventListener("resize", syncScrollPadding);
+}
+
+if (siteHeader) {
+  // Some engines treat focus behind a sticky header as already visible.
+  document.addEventListener("focusin", ({ target }) => {
+    if (siteHeader.contains(target) || target.matches(".skip")) {
+      return;
+    }
+    requestAnimationFrame(() => {
+      if (document.activeElement !== target || getComputedStyle(siteHeader).position !== "sticky") {
+        return;
+      }
+      const top = target.getBoundingClientRect().top;
+      const clearance = siteHeader.getBoundingClientRect().bottom + 8;
+      if (top < clearance) {
+        window.scrollBy(0, top - clearance);
+      }
+    });
+  });
+}
+
 const copy = document.getElementById("copy-prompt");
 const prompt = document.getElementById("first-prompt");
 const status = document.getElementById("copy-status");
