@@ -271,14 +271,15 @@ internal sealed class SessionListCommand : AsyncCommand
     internal static ResultJson ReadResponse(
         ServiceResponse response,
         ICliDaemonConnection connection,
-        string pipeName)
+        string pipeName,
+        JsonDocumentOptions documentOptions = default)
     {
         const string command = "session.list";
         if (response.Success && !string.IsNullOrWhiteSpace(response.Result))
         {
             try
             {
-                var result = JsonNode.Parse(response.Result) as JsonObject
+                var result = JsonNode.Parse(response.Result, documentOptions: documentOptions) as JsonObject
                     ?? throw new JsonException("Service returned an invalid session list response.");
                 result["daemonState"] = DaemonConnectionPolicy.RunningState;
                 return ResultJson.Read(result.ToJsonString(ServiceProtocol.JsonOptions), command);
@@ -316,7 +317,7 @@ internal sealed class SessionListCommand : AsyncCommand
         {
             daemonState = failureState.Name,
             running = failureState.Running
-        }, ServiceProtocol.JsonOptions), command, delivered: false,
+        }, ServiceProtocol.JsonOptions), command, documentOptions, delivered: false,
             message: response.ErrorMessage, category: response.ErrorCategory,
             sessionId: response.SessionId, exceptionType: response.ExceptionType, hresult: response.HResult,
             innerError: response.InnerError, partialState: response.PartialState);
@@ -356,7 +357,8 @@ internal sealed class SessionOperationResultCommand : AsyncCommand<SessionOperat
         ServiceResponse response,
         ICliDaemonConnection connection,
         string pipeName,
-        Guid operationId)
+        Guid operationId,
+        JsonDocumentOptions documentOptions = default)
     {
         if (!response.Success && connection.ResolveFailureState(pipeName, response).Name == DaemonConnectionPolicy.StoppedState)
         {
@@ -369,7 +371,7 @@ internal sealed class SessionOperationResultCommand : AsyncCommand<SessionOperat
             }, ServiceProtocol.JsonOptions), OperationReceipts.LookupCommand);
         }
 
-        return CliResultOutput.Read(response, OperationReceipts.LookupCommand);
+        return CliResultOutput.Read(response, OperationReceipts.LookupCommand, documentOptions);
     }
 
     internal sealed class Settings : CommandSettings

@@ -503,8 +503,7 @@ public sealed partial class DrawingCommands
                     if (!string.Equals(shape.Name, objectName, StringComparison.OrdinalIgnoreCase))
                         continue;
                     if (match is not null)
-                        throw new OperationFailureException(OperationFailureCategory.Conflict,
-                            $"Multiple drawing objects match '{objectName}'. Give them distinct names in Excel before selecting one by name.");
+                        throw AmbiguousDrawingName(objectName);
 
                     match = shape;
                     shape = null;
@@ -526,6 +525,10 @@ public sealed partial class DrawingCommands
             ComUtilities.Release(ref match);
         }
     }
+
+    private static OperationFailureException AmbiguousDrawingName(string name) =>
+        new(OperationFailureCategory.Conflict,
+            $"Multiple drawing objects match '{name}'. Give them distinct names in Excel before selecting one by name.");
 
     private static DrawingObjectInfo ReadDrawingObject(Excel.Shape shape, string sheetName, CancellationToken ct = default,
         bool drawingObjectsProtected = false)

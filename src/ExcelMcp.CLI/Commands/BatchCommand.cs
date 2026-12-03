@@ -301,16 +301,13 @@ internal sealed class BatchCommand : AsyncCommand<BatchCommand.Settings>
                 outcome = connection.ReadResponse(request, response, receiptLookups[i]);
             }
             // Duplicate JSON properties can throw ArgumentException when JsonObject first reads them.
-            catch (Exception ex) when (ex is JsonException or ArgumentException &&
-                (readOnlyServiceControl || ServiceRegistry.GetResultContract(command) is { ReadOnly: true }))
+            catch (Exception ex) when (ex is JsonException or ArgumentException)
             {
-                outcome = ResultJson.Read(null, command, delivered: false,
-                    message: (!response.Success ? response.ErrorMessage : null)
-                        ?? "The daemon returned an invalid response for this read operation.",
-                    category: (!response.Success ? response.ErrorCategory : null) ?? "InvalidResponse",
-                    sessionId: response.SessionId ?? request.SessionId,
-                    exceptionType: response.ExceptionType ?? ex.GetType().Name,
-                    hresult: response.HResult, innerError: response.InnerError);
+                var readOnly = readOnlyServiceControl || ServiceRegistry.GetResultContract(command) is { ReadOnly: true };
+                var message = readOnly
+                    ? "The daemon returned an invalid response for this read operation."
+                    : "The daemon returned an invalid response. Command completion could not be confirmed.";
+                outcome = response.ReadMalformedBatchResult(command, request.SessionId, ex, message, readOnly);
             }
             // Auto-capture sessionId from session.open/create/attach results
             if (outcome.Success && activeSession == null &&
@@ -378,10 +375,12 @@ internal sealed class BatchCommand : AsyncCommand<BatchCommand.Settings>
         internal ResultJson ReadResponse(ServiceRequest request, ServiceResponse response, Guid? lookupId) =>
             request.Command switch
             {
-                "session.list" => SessionListCommand.ReadResponse(response, runtime.DaemonConnection, _pipeName),
+                "session.list" => SessionListCommand.ReadResponse(
+                    response, runtime.DaemonConnection, _pipeName, ServiceProtocol.BatchResponseDocumentOptions),
                 OperationReceipts.LookupCommand when lookupId.HasValue =>
-                    SessionOperationResultCommand.ReadResponse(response, runtime.DaemonConnection, _pipeName, lookupId.Value),
-                _ => CliResultOutput.Read(response, request.Command)
+                    SessionOperationResultCommand.ReadResponse(
+                        response, runtime.DaemonConnection, _pipeName, lookupId.Value, ServiceProtocol.BatchResponseDocumentOptions),
+                _ => CliResultOutput.Read(response, request.Command, ServiceProtocol.BatchResponseDocumentOptions)
             };
 
         public void Dispose() => _client?.Dispose();

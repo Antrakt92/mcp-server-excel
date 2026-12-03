@@ -477,7 +477,10 @@ internal sealed partial class ExcelController : IDisposable
                     return response;
                 var published = _publishedSnapshots.GetValueOrDefault(worker.Registration.PipeName);
                 var live = worker.Snapshot;
-                if (response.SessionId is { } created && published is { } createdSnapshot
+                // A late reply can still carry the session ID after the close has settled.
+                // The worker may also retain its old row if close status publication failed.
+                if (response.SessionId is { } created && !_closedSessions.ContainsKey(created)
+                    && published is { } createdSnapshot
                     && createdSnapshot.Sessions.Any(session => session.SessionId == created))
                 {
                     if (response.Success && request.Command == "session.attach"
@@ -490,7 +493,7 @@ internal sealed partial class ExcelController : IDisposable
                             RecordPath(worker, path, created);
                     _sessions[created] = worker;
                 }
-                if (response.Success && request.SessionId is { } reconciled
+                if (response.Success && request.SessionId is { } reconciled && !_closedSessions.ContainsKey(reconciled)
                     && worker.StatusError is null && live is { StatusError: null } && !HasPendingWork(live)
                     && published is { StatusError: null } settledSnapshot
                     && settledSnapshot.Revision == live.Revision
@@ -507,7 +510,7 @@ internal sealed partial class ExcelController : IDisposable
                 if (response.Success && request.Command == "session.close" && request.SessionId is { } closed)
                 {
                     foreach (var path in _paths.Where(path => path.Value.SessionId == closed))
-                        _paths.TryRemove(path.Key, out _);
+                        _paths.TryRemove(path);
                     _sessions.TryRemove(closed, out _);
                 }
                 if (worker.StatusError is null && worker.Snapshot is { StatusError: null } snapshot

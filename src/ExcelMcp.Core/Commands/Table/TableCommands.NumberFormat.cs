@@ -74,7 +74,7 @@ public partial class TableCommands
                 table = FindTable(ctx.Book, tableName);
 
                 // Find the column
-                column = FindColumn(table, columnName);
+                column = FindColumn(table, columnName, ct);
                 if (column == null)
                 {
                     throw new InvalidOperationException($"Column '{columnName}' not found in table '{tableName}'");
@@ -121,7 +121,7 @@ public partial class TableCommands
                 table = FindTable(ctx.Book, tableName);
 
                 // Find the column
-                column = FindColumn(table, columnName);
+                column = FindColumn(table, columnName, ct);
                 if (column == null)
                 {
                     throw new InvalidOperationException($"Column '{columnName}' not found in table '{tableName}'");
@@ -155,7 +155,7 @@ public partial class TableCommands
     /// <summary>
     /// Finds a column in a table by name
     /// </summary>
-    private static Excel.ListColumn? FindColumn(Excel.ListObject table, string columnName)
+    private static Excel.ListColumn? FindColumn(Excel.ListObject table, string columnName, CancellationToken cancellationToken)
     {
         Excel.ListColumns? columns = null;
         try
@@ -165,6 +165,7 @@ public partial class TableCommands
 
             for (int i = 1; i <= count; i++)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 Excel.ListColumn? col = null;
                 try
                 {

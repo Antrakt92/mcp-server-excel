@@ -61,6 +61,23 @@ public sealed class ResultJson
         string? hresult = null,
         string? innerError = null,
         string? partialState = null,
+        ResultContract? contract = null) =>
+        Read(json, command, default(JsonDocumentOptions), delivered, message, category, sessionId,
+            exceptionType, hresult, innerError, partialState, contract);
+
+    /// <summary>Reads an operation result and its partial state with the supplied JSON parsing options.</summary>
+    public static ResultJson Read(
+        string? json,
+        string command,
+        JsonDocumentOptions documentOptions,
+        bool delivered = true,
+        string? message = null,
+        string? category = null,
+        string? sessionId = null,
+        string? exceptionType = null,
+        string? hresult = null,
+        string? innerError = null,
+        string? partialState = null,
         ResultContract? contract = null)
     {
         bool fileTest = command.Equals("session.test", StringComparison.OrdinalIgnoreCase);
@@ -69,8 +86,10 @@ public sealed class ResultJson
         JsonNode? data;
         try
         {
-            data = json is null ? null : JsonNode.Parse(json,
-                documentOptions: fileTest ? new JsonDocumentOptions { AllowDuplicateProperties = false } : default);
+            var resultOptions = documentOptions;
+            if (fileTest)
+                resultOptions.AllowDuplicateProperties = false;
+            data = json is null ? null : JsonNode.Parse(json, documentOptions: resultOptions);
         }
         catch (JsonException) when (fileTest)
         {
@@ -104,7 +123,7 @@ public sealed class ResultJson
             HasData = json is not null && !missingReadResult,
             Warnings = ReadWarnings(root),
             PartialState = partialState is not null
-                ? JsonNode.Parse(partialState)
+                ? JsonNode.Parse(partialState, documentOptions: documentOptions)
                 : root?["partialState"]?.DeepClone()
         };
         if (failed)

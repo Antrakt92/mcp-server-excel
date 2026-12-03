@@ -44,10 +44,10 @@ public static class ExcelToolsBase
         return ReadServiceResponse(response, command);
     }
 
-    internal static ResultJson ReadServiceResponse(ServiceResponse response, string command)
+    internal static ResultJson ReadServiceResponse(ServiceResponse response, string command, JsonDocumentOptions documentOptions = default)
     {
         var contract = ServiceRegistry.GetResultContract(command);
-        return ResultJson.Read(response.Result, command, response.Success, response.ErrorMessage,
+        return ResultJson.Read(response.Result, command, documentOptions, response.Success, response.ErrorMessage,
             response.ErrorCategory, response.SessionId, response.ExceptionType, response.HResult,
             response.InnerError, response.PartialState, contract);
     }

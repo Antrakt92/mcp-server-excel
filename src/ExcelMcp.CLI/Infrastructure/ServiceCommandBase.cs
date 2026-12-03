@@ -187,18 +187,16 @@ internal abstract class ServiceCommandBase<TSettings> : AsyncCommand<TSettings>
     private static int WriteOutputToFile(ResultJson outcome, JsonObject? originalData,
         string command, long durationMs, string outputPath, OutputPathGuard? outputGuard)
     {
+        ResultJson output;
         try
         {
-            // A dangling link may have gained a target when the operation published an artifact.
-            outputGuard?.Validate();
             var destination = outputGuard?.OutputPath ?? outputPath;
+            byte[]? imageBytes = null;
             Dictionary<string, object?> metadata;
             var base64Data = originalData?["imageBase64"]?.GetValue<string>();
             if (base64Data != null)
             {
-                var imageBytes = Convert.FromBase64String(base64Data);
-                File.WriteAllBytes(destination, imageBytes);
-                // Write metadata (without the large base64 payload) to stdout
+                imageBytes = Convert.FromBase64String(base64Data);
                 using var doc = JsonDocument.Parse(originalData!.ToJsonString());
                 metadata = new Dictionary<string, object?>
                 {
@@ -215,7 +213,6 @@ internal abstract class ServiceCommandBase<TSettings> : AsyncCommand<TSettings>
             }
             else
             {
-                File.WriteAllText(destination, outcome.ToCliJson(command, durationMs));
                 metadata = new Dictionary<string, object?>
                 {
                     ["success"] = true,
@@ -224,8 +221,15 @@ internal abstract class ServiceCommandBase<TSettings> : AsyncCommand<TSettings>
             }
             metadata["warnings"] = outcome.Warnings;
             metadata["partialState"] = outcome.PartialState;
-            return CliResultOutput.Write(ResultJson.Read(
-                JsonSerializer.Serialize(metadata, ServiceProtocol.JsonOptions), command), command, durationMs);
+            output = ResultJson.Read(JsonSerializer.Serialize(metadata, ServiceProtocol.JsonOptions), command);
+
+            // Validate the result before touching the destination. A dangling link may
+            // also have gained a target when the operation published an artifact.
+            outputGuard?.Validate();
+            if (imageBytes is not null)
+                File.WriteAllBytes(destination, imageBytes);
+            else
+                File.WriteAllText(destination, outcome.ToCliJson(command, durationMs));
         }
         catch (Exception ex)
         {
@@ -238,5 +242,7 @@ internal abstract class ServiceCommandBase<TSettings> : AsyncCommand<TSettings>
                     operationPartialState = outcome.PartialState
                 }, ServiceProtocol.JsonOptions)), command, durationMs);
         }
+
+        return CliResultOutput.Write(output, command, durationMs);
     }
 }
