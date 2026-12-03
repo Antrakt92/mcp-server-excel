@@ -77,7 +77,7 @@ MCP and CLI provide the same underlying Excel capabilities through different int
 
 ## Try a read-only audit
 
-[Download the 34-second demo (MP4)](docs/fork/landing/audit-demo.mp4) · [See the run results](docs/fork/landing/demo-receipt.json)
+[Watch the demo and see setup instructions](https://excelmcp-antrakt.vercel.app/#demo) · [Download the 34-second demo (MP4)](docs/fork/landing/audit-demo.mp4) · [See the run results](docs/fork/landing/demo-receipt.json)
 
 Connect your MCP client, choose a closed test workbook, and paste this prompt with its actual path:
 
