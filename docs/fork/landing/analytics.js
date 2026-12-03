@@ -16,6 +16,7 @@ function setupAnalytics() {
   const demo = document.getElementById("audit-demo");
   const disableFlag = `ga-disable-${measurementId}`;
   let active = false;
+  let pageOnlyGrant = false;
   let demoStarted = false;
   let demoFinished = false;
 
@@ -107,15 +108,21 @@ function setupAnalytics() {
     if (restoreFocus) {
       settings.focus();
     }
+    const storedChoice = readPreference();
+    pageOnlyGrant = choice === "allow" && storedChoice === null;
     if (choice === "allow") {
       enableAnalytics();
     } else {
-      disableAnalytics(readPreference() === "decline");
+      disableAnalytics(storedChoice === "decline");
     }
   }
 
   function checkWithdrawal() {
-    if (active && !window[disableFlag] && readPreference() === "decline") {
+    if (!active || window[disableFlag]) {
+      return;
+    }
+    const choice = readPreference();
+    if (choice !== "allow" && !(choice === null && pageOnlyGrant)) {
       disableAnalytics();
     }
   }
@@ -148,6 +155,7 @@ function setupAnalytics() {
       return;
     }
     const choice = readPreference();
+    pageOnlyGrant = false;
     panel.hidden = choice !== null;
     if (choice === "allow") {
       enableAnalytics();
