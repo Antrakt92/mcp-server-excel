@@ -188,8 +188,10 @@ button { font: inherit; font-weight: 690; cursor: pointer; }
 .analytics-panel p { margin: .55rem 0; color: var(--muted); font-size: .9rem; }
 .analytics-actions { display: flex; flex-wrap: wrap; gap: .55rem; margin-top: .9rem; }
 .analytics-actions button {
-  flex: 1 1 9rem;
+  flex: 1 1 7rem;
+  min-width: 0;
   justify-content: center;
+  padding-inline: .5rem;
   font-size: .9rem;
   background: var(--surface);
   color: var(--text);
