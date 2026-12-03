@@ -1,6 +1,6 @@
 # MCP Configuration Examples
 
-This directory contains ready-to-use MCP configuration files for various AI coding assistants.
+These configuration files install the upstream ExcelMcp npm package. For the Antrakt fork, use the [Windows release and local stdio setup](../../README.md#connect-an-mcp-client).
 
 ## Quick Setup Guide
 
