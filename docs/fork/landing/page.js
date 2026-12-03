@@ -8,6 +8,7 @@ if (navigator.clipboard?.writeText) {
     try {
       await navigator.clipboard.writeText(prompt.textContent.trim());
       status.textContent = "Copied.";
+      window.dispatchEvent(new Event("prompt-copied"));
     } catch {
       status.textContent = "Select the prompt to copy it.";
     }
