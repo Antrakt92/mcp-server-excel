@@ -17,6 +17,7 @@ public sealed partial class ExcelControllerTests
     [InlineData("failed-teardown")]
     [InlineData("snapshot-only")]
     [InlineData("release-only")]
+    [InlineData("late-busy")]
     public async Task Controller_CloseReplayRequiresExplicitSaveReceipt(string scenario)
     {
         const string sessionId = "closed-with-or-without-evidence";
@@ -33,6 +34,7 @@ public sealed partial class ExcelControllerTests
                 current, generation, WorkerRegistry.Build, Excel: null);
             var saveConfirmed = scenario is "saved" or "saved-with-recording-error";
             var recordingFailed = scenario == "saved-with-recording-error";
+            var lateBusy = scenario == "late-busy";
             var response = scenario switch
             {
                 "saved" or "saved-with-recording-error" => new ServiceResponse { Success = true, Result = """{"saved":true}""" },
@@ -65,12 +67,13 @@ public sealed partial class ExcelControllerTests
                 OwnershipKeys = new Dictionary<string, IReadOnlyList<string>> { [sessionId] = [filePath] },
                 Revision = 1
             };
-            var target = new CloseReceiptWorker(response, recordingFailed
+            var target = new CloseReceiptWorker(response, recordingFailed || lateBusy
                 ? active with { StatusError = "Worker close publication failed.", Revision = 2 }
-                : settled);
+                : settled, lateBusy ? active : null);
             using var host = new DaemonHost(registration.PipeName,
                 pipe => new JsonRpc(pipe, pipe, target), maximumConnections: 8);
             var run = host.RunAsync(registration.PipeName);
+            Task<ServiceResponse>? lateRead = null;
             try
             {
                 var worker = new ExcelWorkerClient(registration, current, generation);
@@ -94,6 +97,16 @@ public sealed partial class ExcelControllerTests
                 }
                 else
                 {
+                    if (lateBusy)
+                    {
+                        lateRead = controller.ProcessAsync(new ServiceRequest
+                        {
+                            Command = "range.get-values",
+                            SessionId = sessionId,
+                            Args = """{"sheetName":"Sheet1","rangeAddress":"A1"}"""
+                        });
+                        await target.ReadArrived.WaitAsync(TimeSpan.FromSeconds(4));
+                    }
                     var first = await controller.ProcessAsync(new ServiceRequest
                     {
                         Command = "session.close",
@@ -101,6 +114,23 @@ public sealed partial class ExcelControllerTests
                         Args = scenario == "no-save" ? """{"save":false}""" : """{"save":true}"""
                     });
                     Assert.Equal(response.Success, first.Success);
+                    if (lateRead is not null)
+                    {
+                        Assert.True(first.Success, first.ErrorMessage);
+                        Assert.DoesNotContain(sessionId, sessions.Keys);
+                        Assert.Empty(paths.Cast<object>());
+                        target.ReleaseLateRead();
+                        var busy = await lateRead.WaitAsync(TimeSpan.FromSeconds(4));
+                        Assert.False(busy.Success);
+                        Assert.Equal("Busy", busy.ErrorCategory);
+                        Assert.DoesNotContain(sessionId, sessions.Keys);
+                        Assert.Empty(paths.Cast<object>());
+                        var list = await controller.ProcessAsync(new ServiceRequest { Command = "session.list" });
+                        Assert.False(list.Success);
+                        Assert.Equal("ServiceUnavailable", list.ErrorCategory);
+                        using var partialList = JsonDocument.Parse(list.PartialState!);
+                        Assert.Empty(partialList.RootElement.GetProperty("sessions").EnumerateArray());
+                    }
                     if (recordingFailed)
                     {
                         Assert.Equal("ServiceUnavailable", first.ErrorCategory);
@@ -131,7 +161,7 @@ public sealed partial class ExcelControllerTests
                 }
                 else
                     Assert.Equal("SessionUnavailable", replay.ErrorCategory);
-                Assert.Equal(scenario is "snapshot-only" or "release-only" ? 0 : 1, target.Calls);
+                Assert.Equal(scenario is "snapshot-only" or "release-only" ? 0 : lateBusy ? 2 : 1, target.Calls);
                 Assert.True((await controller.ProcessAsync(new ServiceRequest
                 {
                     Command = "session.close",
@@ -140,6 +170,9 @@ public sealed partial class ExcelControllerTests
             }
             finally
             {
+                target.ReleaseLateRead();
+                if (lateRead is not null)
+                    await lateRead.WaitAsync(TimeSpan.FromSeconds(4));
                 await controller.ShutdownAsync();
                 host.RequestShutdown();
                 await run.WaitAsync(TimeSpan.FromSeconds(4));
@@ -230,15 +263,27 @@ public sealed partial class ExcelControllerTests
         }
     }
 
-    private sealed class CloseReceiptWorker(ServiceResponse response, WorkerSnapshot snapshot) : IExcelWorkerRpc
+    private sealed class CloseReceiptWorker(ServiceResponse response, WorkerSnapshot snapshot,
+        WorkerSnapshot? staleReadSnapshot = null) : IExcelWorkerRpc
     {
+        private readonly TaskCompletionSource _readArrived = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource _releaseRead = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal Task ReadArrived => _readArrived.Task;
+        internal void ReleaseLateRead() => _releaseRead.TrySetResult();
         internal int Calls { get; private set; }
         internal int ReleaseCalls { get; private set; }
 
-        public Task<WorkerExecution> ExecuteAsync(WorkerCall call, CancellationToken cancellationToken = default)
+        public async Task<WorkerExecution> ExecuteAsync(WorkerCall call, CancellationToken cancellationToken = default)
         {
             Calls++;
-            return Task.FromResult(new WorkerExecution(response, Accepted: true, snapshot));
+            if (staleReadSnapshot is not null && call.Request.Command == "range.get-values")
+            {
+                _readArrived.TrySetResult();
+                await _releaseRead.Task.WaitAsync(cancellationToken);
+                return new WorkerExecution(ExcelWorkerHost.Failure(call.Request, "Busy", "A close is in progress."),
+                    Accepted: false, staleReadSnapshot);
+            }
+            return new WorkerExecution(response, Accepted: true, snapshot);
         }
 
         public Task<WorkerSnapshot> ClaimAsync(WorkerClaim claim, CancellationToken cancellationToken = default) =>
