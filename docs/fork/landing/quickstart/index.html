@@ -103,6 +103,15 @@
         <h2 id="connection-heading">2. Check the connection</h2>
         <p>In an MCP client, confirm the Excel tools appear and ask the assistant to run <code>file_read</code> with <code>action: list</code>. For the CLI, run <code>.\excelcli.exe session list</code>. An empty list is normal before opening your first workbook.</p>
       </div>
+      <details class="quickstart-details">
+        <summary>Set up VS Code with Copilot</summary>
+        <ol>
+          <li>Extract the MCP ZIP on your Windows computer and open a local folder in VS Code. In Chat, select Copilot.</li>
+          <li>Run <strong>MCP: Add Server</strong> in the Command Palette, choose <strong>Command (stdio)</strong> and enter the full path to <code>Sbroenne.ExcelMcp.McpServer.exe</code>.</li>
+          <li>Name it <code>excel-antrakt</code>, choose <strong>Global</strong>, then <strong>Copilot Global</strong> when offered. Review the trust prompt and run the connection check above.</li>
+        </ol>
+        <p><a href="https://code.visualstudio.com/docs/agent-customization/mcp-servers#add-a-server-by-url-or-command">VS Code's MCP setup instructions <span aria-hidden="true">↗</span></a></p>
+      </details>
       <div class="link-row setup-links">
         <a href="https://github.com/Antrakt92/mcp-server-excel/blob/main/docs/fork/RECOVERY.md">Connection and upgrade help <span aria-hidden="true">↗</span></a>
       </div>
@@ -111,15 +120,19 @@
     <section class="frame section" id="first-audit" aria-labelledby="first-audit-heading">
       <div class="section-title">
         <h2 id="first-audit-heading">3. Try a read-only audit</h2>
-        <p>Replace the example path with a closed test copy of your own workbook. Paste the prompt into an MCP-connected assistant.</p>
+        <p>Download the sample workbook and leave it closed. Replace the example path in the prompt with the full path to your copy, then paste it into your MCP-connected assistant.</p>
+      </div>
+      <div class="actions setup-links">
+        <a class="secondary" href="ExcelMcp-Sample-Sales.xlsx" download>Download the sample workbook</a>
       </div>
       <div class="prompt">
-        <p id="first-prompt">Open C:\Work\Example.xlsm in a read-only Excel MCP session. List the worksheets, summarize the first sheet, and close without saving.</p>
+        <p id="first-prompt">Use Excel MCP to open C:\Work\ExcelMcp-Sample-Sales.xlsx in a read-only session. List the worksheets, read Sales!B6:D9, and report total units, total revenue and the region with the highest revenue. Close the session without saving.</p>
         <button id="copy-prompt" type="button" hidden>Copy prompt</button>
         <span id="copy-status" role="status"></span>
       </div>
+      <p>Expected result for the sample workbook is <strong>10 units</strong> and <strong>$350 in revenue</strong>, with <strong>West</strong> highest at <strong>$150</strong>.</p>
       <div class="link-row setup-links">
-        <a href="https://github.com/Antrakt92/mcp-server-excel#try-a-read-only-audit">Run the same audit from PowerShell <span aria-hidden="true">↗</span></a>
+        <a href="https://github.com/Antrakt92/mcp-server-excel#try-a-read-only-audit">PowerShell audit and file hash check <span aria-hidden="true">↗</span></a>
         <a href="/demo/#demo-transcript">See the demo and transcript</a>
       </div>
     </section>

@@ -17,6 +17,7 @@ Requires Windows x64, desktop Excel 2016 or later, and an interactive Windows se
 
 - [Capability overview](https://excelmcp-antrakt.vercel.app/#capabilities)
 - [Read-only audit example](https://github.com/Antrakt92/mcp-server-excel#try-a-read-only-audit)
+- [Sample workbook and expected results](https://excelmcp-antrakt.vercel.app/quickstart/#first-audit)
 - [Agent workflows](https://github.com/Antrakt92/mcp-server-excel/blob/main/docs/fork/AGENT-WORKFLOWS.md)
 - [Tool catalogue](https://github.com/Antrakt92/mcp-server-excel/blob/main/FEATURES.md)
 - [Demo transcript](https://excelmcp-antrakt.vercel.app/demo/#demo-transcript)
