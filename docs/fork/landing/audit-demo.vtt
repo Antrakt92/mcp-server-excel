@@ -1,29 +1,33 @@
 WEBVTT
 
-00:00:00.000 --> 00:00:04.000
-Animated walkthrough of a test XLSM.
-Desktop Excel with MCP 5.13.0.
+00:00:00.000 --> 00:00:05.000
+Excel MCP connects your assistant
+to Microsoft Excel on Windows.
 
-00:00:04.000 --> 00:00:08.000
-The workbook opened read-only.
-Excel MCP refused the write.
+00:00:05.000 --> 00:00:09.000
+The workbook was opened read-only.
+Excel MCP refused a write.
 
-00:00:08.000 --> 00:00:12.000
+00:00:09.000 --> 00:00:13.000
 After closing the audit session,
-the saved workbook hash matched.
+the saved workbook's SHA-256 matched.
 
-00:00:12.000 --> 00:00:16.000
-The VBA edit used the source hash
-read directly from Excel.
+00:00:13.000 --> 00:00:17.000
+The edit used the VBA module's
+last-read source hash.
 
-00:00:16.000 --> 00:00:20.000
-Reading AuditDemo again confirmed
+00:00:17.000 --> 00:00:21.000
+Reading the module back confirmed
 the change from Draft to Reviewed.
 
-00:00:20.000 --> 00:00:25.000
-Two saved entries changed:
-docProps/core.xml and xl/vbaProject.bin.
+00:00:21.000 --> 00:00:25.000
+The saved VBA project changed,
+as expected.
 
-00:00:25.000 --> 00:00:29.000
-The allowlist covered VBA only.
-The changes did not match it.
+00:00:25.000 --> 00:00:30.000
+Excel also changed document properties.
+That part was outside the allowlist.
+
+00:00:30.000 --> 00:00:35.000
+Try a read-only audit on a test workbook.
+Use the Windows quick start.
