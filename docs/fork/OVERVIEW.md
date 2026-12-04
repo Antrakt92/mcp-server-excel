@@ -80,7 +80,7 @@ Each release includes `SHA256SUMS`, `RELEASE-MANIFEST.json` and `VERIFICATION-RE
 
 Use the SDK in `global.json` and PowerShell 7.4 or later. Follow [scripts/AGENTS.md](../../scripts/AGENTS.md), [testing guidance](../../tests/AGENTS.md) and the repository build instructions. The fork packaging entry point is [scripts/Build-ForkRelease.ps1](../../scripts/Build-ForkRelease.ps1); inspect its help for current parameters.
 
-Fork standalone releases use that local builder with explicit version metadata, followed by authenticated GitHub CLI publication. Submit the generated `server.json` to the MCP Registry only after downloading and checking the public bundle. The fork uses the `io.github.Antrakt92/mcp-server-excel` namespace. The inherited upstream Actions publication routes remain disabled on this fork.
+Fork standalone releases use that local builder with explicit version metadata, followed by authenticated GitHub CLI publication. After the stable GitHub release is public, start [Publish fork to MCP Registry](https://github.com/Antrakt92/mcp-server-excel/actions/workflows/publish-fork-mcp-registry.yml) on `main` using its exact tag. It checks the public manifest and bundle, authenticates with GitHub Actions OIDC and confirms the active listing in the `io.github.Antrakt92/mcp-server-excel` namespace. The inherited upstream Actions publication routes remain disabled on this fork.
 
 Verification must distinguish compilation and tests without Excel, actual stdio/process lifetime checks, and tests using desktop Excel. Passing protocol tests does not prove workbook behavior, native dialogs, rendering or numerical correctness. A release manifest records what was actually checked and any omitted checks; older receipts do not replace new validation.
 
