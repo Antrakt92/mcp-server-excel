@@ -9,10 +9,10 @@
     <video:video>
       <video:thumbnail_loc>https://excelmcp-antrakt.vercel.app/demo-poster.png</video:thumbnail_loc>
       <video:title>Excel workbook audit with Excel MCP</video:title>
-      <video:description>A 29-second walkthrough in desktop Excel showing a refused write in read-only mode, a guarded VBA edit, and a comparison of the saved XLSM files.</video:description>
+      <video:description>A 35-second Excel MCP demo showing a refused write in read-only mode, a guarded VBA edit, and a comparison of the saved XLSM files.</video:description>
       <video:content_loc>https://excelmcp-antrakt.vercel.app/audit-demo.mp4</video:content_loc>
-      <video:duration>29</video:duration>
-      <video:publication_date>2026-12-03</video:publication_date>
+      <video:duration>35</video:duration>
+      <video:publication_date>2026-12-04</video:publication_date>
     </video:video>
   </url>
   <url>
