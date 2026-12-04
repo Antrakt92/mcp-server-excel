@@ -171,7 +171,7 @@ function Get-ValidationPlan {
             '^scripts/Publish-GitHubRelease\.ps1$' {
                 Add-Filter Tooling Packaging 'FullyQualifiedName~Sbroenne.ExcelMcp.Packaging.Tests.ReleaseMetadataScriptTests.GitHubRelease_'; break
             }
-            '^(scripts/(Build-NpmPackages|Test-NpmPackages|Build-ReleasePackages|Build-Changelog|Format-ReleaseNotes|Update-(ReleaseVersion|McpRegistry)Metadata|Resolve-McpRegistryRelease|Test-McpRegistryPublication)\.ps1$|\.github/workflows/(release|publish-mcp-registry)\.yml$|package(-lock)?\.json$|\.npmrc$)' {
+            '^(scripts/(Build-NpmPackages|Test-NpmPackages|Build-ReleasePackages|Build-Changelog|Format-ReleaseNotes|Update-(ReleaseVersion|McpRegistry)Metadata|Resolve-McpRegistryRelease|Test-McpRegistryPublication|Publish-ForkMcpRegistry)\.ps1$|\.github/workflows/(release|publish-mcp-registry|publish-fork-mcp-registry)\.yml$|package(-lock)?\.json$|\.npmrc$)' {
                 Add-Owner Packaging; break
             }
             '^src/ExcelMcp\.Core/Commands/([^/]+)/' {
