@@ -266,6 +266,47 @@ public sealed class WorkbookPackageComparisonTests : IDisposable
     }
 
     [Theory]
+    [InlineData(".xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml")]
+    [InlineData(".xlsm", "application/vnd.ms-excel.sheet.macroEnabled.main+xml")]
+    public void Compare_ResolvesWorkbookContentTypeFromItsPartExtension(string extension, string workbookType)
+    {
+        string before = Workbook(extension);
+        string types = $"""
+            <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+              <Default Extension="XML" ContentType="{workbookType}"/>
+            </Types>
+            """;
+        string after = Archive(extension, CompressionLevel.Optimal,
+            [("[Content_Types].xml", types), ("_rels/.rels", Relationships), ("xl/workbook.xml", "<workbook/>")]);
+
+        var result = WorkbookPackageComparison.Compare(before, after, ["[Content_Types].xml"], default);
+
+        Assert.True(result.MatchesAllowlist);
+        var change = Assert.Single(result.Changes);
+        Assert.Equal("[Content_Types].xml", change.PartName);
+        Assert.Equal(Hash(types), change.AfterSha256);
+    }
+
+    [Theory]
+    [InlineData("<Override PartName=\"/xl/workbook.xml\" ContentType=\"application/xml\"/>")]
+    [InlineData("<Default Extension=\"XML\" ContentType=\"application/xml\"/>")]
+    public void Compare_DoesNotUseDefaultToHideWrongOverrideOrAmbiguousDefault(string extraDeclaration)
+    {
+        string before = Workbook(".xlsx");
+        string types = $"""
+            <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+              <Default Extension="xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
+              {extraDeclaration}
+            </Types>
+            """;
+        string after = Archive(".xlsx", CompressionLevel.Optimal,
+            [("[Content_Types].xml", types), ("_rels/.rels", Relationships), ("xl/workbook.xml", "<workbook/>")]);
+
+        Assert.Contains("content type", Assert.Throws<InvalidDataException>(() =>
+            WorkbookPackageComparison.Compare(before, after, null, default)).Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Theory]
     [InlineData("//xl/workbook.xml")]
     [InlineData("/[Content_Types].xml")]
     [InlineData("/_rels/.rels")]
