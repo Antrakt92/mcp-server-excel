@@ -23,7 +23,11 @@ contracts and generated adapters define how operations are extended.
    [isolated importer setup](fork/BUILD.md) before restoring or building. Do not
    change global Office security settings to make tests pass.
 
-2. **Clone and build the fork**:
+2. **Clone and build your working copy**:
+   If you are contributing from outside the repository, fork
+   `Antrakt92/mcp-server-excel` and use the clone URL of your own fork.
+   The command below uses the maintained repository URL.
+
    ```powershell
    git clone --branch main https://github.com/Antrakt92/mcp-server-excel.git
    cd mcp-server-excel
@@ -59,8 +63,10 @@ Target this fork's `main` branch. A maintainer chooses an enabled merge method a
    affected process checks locally when changing their boundary and selected
    Excel checks on a desktop with Excel. The hook never installs packages.
    Never bypass it with `--no-verify`.
-4. **Push branch**: `git push origin codex/your-feature`
-5. **Create PR**: Use GitHub's PR template
+4. **Push your branch**: `git push origin codex/your-feature`. For an external
+   contributor, `origin` should point to your own fork.
+5. **Create PR**: Set the base repository to `Antrakt92/mcp-server-excel` and
+   the base branch to `main`. Use GitHub's PR template.
 6. **Address review**: Investigate human and automated comments, fix verified defects, and explain why an incorrect or inapplicable suggestion was not applied. Do not make unrelated style changes simply because a bot suggested them.
 7. **Merge**: After the required review and verification, with maintainer authorization
    - Verify the resulting commit accurately describes the changes

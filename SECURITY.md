@@ -7,24 +7,22 @@ Upstream ExcelMcp is maintained separately by
 
 ## Supported releases and reporting
 
-Use the latest stable [fork release](https://github.com/Antrakt92/mcp-server-excel/releases).
-Older packages remain available for rollback and reproducibility; this fork does
-not maintain parallel security-fix branches for them. Fork portable MCP and CLI
-packages are separate from upstream npm, NuGet, marketplace and registry
-releases. Identify the repository, exact version and package used in a report.
+**[Report a suspected vulnerability privately on GitHub](https://github.com/Antrakt92/mcp-server-excel/security/advisories/new).**
+Sign in to GitHub to open the form. Use the private advisory discussion for
+follow-up and disclosure coordination. Keep report details and diagnostic
+attachments out of public issues and pull requests. If the form is unavailable,
+ask for a private reporting channel without including details of the issue.
 
-Report suspected vulnerabilities privately through
-[the fork's vulnerability reporting form](https://github.com/Antrakt92/mcp-server-excel/security/advisories/new).
-Do not put confidential reports in public issues, pull requests, profile comments
-or diagnostic attachments. GitHub does not provide a general private direct
-message channel. If the private form is unavailable, do not substitute a public
-issue containing exploit details or private data.
+Security fixes are delivered through the [latest stable fork release](https://github.com/Antrakt92/mcp-server-excel/releases/latest).
+Older packages are available for rollback and reproducibility. Security fixes
+are developed on the current line. The portable fork packages and upstream
+distributions are maintained separately.
 
-Include the affected version, entry point, minimal synthetic reproduction,
-expected boundary, observed impact and any relevant sanitized diagnostics.
-Exclude credentials, connection strings, customer workbooks and personal data.
-Use the private advisory discussion to coordinate disclosure. There is no
-promised response or remediation deadline.
+Include the distribution, affected version, entry point, synthetic reproduction,
+expected boundary, observed impact and sanitized diagnostics. Exclude credentials,
+connection strings, customer workbooks and personal data. For installation, Excel
+or CLI bugs without a security impact, use the [ordinary issue templates](https://github.com/Antrakt92/mcp-server-excel/issues/new/choose).
+There is no promised response or remediation deadline.
 
 ## System and trust boundaries
 
@@ -35,9 +33,9 @@ Windows permissions, the chosen MCP client and the AI assistant are part of the
 operating environment.
 
 The product runs with the current user's permissions. It is not a filesystem
-sandbox or a boundary against other software already running as that user. Absolute-path normalization and physical workbook identity
-tracking do not restrict access to an approved directory. There is no documented
-global 1 GB workbook size limit. Creating new workbooks is restricted to `.xlsx`
+sandbox or a boundary against other software already running as that user. Absolute-path
+normalization and physical workbook identity tracking do not restrict access to an
+approved directory. Creating new workbooks is restricted to `.xlsx`
 and `.xlsm`; opening existing workbooks delegates format support to Excel.
 
 Treat workbook contents, formulas, VBA and Power Query code, external connections
