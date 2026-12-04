@@ -21,6 +21,8 @@ public partial class ChartCommands
     {
         ValidateSeriesIndex(seriesIndex);
         if (!Enum.IsDefined(chartType)) throw new ArgumentOutOfRangeException(nameof(chartType));
+        if (chartType == ChartType.ColumnLineCombo)
+            throw new ArgumentException("ColumnLineCombo is a whole-chart type. Use set-chart-type or choose an individual series type.", nameof(chartType));
         return batch.Execute((ctx, ct) =>
         {
             var findResult = FindChart(ctx.Book, chartName);

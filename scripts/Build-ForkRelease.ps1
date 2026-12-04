@@ -30,7 +30,9 @@ if ([string]::IsNullOrWhiteSpace($Version)) { throw 'Pass -Version explicitly wi
 $root = [IO.Path]::GetFullPath((Split-Path $PSScriptRoot -Parent))
 if (-not $IsWindows) { throw 'Portable fork builds require Windows.' }
 $Version = Get-PackageVersion $Version
-if ($Version -cnotmatch '^\d+\.\d+\.\d+$') { throw 'Fork release version must be a stable three-part numeric version.' }
+if ($Version -cnotmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$') {
+    throw 'Fork release version must be a stable three-part numeric version without leading zeros.'
+}
 $assemblyVersion = "$Version.0"
 $null = [Version]::Parse($assemblyVersion)
 if (-not $OutputDirectory) { $OutputDirectory = "artifacts/fork/$Version" }

@@ -8,6 +8,61 @@ namespace Sbroenne.ExcelMcp.Service.Tests;
 
 public sealed partial class PersistentServiceChartFormattingTests
 {
+    [Theory]
+    [InlineData(ChartType.Sunburst)]
+    [InlineData(ChartType.Treemap)]
+    public void ReadHierarchicalChart_ReportsUnavailableDataAndKeepsChartIdentity(ChartType type)
+    {
+        var batch = _fixture.BatchToken;
+        RequireSuccess(_commands.SetValues(batch, _sheetName, "E1:G4",
+            [["Group", "Item", "Value"], ["A", "A1", 3], ["A", "A2", 7], ["B", "B1", 5]]));
+        var created = _chartCommands.CreateFromRange(batch, _sheetName, "E1:G4", type,
+            chartName: $"Hierarchy_{Guid.NewGuid():N}");
+        RequireSuccess(created);
+
+        var listed = _chartCommands.List(batch);
+        RequireSuccess(listed);
+        Assert.Equal(type, Assert.Single(listed.Charts, chart => chart.Name == created.ChartName).ChartType);
+        var chart = _chartCommands.Read(batch, created.ChartName);
+        RequireSuccess(chart);
+        Assert.Equal(type, chart.ChartType);
+        Assert.Equal(type, Assert.Single(chart.Series).ChartType);
+        // A later Excel build may expose these getters. Its actual values remain usable.
+        if (chart.Warning is { } warning)
+            Assert.Equal("ChartDataUnavailable", warning.Code);
+        else
+            Assert.NotEmpty(Assert.Single(chart.Series).Values);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ColumnLinePreset_PlotsLastSeriesAsALine(bool useCreatePreset)
+    {
+        var batch = _fixture.BatchToken;
+        var created = _chartCommands.CreateFromRange(batch, _sheetName, "A1:C6",
+            useCreatePreset ? ChartType.ColumnLineCombo : ChartType.ColumnClustered,
+            chartName: $"ComboPreset_{Guid.NewGuid():N}");
+        RequireSuccess(created);
+
+        if (!useCreatePreset)
+            RequireSuccess(_chartCommands.SetChartType(batch, created.ChartName, ChartType.ColumnLineCombo));
+
+        var chart = _chartCommands.Read(batch, created.ChartName);
+        RequireSuccess(chart);
+        Assert.Collection(chart.Series,
+            columns =>
+            {
+                Assert.Equal(ChartType.ColumnClustered, columns.ChartType);
+                Assert.Equal(new double[] { 10, 15, 20, 25, 30 }, columns.Values.Select(value => Convert.ToDouble(value, CultureInfo.InvariantCulture)));
+            },
+            line =>
+            {
+                Assert.Equal(ChartType.Line, line.ChartType);
+                Assert.Equal(new double[] { 20, 25, 30, 35, 40 }, line.Values.Select(value => Convert.ToDouble(value, CultureInfo.InvariantCulture)));
+            });
+    }
+
     [Fact]
     public void SetSeriesChartType_CreatesColumnLineComboChart()
     {

@@ -698,6 +698,17 @@ public static class WorkbookPackageComparison
             .Where(element => string.Equals((string?)element.Attribute("PartName"), "/" + target, StringComparison.OrdinalIgnoreCase))
             .Take(2)
             .ToList();
+        if (matchingTypes.Count == 0)
+        {
+            string partExtension = Path.GetExtension(target).TrimStart('.');
+            if (partExtension.Length > 0)
+            {
+                matchingTypes = types.Elements(ContentTypesNamespace + "Default")
+                    .Where(element => string.Equals((string?)element.Attribute("Extension"), partExtension, StringComparison.OrdinalIgnoreCase))
+                    .Take(2)
+                    .ToList();
+            }
+        }
         string expectedType = extension.Equals(".xlsm", StringComparison.OrdinalIgnoreCase)
             ? "application/vnd.ms-excel.sheet.macroEnabled.main+xml"
             : "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml";

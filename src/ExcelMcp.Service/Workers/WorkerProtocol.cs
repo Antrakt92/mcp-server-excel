@@ -132,7 +132,10 @@ internal sealed record WorkerOperationEvidence(
         && uint.TryParse(value.AsSpan(2), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out _);
 }
 
-internal sealed record WorkerClaim(WorkerProcess Controller, string Generation, string Build);
+internal sealed record WorkerClaim(WorkerProcess Controller, string Generation, string Build)
+{
+    internal const int ForeignOwnerErrorCode = 1001;
+}
 internal sealed record WorkerCall(string OperationId, string Generation, ServiceRequest Request);
 internal sealed record WorkerExecution(ServiceResponse Response, bool Accepted, WorkerSnapshot Snapshot,
     bool HasLateNativeCompletion = false, ExcelOperationBlocker? PriorSaveBlocker = null);

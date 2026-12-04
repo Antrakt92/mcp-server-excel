@@ -260,7 +260,7 @@ public enum ChartType
     Treemap = 117,
 
     /// <summary>Sunburst chart (xlSunburst)</summary>
-    Sunburst = 116,
+    Sunburst = 120,
 
     /// <summary>Histogram chart (xlHistogram)</summary>
     Histogram = 118,
@@ -279,8 +279,8 @@ public enum ChartType
 
     // === COMBO CHARTS ===
 
-    /// <summary>Column-line combo chart (xlColumnLineCombo - approximation)</summary>
-    ColumnLineCombo = 120,
+    /// <summary>Clustered column and line combo chart (xlComboColumnClusteredLine)</summary>
+    ColumnLineCombo = 113,
 
     /// <summary>Region map chart (xlRegionMap - Excel 365)</summary>
     RegionMap = 140

@@ -168,7 +168,7 @@ public partial class ChartCommands : IChartCommands, IChartConfigCommands
 
                 // Create chart using AddChart
                 shape = shapes.AddChart(
-                    XlChartType: (int)chartType,
+                    XlChartType: (int)GetInitialChartType(chartType),
                     Left: finalLeft,
                     Top: finalTop,
                     Width: finalWidth,
@@ -177,7 +177,7 @@ public partial class ChartCommands : IChartCommands, IChartConfigCommands
 
                 chart = shape.Chart;
                 string finalName = ConfigureCreatedChart(
-                    shape, chart, sourceRangeObj, sourceRangeAddress, sheetName, chartName);
+                    shape, chart, sourceRangeObj, sourceRangeAddress, sheetName, chartName, chartType);
 
                 // Collision detection — warn about overlaps after positioning
                 var warnings = ChartPositionHelpers.DetectCollisions(
@@ -270,7 +270,7 @@ public partial class ChartCommands : IChartCommands, IChartConfigCommands
 
                 // Create chart using AddChart
                 shape = shapes.AddChart(
-                    XlChartType: (int)chartType,
+                    XlChartType: (int)GetInitialChartType(chartType),
                     Left: finalLeft,
                     Top: finalTop,
                     Width: finalWidth,
@@ -279,7 +279,7 @@ public partial class ChartCommands : IChartCommands, IChartConfigCommands
 
                 chart = shape.Chart;
                 string finalName = ConfigureCreatedChart(
-                    shape, chart, tableRange, tableName, sheetName, chartName);
+                    shape, chart, tableRange, tableName, sheetName, chartName, chartType);
 
                 // Collision detection
                 var warnings = ChartPositionHelpers.DetectCollisions(
@@ -329,6 +329,9 @@ public partial class ChartCommands : IChartCommands, IChartConfigCommands
         string? targetRange = null,
         string? pivotSheetName = null)
     {
+        if (chartType == ChartType.ColumnLineCombo)
+            throw new ArgumentException("ColumnLineCombo is supported only for regular charts.", nameof(chartType));
+
         return batch.Execute((ctx, ct) =>
         {
             Excel.Worksheet? worksheet = null;
@@ -500,13 +503,19 @@ public partial class ChartCommands : IChartCommands, IChartConfigCommands
         Excel.Range sourceRange,
         string sourceDescription,
         string sheetName,
-        string? chartName)
+        string? chartName,
+        ChartType chartType)
     {
         string createdName = shape.Name?.ToString() ?? "Chart";
         string step = $"Setting the data source of the new chart to '{sourceDescription}'";
         try
         {
             ChartSourceRange.Apply(chart, sourceRange, sourceDescription);
+            if (chartType == ChartType.ColumnLineCombo)
+            {
+                step = "Configuring the new chart's column and line series";
+                SetLastSeriesToLine(chart);
+            }
             if (!string.IsNullOrWhiteSpace(chartName))
             {
                 step = $"Renaming the new chart to '{chartName}'";
@@ -518,6 +527,35 @@ public partial class ChartCommands : IChartCommands, IChartConfigCommands
         catch (Exception ex) when (CreatedObjectFailure.CanReport(ex))
         {
             throw CreatedObjectFailure.Create("chart", createdName, sheetName, step, ex);
+        }
+    }
+
+    // Excel rejects the native combination preset as an AddChart or ChartType argument.
+    private static ChartType GetInitialChartType(ChartType chartType) =>
+        chartType == ChartType.ColumnLineCombo ? ChartType.ColumnClustered : chartType;
+
+    private static void RequireColumnLineSeries(int count)
+    {
+        if (count < 2)
+            throw new InvalidOperationException("ColumnLineCombo requires at least two plotted series.");
+    }
+
+    private static void SetLastSeriesToLine(Excel.Chart chart)
+    {
+        Excel.SeriesCollection? series = null;
+        Excel.Series? last = null;
+        try
+        {
+            series = (Excel.SeriesCollection)chart.SeriesCollection();
+            int count = series.Count;
+            RequireColumnLineSeries(count);
+            last = series.Item(count);
+            last.ChartType = Excel.XlChartType.xlLine;
+        }
+        finally
+        {
+            ComUtilities.Release(ref last);
+            ComUtilities.Release(ref series);
         }
     }
 
