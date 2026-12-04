@@ -52,7 +52,7 @@
       </a>
       <nav aria-label="Main navigation">
         <a href="#content" aria-current="page">Demo</a>
-        <a href="/#setup">Install</a>
+        <a href="/quickstart/">Install</a>
         <a href="/#agents">For agents</a>
         <a href="https://github.com/Antrakt92/mcp-server-excel"><span>GitHub <span aria-hidden="true">↗</span></span></a>
       </nav>
@@ -72,22 +72,30 @@
     <div class="frame watch">
       <h1 id="headline">Excel workbook audit with Excel MCP</h1>
       <p class="watch-intro">29 seconds · Desktop Excel · Excel MCP 5.13.0</p>
-    <figure id="demo" class="demo watch-demo" aria-labelledby="headline">
-        <video id="audit-demo" controls muted playsinline preload="none" poster="/demo-poster.png" width="1280" height="720" aria-labelledby="headline">
-          <source src="/audit-demo.mp4" type="video/mp4">
-          <track kind="captions" src="/audit-demo.vtt" srclang="en" label="English">
-          <a href="/audit-demo.mp4">Download the demonstration video</a>
-        </video>
-        <figcaption class="demo-caption">
-          <p>Animated walkthrough of a verified run on a synthetic XLSM in desktop Excel.</p>
-          <div class="link-row">
-            <button class="caption-toggle" type="button" aria-controls="audit-demo" aria-pressed="false" hidden>Captions</button>
-            <a href="#demo-transcript">Transcript</a>
-            <a href="/demo-receipt.json">Run results (JSON)</a>
-            <a href="/audit-demo.mp4" download>Download MP4</a>
-          </div>
-        </figcaption>
-    </figure>
+      <div class="watch-layout">
+        <figure id="demo" class="demo watch-demo" aria-labelledby="headline">
+          <video id="audit-demo" controls muted playsinline preload="none" poster="/demo-poster.png" width="1280" height="720" aria-labelledby="headline">
+            <source src="/audit-demo.mp4" type="video/mp4">
+            <track kind="captions" src="/audit-demo.vtt" srclang="en" label="English">
+            <a href="/audit-demo.mp4">Download the demonstration video</a>
+          </video>
+          <figcaption class="demo-caption">
+            <p>Animated walkthrough of a verified run on a synthetic XLSM in desktop Excel.</p>
+            <div class="link-row">
+              <button class="caption-toggle" type="button" aria-controls="audit-demo" aria-pressed="false" hidden>Captions</button>
+              <a href="#demo-transcript">Transcript</a>
+              <a href="/demo-receipt.json">Run results (JSON)</a>
+              <a href="/audit-demo.mp4" download>Download MP4</a>
+            </div>
+          </figcaption>
+        </figure>
+        <section class="watch-next" aria-labelledby="try-heading">
+          <h2 id="try-heading">Try it on a test workbook</h2>
+          <p>Install Excel MCP, then run your first audit in a read-only session.</p>
+          <a class="primary" href="/quickstart/">Follow the quick start</a>
+          <a href="#demo-transcript">Read what was verified</a>
+        </section>
+      </div>
     </div>
     <section class="frame section" id="demo-transcript" aria-labelledby="workflow-heading">
       <h2 id="workflow-heading">What the demo verifies</h2>
@@ -96,17 +104,6 @@
         <li><h3>Edit VBA with a source check</h3><p>In a writable session, read <code>AuditDemo</code> with <code>vba_read.view</code>. Pass its source hash to <code>vba.replace-module</code>, then read again to confirm <code>Draft</code> changed to <code>Reviewed</code>.</p></li>
         <li><h3>Compare saved files</h3><p><code>file_read.compare-packages</code> finds the expected change to <code>xl/vbaProject.bin</code> and an extra change to <code>docProps/core.xml</code>. Only the VBA project was on the allowlist, so the full set did not match.</p></li>
       </ol>
-    </section>
-    <section class="frame section" aria-labelledby="try-heading">
-      <div class="section-title">
-        <h2 id="try-heading">Try the workbook audit</h2>
-        <p>Use a closed test workbook and follow the read-only example in the repository.</p>
-      </div>
-      <div class="link-row setup-links">
-        <a href="https://github.com/Antrakt92/mcp-server-excel#try-a-read-only-audit">Read-only audit example</a>
-        <a href="/quickstart/">Installation and first audit</a>
-        <a data-release-link href="https://github.com/Antrakt92/mcp-server-excel/releases/latest">Release downloads</a>
-      </div>
     </section>
   </main>
   <footer class="frame footer">

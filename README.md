@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/fork/landing/icon.png" width="56" height="56" alt=""></p>
+
 <h1 align="center">Excel MCP Server for Windows</h1>
 
 <p align="center">Give your AI assistant real Excel. Build reports, refresh data, work with VBA, and verify saved workbook changes in desktop Microsoft Excel.</p>
@@ -7,8 +9,6 @@
   · <a href="https://excelmcp-antrakt.vercel.app/quickstart/"><strong>Quick start</strong></a>
   · <a href="https://excelmcp-antrakt.vercel.app/demo/"><strong>Watch the demo</strong></a>
   · <a href="https://github.com/Antrakt92/mcp-server-excel/releases/latest"><strong>Download for Windows</strong></a>
-  · <a href="#try-a-read-only-audit"><strong>Try a workbook audit</strong></a>
-  · <a href="docs/fork/AGENT-WORKFLOWS.md">Agent workflows</a>
 </p>
 
 <p align="center">
@@ -21,7 +21,11 @@ ExcelMCP — Antrakt Fork is built on [Stefan Broenner’s ExcelMcp](https://git
 
 **Requires Windows x64, installed Microsoft Excel 2016 or later, and an interactive desktop.** Portable release packages include their .NET runtime; Excel itself is not included.
 
-[Command catalogue](FEATURES.md) · [Changelog](docs/fork/CHANGELOG.md) · [Release verification](https://github.com/Antrakt92/mcp-server-excel/releases/latest/download/VERIFICATION-RESULTS.json)
+[Command catalogue](FEATURES.md) · [Try a workbook audit](#try-a-read-only-audit) · [Changelog](docs/fork/CHANGELOG.md) · [Release verification](https://github.com/Antrakt92/mcp-server-excel/releases/latest/download/VERIFICATION-RESULTS.json)
+
+<p align="center">
+  <a href="https://excelmcp-antrakt.vercel.app/demo/"><img src="docs/fork/landing/demo-poster.png" width="640" alt="Watch the Excel MCP workbook audit demo"></a>
+</p>
 
 ## What this fork adds
 
