@@ -8,6 +8,7 @@ using Sbroenne.ExcelMcp.Core.Utilities;
 using Sbroenne.ExcelMcp.Generated;
 using Sbroenne.ExcelMcp.Service.Rpc;
 using Sbroenne.ExcelMcp.Service.Workers;
+using StreamJsonRpc;
 
 namespace Sbroenne.ExcelMcp.Service;
 
@@ -1231,20 +1232,31 @@ internal sealed partial class ExcelController : IDisposable
     private async Task ClaimRetainedWorkerAsync(ExcelWorkerClient worker, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        await worker.ClaimAsync(cancellationToken, () =>
+        try
         {
-            lock (_shutdownLock)
+            await worker.ClaimAsync(cancellationToken, () =>
             {
-                cancellationToken.ThrowIfCancellationRequested();
-                if (_shutdown is not null)
-                    throw new InvalidOperationException("The service is stopping. No Excel application was claimed.");
-                var pipeName = worker.Registration.PipeName;
-                if (!_workers.ContainsKey(pipeName) && _workers.Count >= 32)
-                    throw new InvalidOperationException("The service has reached its Excel worker limit. Close unused sessions before retrying.");
-                // Once the verified pipe may receive the claim, keep it tracked even if the reply is lost.
-                _workers[pipeName] = worker;
-            }
-        });
+                lock (_shutdownLock)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (_shutdown is not null)
+                        throw new InvalidOperationException("The service is stopping. No Excel application was claimed.");
+                    var pipeName = worker.Registration.PipeName;
+                    if (!_workers.ContainsKey(pipeName) && _workers.Count >= 32)
+                        throw new InvalidOperationException("The service has reached its Excel worker limit. Close unused sessions before retrying.");
+                    // Once the verified pipe may receive the claim, keep it tracked even if the reply is lost.
+                    _workers[pipeName] = worker;
+                }
+            });
+        }
+        catch (RemoteInvocationException ex) when (ex.ErrorCode == WorkerClaim.ForeignOwnerErrorCode)
+        {
+            // The verified worker rejected this claim before changing its owner. Leave its durable record alone.
+            lock (_shutdownLock)
+                if (worker.Snapshot is null)
+                    _workers.TryRemove(new KeyValuePair<string, ExcelWorkerClient>(worker.Registration.PipeName, worker));
+            throw;
+        }
         ApplyWorkerSnapshot(worker);
         cancellationToken.ThrowIfCancellationRequested();
     }

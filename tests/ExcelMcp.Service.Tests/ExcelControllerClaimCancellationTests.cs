@@ -86,6 +86,73 @@ public sealed partial class ExcelControllerTests
         }
     }
 
+    [Theory(Timeout = 15000)]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Controller_DiscoveryRetiresOnlyDefinitivelyRejectedForeignClaim(bool verifiedRejection)
+    {
+        var directory = Directory.CreateTempSubdirectory("excelmcp-claim-conflict-");
+        var registry = new WorkerRegistry(directory.FullName);
+        var current = WorkerProcess.Current;
+        var previousController = current with { StartedAtUtcFileTime = current.StartedAtUtcFileTime - 1 };
+        var excel = new ExcelProcessIdentity(current.ProcessId, current.StartedAtUtcFileTime);
+        var record = new WorkerRegistration($"excelmcp-worker-{Guid.NewGuid():N}", current, previousController,
+            "previous", WorkerRegistry.Build, excel, OwnsExcel: true);
+        var winner = record with { Controller = current, Generation = "winner" };
+        registry.Write(record);
+        const string message = "This Excel worker still belongs to another running controller.";
+        var target = new DeferredClaimWorker(record, registry)
+        {
+            RejectClaim = () => (winner, verifiedRejection
+                ? new LocalRpcException(message) { ErrorCode = WorkerClaim.ForeignOwnerErrorCode }
+                : new InvalidOperationException(message))
+        };
+        using var controller = new ExcelController(launcher: Launcher, registry: registry);
+        await StopNativeObservationPollingAsync(controller);
+        using var host = new DaemonHost(record.PipeName, pipe => new JsonRpc(pipe, pipe, target),
+            maximumConnections: 8);
+        var listener = host.RunAsync(record.PipeName);
+        RunningExcelWindows.FindHookForTests = () => new RunningExcelWindows.Discovery(
+            [new RunningExcelWindows.ApplicationWindow(nint.Zero, excel)], []);
+        try
+        {
+            var discovery = await ReadDiscoveryAsync(controller);
+            Assert.False(discovery.GetProperty("complete").GetBoolean());
+            Assert.Empty(discovery.GetProperty("workbooks").EnumerateArray());
+            Assert.Contains(message, Assert.Single(discovery.GetProperty("errors").EnumerateArray())
+                .GetProperty("message").GetString(), StringComparison.Ordinal);
+            Assert.Equal(1, target.ClaimCalls);
+            Assert.Equal(0, target.DiscoverCalls);
+            Assert.Equal(0, target.ReleaseCalls);
+            Assert.Equal(winner, registry.Read(record.PipeName));
+
+            var workers = Assert.IsType<ConcurrentDictionary<string, ExcelWorkerClient>>(
+                typeof(ExcelController).GetField("_workers", NativeObservationHidden)!.GetValue(controller));
+            foreach (var worker in workers.Values)
+            {
+                var refresh = (Task<WorkerSnapshot?>)typeof(ExcelController)
+                    .GetMethod("RefreshWorkerAsync", NativeObservationHidden)!
+                    .Invoke(controller, [worker, CancellationToken.None])!;
+                Assert.Null(await refresh);
+            }
+            var sessions = await controller.ProcessAsync(new ServiceRequest { Command = "session.list" });
+            Assert.Equal(verifiedRejection, sessions.Success);
+            if (verifiedRejection)
+                Assert.Empty(workers);
+            else
+                Assert.Equal(record, Assert.Single(workers).Value.Registration);
+        }
+        finally
+        {
+            RunningExcelWindows.FindHookForTests = null;
+            await controller.ShutdownAsync();
+            host.RequestShutdown();
+            await listener.WaitAsync(TimeSpan.FromSeconds(3));
+            registry.Remove(record.PipeName);
+            directory.Delete();
+        }
+    }
+
     private sealed class DeferredClaimWorker(WorkerRegistration record, WorkerRegistry registry) : IExcelWorkerRpc
     {
         internal TaskCompletionSource Committed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -93,10 +160,17 @@ public sealed partial class ExcelControllerTests
         internal int ClaimCalls { get; private set; }
         internal int DiscoverCalls { get; private set; }
         internal int ReleaseCalls { get; private set; }
+        internal Func<(WorkerRegistration Winner, Exception Error)>? RejectClaim { get; init; }
 
         public async Task<WorkerSnapshot> ClaimAsync(WorkerClaim claim, CancellationToken cancellationToken = default)
         {
             ClaimCalls++;
+            if (RejectClaim?.Invoke() is { } rejected)
+            {
+                record = rejected.Winner;
+                registry.Write(record);
+                throw rejected.Error;
+            }
             record = record with { Controller = claim.Controller, Generation = claim.Generation };
             registry.Write(record);
             Committed.TrySetResult();

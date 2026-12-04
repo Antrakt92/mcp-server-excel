@@ -182,7 +182,10 @@ internal sealed class ExcelWorkerHost : IDisposable
                 throw new InvalidOperationException("The connecting Excel controller identity could not be confirmed.");
             if ((_registration.Controller != claim.Controller || _registration.Generation != claim.Generation)
                 && _registration.Controller.IsAlive())
-                throw new InvalidOperationException("This Excel worker still belongs to another running controller.");
+                throw new LocalRpcException("This Excel worker still belongs to another running controller.")
+                {
+                    ErrorCode = WorkerClaim.ForeignOwnerErrorCode
+                };
             if (_registration.Generation != claim.Generation || _registration.Controller != claim.Controller)
             {
                 _lateCompletions.Clear();
