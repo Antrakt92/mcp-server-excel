@@ -276,6 +276,20 @@ button { font: inherit; font-weight: 690; cursor: pointer; }
   background: #253f36;
   color: var(--accent);
 }
+.quickstart-details {
+  margin-top: 1rem;
+  padding: .3rem 1rem;
+  border: 1px solid var(--line);
+  border-radius: .65rem;
+  background: var(--surface);
+}
+.quickstart-details summary {
+  min-height: var(--tap-size);
+  padding-block: .6rem;
+  cursor: pointer;
+  font-weight: 650;
+}
+.quickstart-details li + li { margin-top: .45rem; }
 @media (min-width: 57rem) and (min-height: 35rem) {
   .watch-layout { grid-template-columns: minmax(0, 2.5fr) minmax(0, 1fr); align-items: start; }
 }

@@ -85,7 +85,7 @@ MCP and CLI provide the same underlying Excel capabilities through different int
 
 [Watch the demo](https://excelmcp-antrakt.vercel.app/demo/) · [35-second MP4](https://excelmcp-antrakt.vercel.app/audit-demo.mp4) · [See the run results](docs/fork/landing/demo-receipt.json)
 
-Connect your MCP client, choose a closed test workbook, and paste this prompt with its actual path:
+Start with the [sample workbook and guided audit](https://excelmcp-antrakt.vercel.app/quickstart/#first-audit), or choose a closed test workbook of your own. Connect your MCP client and paste this prompt with its actual path:
 
 > Open `C:\Work\Example.xlsm` in a read-only Excel MCP session. List the worksheets, summarize what is on the first sheet, and close the session without saving.
 
