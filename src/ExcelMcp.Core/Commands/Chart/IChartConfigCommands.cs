@@ -169,7 +169,7 @@ public interface IChartConfigCommands
     /// </summary>
     /// <param name="batch">Excel batch session</param>
     /// <param name="chartName">Name of the chart</param>
-    /// <param name="chartType">New chart type to apply</param>
+    /// <param name="chartType">New chart type to apply. ColumnLineCombo requires a regular chart with at least two plotted series and displays the last series as a line.</param>
     [ServiceAction("set-chart-type")]
     OperationResult SetChartType(
         IExcelBatch batch,
@@ -430,7 +430,7 @@ public interface IChartConfigCommands
     /// <param name="batch">Excel batch session</param>
     /// <param name="chartName">Name of the chart</param>
     /// <param name="seriesIndex">1-based series index</param>
-    /// <param name="chartType">Chart type for the selected series</param>
+    /// <param name="chartType">Chart type for the selected series. ColumnLineCombo is a whole-chart option and is not accepted here.</param>
     [ServiceAction("set-series-chart-type")]
     OperationResult SetSeriesChartType(
         IExcelBatch batch,

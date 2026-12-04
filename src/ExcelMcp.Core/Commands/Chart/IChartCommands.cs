@@ -72,7 +72,7 @@ public interface IChartCommands
     /// <param name="batch">Excel batch session</param>
     /// <param name="sheetName">Target worksheet name</param>
     /// <param name="sourceRangeAddress">Data range for the chart (e.g., A1:D10). Separate cell blocks on one sheet are allowed (e.g., A1:A10,C1:D10); the first block supplies category labels and must precede the other blocks in worksheet order (top to bottom, then left to right). Blocks without a sheet name use the first block's sheet, or the target worksheet when the first block has none.</param>
-    /// <param name="chartType">Type of chart to create</param>
+    /// <param name="chartType">Type of chart to create. ColumnLineCombo needs at least two plotted series and displays the last series as a line.</param>
     /// <param name="left">Left position in points from worksheet edge</param>
     /// <param name="top">Top position in points from worksheet edge</param>
     /// <param name="width">Chart width in points</param>
@@ -98,7 +98,7 @@ public interface IChartCommands
     /// <param name="batch">Excel batch session</param>
     /// <param name="tableName">Name of the Excel Table</param>
     /// <param name="sheetName">Target worksheet name for the chart</param>
-    /// <param name="chartType">Type of chart to create</param>
+    /// <param name="chartType">Type of chart to create. ColumnLineCombo needs at least two plotted series and displays the last series as a line.</param>
     /// <param name="left">Left position in points from worksheet edge</param>
     /// <param name="top">Top position in points from worksheet edge</param>
     /// <param name="width">Chart width in points</param>
@@ -126,7 +126,7 @@ public interface IChartCommands
     /// <param name="batch">Excel batch session</param>
     /// <param name="pivotTableName">Name of the source PivotTable</param>
     /// <param name="sheetName">Target worksheet name for the chart</param>
-    /// <param name="chartType">Type of chart to create</param>
+    /// <param name="chartType">Type of PivotChart to create. ColumnLineCombo is for regular charts only.</param>
     /// <param name="left">Left position in points from worksheet edge</param>
     /// <param name="top">Top position in points from worksheet edge</param>
     /// <param name="width">Chart width in points</param>

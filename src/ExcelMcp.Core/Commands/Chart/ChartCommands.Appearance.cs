@@ -26,8 +26,18 @@ public partial class ChartCommands
 
             try
             {
-                // Set chart type (works for both Regular and PivotCharts)
-                findResult.Chart.ChartType = (Excel.XlChartType)chartType;
+                if (chartType == ChartType.ColumnLineCombo)
+                {
+                    if (PivotChartStrategy.IsPivotChart(findResult.Chart))
+                        throw new ArgumentException("ColumnLineCombo is supported only for regular charts.", nameof(chartType));
+                    RequireColumnLineSeries(ChartSeriesReader.Count(findResult.Chart));
+                    findResult.Chart.ChartType = Excel.XlChartType.xlColumnClustered;
+                    SetLastSeriesToLine(findResult.Chart);
+                }
+                else
+                {
+                    findResult.Chart.ChartType = (Excel.XlChartType)chartType;
+                }
 
                 return new OperationResult { Success = true, FilePath = batch.WorkbookPath }; // Void operation completed
             }

@@ -23,7 +23,8 @@ public class PivotChartStrategy : IChartStrategy
             pivotLayout = readPivotLayout();
             return pivotLayout != null;
         }
-        catch (COMException ex) when (ComErrors.IsMemberUnavailable(ex))
+        catch (Exception ex) when (ex is COMException com && ComErrors.IsMemberUnavailable(com)
+            || ex is NotImplementedException && ex.HResult == ComErrors.NotImplemented)
         {
             return false;
         }

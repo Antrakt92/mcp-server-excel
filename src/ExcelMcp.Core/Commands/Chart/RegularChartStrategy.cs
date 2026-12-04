@@ -67,31 +67,28 @@ public class RegularChartStrategy : IChartStrategy
         // Get legend
         info.HasLegend = chart.HasLegend;
 
-        // Get source range
-        Excel.ChartArea? chartArea = null;
-        Excel.Chart? chartParent = null;
+        // Excel exposes the Sunburst series identity but may omit individual detailed getters.
+        HashSet<string>? unavailable = info.ChartType == ChartType.Sunburst ? new(StringComparer.Ordinal) : null;
         Excel.SeriesCollection? sourceSeriesCollection = null;
         Excel.Series? sourceSeries = null;
         try
         {
-            chartArea = chart.ChartArea;
-            chartParent = (Excel.Chart)chartArea.Parent;
-            sourceSeriesCollection = (Excel.SeriesCollection)chartParent.SeriesCollection();
-            if (Convert.ToInt32(sourceSeriesCollection.Count) > 0)
+            sourceSeriesCollection = (Excel.SeriesCollection)chart.SeriesCollection();
+            if (sourceSeriesCollection.Count > 0)
             {
                 sourceSeries = sourceSeriesCollection.Item(1);
-                info.SourceRange = sourceSeries.Formula?.ToString() ?? string.Empty;
+                info.SourceRange = ChartSeriesReader.ReadOptional<string?>(
+                    () => sourceSeries.Formula?.ToString() ?? string.Empty, unavailable, "source range");
             }
         }
         finally
         {
             ComUtilities.Release(ref sourceSeries);
             ComUtilities.Release(ref sourceSeriesCollection);
-            ComUtilities.Release(ref chartParent);
-            ComUtilities.Release(ref chartArea);
         }
 
-        info.Series = ChartSeriesReader.Read(chart);
+        info.Series = ChartSeriesReader.Read(chart, unavailable);
+        info.Warning = ChartSeriesReader.ReportUnavailable(unavailable);
 
         return info;
     }
