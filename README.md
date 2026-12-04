@@ -45,7 +45,7 @@ Open [the latest fork release](https://github.com/Antrakt92/mcp-server-excel/rel
 | `ExcelMcp-Antrakt-MCP-…-win-x64.zip` | Run the local stdio server from your MCP client. |
 | `ExcelMcp-Antrakt-CLI-…-win-x64.zip` | Run `excelcli.exe` directly from PowerShell or a coding agent. |
 
-Download [SHA256SUMS](https://github.com/Antrakt92/mcp-server-excel/releases/latest/download/SHA256SUMS) from the same release and check your package before extracting or installing it. The [release manifest](https://github.com/Antrakt92/mcp-server-excel/releases/latest/download/RELEASE-MANIFEST.json) and [verification results](https://github.com/Antrakt92/mcp-server-excel/releases/latest/download/VERIFICATION-RESULTS.json) identify the source revision, exact binaries, and checks performed on those binaries.
+Download [SHA256SUMS](https://github.com/Antrakt92/mcp-server-excel/releases/latest/download/SHA256SUMS) from the same release. In PowerShell, run `Get-FileHash -LiteralPath 'PATH-TO-DOWNLOADED-ASSET'` and compare the SHA-256 with the entry for that exact filename before extracting or installing it. The [release manifest](https://github.com/Antrakt92/mcp-server-excel/releases/latest/download/RELEASE-MANIFEST.json) and [verification results](https://github.com/Antrakt92/mcp-server-excel/releases/latest/download/VERIFICATION-RESULTS.json) identify the source revision, exact binaries, and checks performed on those binaries.
 
 The npm, NuGet, and marketplace links in the [upstream README](README.upstream.md) install Stefan Broenner's distribution.
 
@@ -83,7 +83,7 @@ MCP and CLI provide the same underlying Excel capabilities through different int
 
 ## Try a read-only audit
 
-[Watch the demo and see setup instructions](https://excelmcp-antrakt.vercel.app/demo/) · [Download the 35-second demo (MP4)](docs/fork/landing/audit-demo.mp4) · [See the run results](docs/fork/landing/demo-receipt.json)
+[Watch the demo](https://excelmcp-antrakt.vercel.app/demo/) · [35-second MP4](https://excelmcp-antrakt.vercel.app/audit-demo.mp4) · [See the run results](docs/fork/landing/demo-receipt.json)
 
 Connect your MCP client, choose a closed test workbook, and paste this prompt with its actual path:
 
@@ -182,9 +182,11 @@ The combined catalogue provides **64 MCP tools across 33 feature areas, with 451
 
 ## Source and contributions
 
-The fork is maintained at [Antrakt92/mcp-server-excel](https://github.com/Antrakt92/mcp-server-excel). Report fork-specific lifecycle or packaging problems in [this fork's issue tracker](https://github.com/Antrakt92/mcp-server-excel/issues), with the release version and a minimal reproduction. Exclude workbook contents, credentials, private paths and unsanitized logs.
+- **Bug, setup problem or feature request?** Pick a template in [this fork's issue tracker](https://github.com/Antrakt92/mcp-server-excel/issues/new/choose). Include the release version and a synthetic example. Keep workbook data, credentials, private paths and unsanitized logs out of public reports.
+- **Contributing a change?** See the [contributor guide](CONTRIBUTING.md) to prepare a pull request against this fork's `main`.
+- **Suspected vulnerability?** [Report it privately](https://github.com/Antrakt92/mcp-server-excel/security/advisories/new) and read the [security policy](SECURITY.md) for what to include.
 
-Contributions target `main`; start with [the contributor guide](CONTRIBUTING.md). Report suspected vulnerabilities through [the security policy](SECURITY.md), rather than public issues. Build and verification ownership is described in [the fork overview](docs/fork/OVERVIEW.md). The original upstream README is preserved in [README.upstream.md](README.upstream.md); its upstream installers and marketplace links install upstream distributions.
+See the [fork overview](docs/fork/OVERVIEW.md) for build and verification details.
 
 ## Credits and license
 
