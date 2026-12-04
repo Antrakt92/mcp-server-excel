@@ -67,8 +67,12 @@ public class RegularChartStrategy : IChartStrategy
         // Get legend
         info.HasLegend = chart.HasLegend;
 
-        // Excel exposes the Sunburst series identity but may omit individual detailed getters.
-        HashSet<string>? unavailable = info.ChartType == ChartType.Sunburst ? new(StringComparer.Ordinal) : null;
+        // Excel exposes the series identity for these chart types but may omit detailed getters.
+        HashSet<string>? unavailable = info.ChartType is
+            ChartType.Sunburst or ChartType.Treemap or ChartType.Histogram or ChartType.Pareto or
+            ChartType.BoxWhisker or ChartType.Waterfall or ChartType.Funnel
+                ? new(StringComparer.Ordinal)
+                : null;
         Excel.SeriesCollection? sourceSeriesCollection = null;
         Excel.Series? sourceSeries = null;
         try

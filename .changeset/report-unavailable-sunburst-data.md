@@ -2,4 +2,4 @@
 "excelmcp": patch
 ---
 
-You can inspect Sunburst charts even when Excel does not expose some series details. The result reports the unavailable fields instead of treating them as empty data.
+Inspect Sunburst, Treemap, Histogram, Pareto, Box and Whisker, Waterfall, and Funnel charts even when Excel does not expose some series details. The result identifies the unavailable fields.
