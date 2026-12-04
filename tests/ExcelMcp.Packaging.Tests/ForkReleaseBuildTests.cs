@@ -282,6 +282,7 @@ public sealed class ForkReleaseBuildTests
     [InlineData(null, "Pass -Version explicitly")]
     [InlineData("invalid", "valid package version")]
     [InlineData("2.5.4-preview", "stable three-part numeric version")]
+    [InlineData("05.13.1", "without leading zeros")]
     public async Task InvalidVersion_RejectsBeforeSdkOrBuild(string? version, string expectedError)
     {
         var sandbox = CreateSandbox("fork-invalid-version");
