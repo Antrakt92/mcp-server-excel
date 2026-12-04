@@ -7,6 +7,7 @@ retains the original project's version numbers and contributor credits.
 
 | Version | Published | Summary |
 | --- | --- | --- |
+| [5.13.1](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.13.1) | 2026-12-04 | Workbook comparison, chart types, and session reliability |
 | [5.13.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.13.0) | 2026-12-02 | Window diagnostics, VBA, and batch reliability |
 | [5.12.1](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.12.1) | 2026-12-02 | VBA edits, drawing names, and session shutdown |
 | [5.12.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.12.0) | 2026-12-02 | VBA component rename and clearer Excel diagnostics |
@@ -43,6 +44,16 @@ retains the original project's version numbers and contributor credits.
 | [3.0.1](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v3.0.1) | 2026-10-29 | Named-range and chart fixes, idle-resource repair, dependency updates |
 | [3.0.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v3.0.0) | 2026-10-29 | Audit sessions, bounded reads, guarded VBA and CLI migration |
 | [2.5.4](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v2.5.4) | 2026-10-25 | First stable fork: process lifetime and portable packages |
+
+## 5.13.1 — 2026-12-04
+
+- Workbook package comparison accepts valid XLSX and XLSM files that declare the workbook media type by extension, including the Quick Start sample. The exact part allowlist and explicit media-type checks still apply.
+- `Sunburst` now creates the native Sunburst chart. Details for Sunburst, Treemap, Histogram, Pareto, Box and Whisker, Waterfall, and Funnel charts keep the properties Excel provides and identify unsupported fields in a warning. `ColumnLineCombo` uses clustered columns with the last plotted series as a line.
+- Discovery no longer leaves a rejected foreign Excel worker in the controller's local tracking. A lost or ambiguous reply still retains the pending claim for safe reconciliation. Late replies also no longer restore sessions already confirmed closed.
+- The CLI and MCP preserve batch item results when a later item fails. Screenshot output is validated before publishing to disk.
+- Table column editing now uses consistent case-insensitive lookup. Drawing layout scans the worksheet's drawing collection once per selection.
+
+The Quick Start now has a downloadable workbook and a first read-only check. [Try the workbook audit](https://excelmcp-antrakt.vercel.app/quickstart/#first-audit).
 
 ## 5.13.0 — 2026-12-02
 
