@@ -7,6 +7,7 @@ retains the original project's version numbers and contributor credits.
 
 | Version | Published | Summary |
 | --- | --- | --- |
+| [5.13.2](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.13.2) | 2026-12-08 | PivotTable field edits and worker reliability |
 | [5.13.1](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.13.1) | 2026-12-04 | Workbook comparison, chart types, and session reliability |
 | [5.13.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.13.0) | 2026-12-02 | Window diagnostics, VBA, and batch reliability |
 | [5.12.1](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.12.1) | 2026-12-02 | VBA edits, drawing names, and session shutdown |
@@ -44,6 +45,14 @@ retains the original project's version numbers and contributor credits.
 | [3.0.1](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v3.0.1) | 2026-10-29 | Named-range and chart fixes, idle-resource repair, dependency updates |
 | [3.0.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v3.0.0) | 2026-10-29 | Audit sessions, bounded reads, guarded VBA and CLI migration |
 | [2.5.4](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v2.5.4) | 2026-10-25 | First stable fork: process lifetime and portable packages |
+
+## 5.13.2 — 2026-12-08
+
+- When the same source field appears more than once in a PivotTable's Values area, use its displayed name to change the aggregation, label, or number format. An ambiguous source name now returns an error before changing the workbook.
+- If Excel cannot identify a PivotTable field's data type, the error message now lists the aggregation the command actually accepts.
+- Connection and query-table inspection now redacts Access database passwords in provider-specific settings.
+- Sessionless commands keep their selected worker startup task if the controller clears its shared reference during cleanup.
+- Updated the runtime MCP SDK from 2.4.0 to 2.4.1 and the Visual Studio xUnit adapter from 4.0.1 to 4.0.2. Seven workflows now use setup-node 7.2.0. Issue Triage checks that its compiler and action pins agree with the generated workflow.
 
 ## 5.13.1 — 2026-12-04
 
