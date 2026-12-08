@@ -19,7 +19,7 @@ internal static partial class ConnectionStringSanitizer
         return CredentialPattern().Replace(sanitized, "${prefix}${key}=(redacted)");
     }
 
-    [GeneratedRegex(@"(?<prefix>(?:^|;)\s*)(?<key>password|pwd|user\s+id|uid|user\s*name|username|user|client[\s_-]*secret|access[\s_-]*token|auth[\s_-]*token|bearer[\s_-]*token|api[\s_-]*key|account[\s_-]*key|subscription[\s_-]*key|shared[\s_-]*access[\s_-]*signature|signature|secret|token)\s*=\s*(?:""(?:[^""]|"""")*""|'(?:[^']|'')*'|\{(?:[^}]|}})*\}|[^;]*)", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"(?<prefix>(?:^|;)\s*)(?<key>password|pwd|jet\s+oledb:\s*(?:new\s+)?database\s+password|user\s+id|uid|user\s*name|username|user|client[\s_-]*secret|access[\s_-]*token|auth[\s_-]*token|bearer[\s_-]*token|api[\s_-]*key|account[\s_-]*key|subscription[\s_-]*key|shared[\s_-]*access[\s_-]*signature|signature|secret|token)\s*=\s*(?:""(?:[^""]|"""")*""|'(?:[^']|'')*'|\{(?:[^}]|}})*\}|[^;]*)", RegexOptions.IgnoreCase)]
     private static partial Regex CredentialPattern();
 
     [GeneratedRegex(@"(\b[a-z][a-z0-9+.-]*://)[^/@\s;]+@", RegexOptions.IgnoreCase)]
