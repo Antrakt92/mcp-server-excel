@@ -332,6 +332,7 @@ test('Issue Triage source, generated steps and action lock agree on runtime pins
         assert.equal(entry.repo, action);
         assert.equal(entry.version, ref);
         assert.match(entry.sha, /^[a-f0-9]{40}$/);
+        if (ref === compilerRef) assert.equal(entry.sha, compilerRef);
         const actual = new Set(Array.from(generated.matchAll(uses), match => match[1]));
         assert.deepEqual(actual, new Set([entry.sha]), 'Generated steps differ from the action lock for ' + action);
     }

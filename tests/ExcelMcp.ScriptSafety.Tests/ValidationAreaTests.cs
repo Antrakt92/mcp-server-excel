@@ -80,6 +80,7 @@ public sealed class ValidationAreaTests
                 'scripts/IssueTriage.mjs',
                 '.github/workflows/issue-triage.md',
                 '.github/workflows/issue-triage.lock.yml',
+                '.github/workflows/docs/issue-triage-setup.md',
                 '.github/aw/actions-lock.json'
             )
             foreach ($path in $triageInputs) {

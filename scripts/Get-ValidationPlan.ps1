@@ -258,7 +258,7 @@ function Get-ValidationPlan {
                 Add-Filter Process CLI 'FullyQualifiedName~CliDaemonLifecycleTests|FullyQualifiedName~CliDaemonTests'; break
             }
             '^src/ExcelMcp\.(CLI|McpServer)/.*(?<!\.md)$' { Add-Owner $Matches[1]; break }
-            '^(scripts/IssueTriage\.mjs|\.github/workflows/issue-triage\.(md|lock\.yml)|\.github/aw/actions-lock\.json)$' {
+            '^(scripts/IssueTriage\.mjs|\.github/workflows/(issue-triage\.(md|lock\.yml)|docs/issue-triage-setup\.md)|\.github/aw/actions-lock\.json)$' {
                 Add-Filter Tooling ScriptSafety 'FullyQualifiedName~IssueTriageScriptTests'; break
             }
             '^scripts/[^/]+\.mjs$' {
