@@ -186,6 +186,72 @@ public sealed class PersistentServicePivotCalculationTests(
         Assert.Equal(200d, Convert.ToDouble(data.Values[^1][2], CultureInfo.InvariantCulture));
     }
 
+    [Fact]
+    public async Task RepeatedSourceFields_TargetExactValueFieldAndRejectAmbiguousSource()
+    {
+        var name = CreatePivot(out var sheet);
+        RequireSuccess(_pivot.AddValueField(_fixture.BatchToken, name, "Sales", AggregationFunction.Average, "Average Sales"));
+        RequireSuccess(_pivot.SetFieldFormat(_fixture.BatchToken, name, "Total Sales", "0"));
+        RequireSuccess(_pivot.SetFieldFormat(_fixture.BatchToken, name, "Average Sales", "0.0"));
+
+        var initial = RequireSuccess(_pivot.GetData(_fixture.BatchToken, name));
+        AssertRegionRows(initial.Values, 3);
+        foreach (var (action, arguments) in new (string, object)[]
+        {
+            ("set-field-name", new { pivotTableName = name, fieldName = "Sales", customName = "Changed" }),
+            ("set-field-function", new { pivotTableName = name, fieldName = "Sales", aggregationFunction = "Count" }),
+            ("set-field-format", new { pivotTableName = name, fieldName = "Sales", numberFormat = "0.00" })
+        })
+        {
+            var failure = await _fixture.SendForFailureAsync($"pivottablefield.{action}", arguments);
+            Assert.False(failure.Success);
+            Assert.Equal("Conflict", failure.ErrorCategory);
+            Assert.Contains("multiple displayed value fields", failure.ErrorMessage, StringComparison.Ordinal);
+        }
+        var unchanged = RequireSuccess(_pivot.GetData(_fixture.BatchToken, name));
+        Assert.Equal(JsonSerializer.Serialize(initial.Values), JsonSerializer.Serialize(unchanged.Values));
+        Assert.Equal(["0", "0.0"], ReadValueFormats());
+
+        var configured = RequireSuccess(_pivot.SetFieldFunction(
+            _fixture.BatchToken, name, "Average Sales", AggregationFunction.Count));
+        Assert.Equal(AggregationFunction.Count, configured.Function);
+        string appliedName = Assert.IsType<string>(configured.CustomName);
+        Assert.False(string.IsNullOrWhiteSpace(appliedName));
+        Assert.NotEqual("Total Sales", appliedName);
+        var listed = _fixture.Send("pivottablefield.list-fields", new { pivotTableName = name });
+        using var fieldList = JsonDocument.Parse(listed.Result!);
+        var fields = fieldList.RootElement.GetProperty("valueFields").EnumerateArray().ToArray();
+        Assert.Equal(2, fields.Length);
+        Assert.Equal("Sum", Assert.Single(fields, field => field.GetProperty("fieldName").GetString() == "Total Sales")
+            .GetProperty("function").GetString());
+        Assert.Equal("Count", Assert.Single(fields, field => field.GetProperty("fieldName").GetString() == appliedName)
+            .GetProperty("function").GetString());
+        var format = RequireSuccess(_pivot.SetFieldFormat(_fixture.BatchToken, name, appliedName, "0.00"));
+        Assert.Equal(appliedName, format.CustomName);
+        Assert.Equal("0.00", format.NumberFormat);
+        var renamed = RequireSuccess(_pivot.SetFieldName(_fixture.BatchToken, name, appliedName, "Sales Records"));
+        Assert.Equal("Sales Records", renamed.CustomName);
+
+        var data = RequireSuccess(_pivot.GetData(_fixture.BatchToken, name));
+        AssertRegionRows(data.Values, 3);
+        Assert.Equal("Total Sales", data.Values[0][1]);
+        Assert.Equal("Sales Records", data.Values[0][2]);
+        Assert.Equal(100d, Convert.ToDouble(data.Values[1][1], CultureInfo.InvariantCulture));
+        Assert.Equal(300d, Convert.ToDouble(data.Values[2][1], CultureInfo.InvariantCulture));
+        Assert.Equal(400d, Convert.ToDouble(data.Values[^1][1], CultureInfo.InvariantCulture));
+        Assert.Equal(1d, Convert.ToDouble(data.Values[1][2], CultureInfo.InvariantCulture));
+        Assert.Equal(1d, Convert.ToDouble(data.Values[2][2], CultureInfo.InvariantCulture));
+        Assert.Equal(2d, Convert.ToDouble(data.Values[^1][2], CultureInfo.InvariantCulture));
+        Assert.Equal(["0", "0.00"], ReadValueFormats());
+
+        string[] ReadValueFormats()
+        {
+            var response = _fixture.Send("range.get-number-formats", new { sheetName = sheet, rangeAddress = "E2:F2" });
+            using var result = JsonDocument.Parse(response.Result!);
+            return result.RootElement.GetProperty("formats")[0].EnumerateArray().Select(value => value.GetString()!).ToArray();
+        }
+    }
+
     [Theory]
     [InlineData("RunningTotal", null, null, null, "Total Sales")]
     [InlineData("DifferenceFrom", "Region", null, null, "Total Sales")]
@@ -248,9 +314,11 @@ public sealed class PersistentServicePivotCalculationTests(
         Assert.Equal("South", values[2][0]);
     }
 
-    private string CreatePivot(bool withValue = true)
+    private string CreatePivot(bool withValue = true) => CreatePivot(out _, withValue);
+
+    private string CreatePivot(out string sheet, bool withValue = true)
     {
-        var sheet = _fixture.CreateTestSheet(_fixture.BatchToken);
+        sheet = _fixture.CreateTestSheet(_fixture.BatchToken);
         var name = $"Calc_{Guid.NewGuid():N}";
         Assert.True(_commands.SetValues(_fixture.BatchToken, sheet, "A1:B3",
             [["Region", "Sales"], ["North", 100], ["South", 300]]).Success);

@@ -76,7 +76,14 @@ public sealed class ValidationAreaTests
     public async Task IssueTriage_AndCopiedTemplatesKeepTheirConsumers()
     {
         var run = await ValidationSelectionTests.RunAsync("""
-            foreach ($path in @('scripts/IssueTriage.mjs','.github/workflows/issue-triage.md','.github/workflows/issue-triage.lock.yml')) {
+            $triageInputs = @(
+                'scripts/IssueTriage.mjs',
+                '.github/workflows/issue-triage.md',
+                '.github/workflows/issue-triage.lock.yml',
+                '.github/workflows/docs/issue-triage-setup.md',
+                '.github/aw/actions-lock.json'
+            )
+            foreach ($path in $triageInputs) {
                 $plan = Get-ValidationPlan -Paths $path
                 if ($plan.Excel -or $plan.FastProjects.Count -or $plan.ProcessProjects.Count -or
                     $plan.ToolingFilters.ScriptSafety -notmatch 'IssueTriageScriptTests') { throw 'Wrong issue automation consumers.' }

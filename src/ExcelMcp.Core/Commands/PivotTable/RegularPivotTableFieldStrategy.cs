@@ -11,6 +11,8 @@ namespace Sbroenne.ExcelMcp.Core.Commands.PivotTable;
 /// </summary>
 public class RegularPivotTableFieldStrategy : IPivotTableFieldStrategy
 {
+    private static readonly AggregationFunction[] NumericAggregations = Enum.GetValues<AggregationFunction>();
+
     private static Excel.PivotField GetFieldForManipulation(Excel.PivotTable pivot, string fieldName)
     {
         Excel.PivotFields? pivotFields = null;
@@ -191,11 +193,7 @@ public class RegularPivotTableFieldStrategy : IPivotTableFieldStrategy
 
             // Validate aggregation function for field data type
             string dataType = PivotTableHelpers.DetectFieldDataType(field);
-            if (!IsValidAggregationForDataType(aggregationFunction, dataType))
-            {
-                var validFunctions = GetValidAggregationsForDataType(dataType);
-                throw new InvalidOperationException($"Aggregation function '{aggregationFunction}' is not valid for {dataType} field '{fieldName}'. Valid functions: {string.Join(", ", validFunctions)}");
-            }
+            ValidateAggregation(aggregationFunction, dataType, fieldName);
 
             int currentOrientation = (int)field.Orientation;
             if (currentOrientation != XlPivotFieldOrientation.xlHidden)
@@ -351,16 +349,14 @@ public class RegularPivotTableFieldStrategy : IPivotTableFieldStrategy
                     throw new InvalidOperationException($"Field '{fieldName}' is not in the Values area. It is in {PivotTableHelpers.GetAreaName(orientation)} area.");
                 }
             }
-
-            // Get source field for data type detection
-            sourceField = GetFieldForManipulation(pivot, fieldName);
-            string dataType = PivotTableHelpers.DetectFieldDataType(sourceField);
-
-            if (!IsValidAggregationForDataType(aggregationFunction, dataType))
+            else
             {
-                var validFunctions = GetValidAggregationsForDataType(dataType);
-                throw new InvalidOperationException($"Aggregation function '{aggregationFunction}' is not valid for {dataType} field '{fieldName}'. Valid functions: {string.Join(", ", validFunctions)}");
+                // The caller can select by displayed name, which can differ from the source column name.
+                sourceField = GetFieldForManipulation(pivot, field.SourceName);
             }
+
+            string dataType = PivotTableHelpers.DetectFieldDataType(sourceField ?? field);
+            ValidateAggregation(aggregationFunction, dataType, fieldName);
 
             int comFunction = GetComAggregationFunction(aggregationFunction);
             field.Function = (Excel.XlConsolidationFunction)comFunction;
@@ -428,20 +424,36 @@ public class RegularPivotTableFieldStrategy : IPivotTableFieldStrategy
     private static Excel.PivotField? FindDataField(Excel.PivotTable pivot, string fieldName)
     {
         Excel.PivotFields? fields = null;
+        Excel.PivotField? sourceMatch = null;
+        bool ambiguousSource = false;
         try
         {
             fields = (Excel.PivotFields)pivot.DataFields;
-            for (var index = 1; index <= fields.Count; index++)
+            int count = fields.Count;
+            for (var index = 1; index <= count; index++)
             {
                 Excel.PivotField? field = null;
                 try
                 {
                     field = fields.Item(index);
-                    if (string.Equals(field.SourceName, fieldName, StringComparison.Ordinal))
+                    if (string.Equals(field.Name, fieldName, StringComparison.OrdinalIgnoreCase))
                     {
                         var found = field;
                         field = null;
                         return found;
+                    }
+
+                    if (string.Equals(field.SourceName, fieldName, StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (sourceMatch is not null)
+                        {
+                            ambiguousSource = true;
+                        }
+                        else
+                        {
+                            sourceMatch = field;
+                            field = null;
+                        }
                     }
                 }
                 finally
@@ -449,10 +461,18 @@ public class RegularPivotTableFieldStrategy : IPivotTableFieldStrategy
                     ComUtilities.Release(ref field);
                 }
             }
-            return null;
+            if (ambiguousSource)
+                throw new OperationFailureException(OperationFailureCategory.Conflict,
+                    $"Source field '{fieldName}' identifies multiple displayed value fields. " +
+                    "Use the exact valueFields.fieldName from list-fields.");
+
+            var match = sourceMatch;
+            sourceMatch = null;
+            return match;
         }
         finally
         {
+            ComUtilities.Release(ref sourceMatch);
             ComUtilities.Release(ref fields);
         }
     }
@@ -610,33 +630,19 @@ public class RegularPivotTableFieldStrategy : IPivotTableFieldStrategy
 
     #region Helper Methods
 
-    private static bool IsValidAggregationForDataType(AggregationFunction function, string dataType)
+    private static void ValidateAggregation(AggregationFunction function, string dataType, string fieldName)
     {
-        return dataType switch
+        AggregationFunction[] allowed = dataType switch
         {
-            "Number" => true,
-            "Date" => function is AggregationFunction.Count or AggregationFunction.CountNumbers or
-                      AggregationFunction.Max or AggregationFunction.Min,
-            "Text" => function == AggregationFunction.Count,
-            "Boolean" => function is AggregationFunction.Count or AggregationFunction.Sum,
-            _ => function == AggregationFunction.Count
+            "Number" => NumericAggregations,
+            "Date" => [AggregationFunction.Count, AggregationFunction.CountNumbers, AggregationFunction.Max, AggregationFunction.Min],
+            "Boolean" => [AggregationFunction.Count, AggregationFunction.Sum],
+            _ => [AggregationFunction.Count]
         };
-    }
-
-    private static List<string> GetValidAggregationsForDataType(string dataType)
-    {
-        // NOTE: "Unknown" type includes calculated fields where we can't determine the data type.
-        // Calculated fields typically produce numeric results, so we allow all numeric aggregations.
-        // If the aggregation is truly invalid, Excel COM will throw an error at runtime.
-        return dataType switch
-        {
-            "Number" => ["Sum", "Count", "Average", "Max", "Min", "Product", "CountNumbers", "StdDev", "StdDevP", "Var", "VarP"],
-            "Date" => ["Count", "CountNumbers", "Max", "Min"],
-            "Text" => ["Count"],
-            "Boolean" => ["Count", "Sum"],
-            // Unknown = calculated fields or fields we can't inspect - allow all numeric operations
-            _ => ["Sum", "Count", "Average", "Max", "Min", "Product", "CountNumbers", "StdDev", "StdDevP", "Var", "VarP"]
-        };
+        if (!allowed.Contains(function))
+            throw new InvalidOperationException(
+                $"Aggregation function '{function}' is not valid for {dataType} field '{fieldName}'. " +
+                $"Valid functions: {string.Join(", ", allowed)}");
     }
 
     private static int GetComAggregationFunction(AggregationFunction function)

@@ -364,14 +364,16 @@ internal sealed partial class ExcelController : IDisposable
                     "Session not found. This controller has no active session or retained close result for that ID. No close or save was started.");
             else
             {
+                Task<ExcelWorkerClient> utility;
                 lock (_utilityLock)
                 {
                     if (_utility is null || _utility.IsFaulted || _utility.IsCanceled
                         || _utility.IsCompletedSuccessfully && (!_utility.Result.Registration.Worker.IsAlive()
                             || _utility.Result.Snapshot?.Releasing == true))
                         _utility = StartWorkerAsync(null, CancellationToken.None);
+                    utility = _utility;
                 }
-                worker = await _utility.WaitAsync(request.CallerCancellation);
+                worker = await utility.WaitAsync(request.CallerCancellation);
             }
 
             if (reservedPaths.Count > 0)
