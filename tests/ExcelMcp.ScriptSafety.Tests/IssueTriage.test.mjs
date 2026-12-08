@@ -310,6 +310,33 @@ test('workflow preserves safety boundaries and uses hosted Windows', () => {
     assert.doesNotMatch(setup, /EXCEL_COPILOT_ENABLED|self-hosted/);
 });
 
+test('Issue Triage source, generated steps and action lock agree on runtime pins', () => {
+    const workflows = path.join(root, '.github', 'workflows');
+    const source = fs.readFileSync(path.join(workflows, 'issue-triage.md'), 'utf8');
+    const generated = fs.readFileSync(path.join(workflows, 'issue-triage.lock.yml'), 'utf8');
+    const setup = fs.readFileSync(path.join(workflows, 'docs', 'issue-triage-setup.md'), 'utf8');
+    const { entries } = JSON.parse(fs.readFileSync(path.join(root, '.github', 'aw', 'actions-lock.json'), 'utf8'));
+
+    const nodeRefs = new Set(Array.from(source.matchAll(/^\s*-\s+uses:\s+actions\/setup-node@([^\s#]+)/gm), match => match[1]));
+    assert.equal(nodeRefs.size, 1, 'Issue Triage source must select one setup-node version.');
+    const [nodeRef] = nodeRefs;
+    const compilerRef = setup.match(/\bgh aw compile issue-triage --gh-aw-ref ([a-f0-9]{40})\b/)?.[1];
+    assert.ok(compilerRef, 'The compiler revision must be pinned in Issue Triage setup.');
+
+    for (const [action, ref, uses] of [
+        ['actions/setup-node', nodeRef, /^\s*(?:-\s+)?uses:\s+actions\/setup-node@([^\s#]+)/gm],
+        ['github/gh-aw/actions/setup', compilerRef, /^\s*(?:-\s+)?uses:\s+github\/gh-aw\/actions\/setup@([^\s#]+)/gm],
+    ]) {
+        const entry = entries[action + '@' + ref];
+        assert.ok(entry, 'No action lock entry for ' + action + '@' + ref);
+        assert.equal(entry.repo, action);
+        assert.equal(entry.version, ref);
+        assert.match(entry.sha, /^[a-f0-9]{40}$/);
+        const actual = new Set(Array.from(generated.matchAll(uses), match => match[1]));
+        assert.deepEqual(actual, new Set([entry.sha]), 'Generated steps differ from the action lock for ' + action);
+    }
+});
+
 test('generated workflow makes the validated target available to the agent and isolates assignment', () => {
     const source = fs.readFileSync(path.join(root, '.github', 'workflows', 'issue-triage.lock.yml'), 'utf8');
     const job = (lock, name) => {
