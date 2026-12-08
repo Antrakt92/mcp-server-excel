@@ -15,6 +15,31 @@ public sealed class PivotTableRequiredRefreshTests
 {
     private const string WorkbookPath = "fixture.xlsx";
 
+    [Fact]
+    public void AddValueField_UnknownDataTypeReportsOnlySupportedAggregation()
+    {
+        var emptyItems = ExcelInterfaceProxy.Create<Excel.PivotItems>((method, _) =>
+            method.Name == "get_Count" ? 0 : throw new NotSupportedException(method.Name));
+        var field = ExcelInterfaceProxy.Create<Excel.PivotField>((method, _) => method.Name switch
+        {
+            "get_IsCalculated" => false,
+            "get_DataType" => (Excel.XlPivotFieldDataType)0,
+            "PivotItems" => emptyItems,
+            _ => throw new NotSupportedException(method.Name)
+        });
+        var fields = ExcelInterfaceProxy.Create<Excel.PivotFields>((method, _) =>
+            method.Name == "Item" ? field : throw new NotSupportedException(method.Name));
+        var pivot = ExcelInterfaceProxy.Create<Excel.PivotTable>((method, _) =>
+            method.Name == "PivotFields" ? fields : throw new NotSupportedException(method.Name));
+
+        var strategy = new RegularPivotTableFieldStrategy();
+        var error = Assert.Throws<InvalidOperationException>(() =>
+            strategy.AddValueField(pivot, "Field", AggregationFunction.Average, null, WorkbookPath));
+
+        Assert.Equal("Aggregation function 'Average' is not valid for Unknown field 'Field'. Valid functions: Count",
+            error.Message);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

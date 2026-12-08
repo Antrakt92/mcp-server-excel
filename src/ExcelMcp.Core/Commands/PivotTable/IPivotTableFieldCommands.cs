@@ -124,7 +124,7 @@ public interface IPivotTableFieldCommands
     /// </summary>
     /// <param name="batch">Excel batch session</param>
     /// <param name="pivotTableName">Name of the PivotTable</param>
-    /// <param name="fieldName">Name of the field</param>
+    /// <param name="fieldName">Field name. For repeated regular Values fields, use the displayed valueFields.fieldName from list-fields.</param>
     /// <param name="aggregationFunction">Aggregation function to set</param>
     /// <returns>Applied function and sample calculation result</returns>
     [ServiceAction("set-field-function")]
@@ -155,7 +155,7 @@ public interface IPivotTableFieldCommands
     /// </summary>
     /// <param name="batch">Excel batch session</param>
     /// <param name="pivotTableName">Name of the PivotTable</param>
-    /// <param name="fieldName">Name of the field</param>
+    /// <param name="fieldName">Field name. For repeated regular Values fields, use the displayed valueFields.fieldName from list-fields.</param>
     /// <param name="customName">Custom name to set</param>
     /// <returns>Applied name and field reference</returns>
     [ServiceAction("set-field-name")]
@@ -167,7 +167,7 @@ public interface IPivotTableFieldCommands
     /// </summary>
     /// <param name="batch">Excel batch session</param>
     /// <param name="pivotTableName">Name of the PivotTable</param>
-    /// <param name="fieldName">Field name. OLAP measures accept the exact cube-field name, bare measure name, or exact displayed value-field or cube caption.</param>
+    /// <param name="fieldName">Field name. For repeated regular Values fields, use the displayed valueFields.fieldName from list-fields. OLAP measures accept the exact cube-field name, bare measure name, or exact displayed value-field or cube caption.</param>
     /// <param name="numberFormat">Invariant/en-US number format string, including custom currency formats. Excel displays local numeric separators.</param>
     /// <returns>Applied format read back from Excel, with the selected OLAP value field's first displayed data cell when available.</returns>
     [ServiceAction("set-field-format")]
