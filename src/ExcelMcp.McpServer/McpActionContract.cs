@@ -32,7 +32,7 @@ internal static class McpActionContract
         return null;
     }
 
-    internal static (string Name, bool Required, bool AllowsEmpty, string? Alternative)[] GetParameters(string tool, string action)
+    internal static (string Name, bool Required, string? Alternative)[] GetParameters(string tool, string action)
     {
         var method = ManualMethods.SingleOrDefault(method =>
             method.GetCustomAttribute<McpServerToolAttribute>()!.Name == tool);
@@ -41,8 +41,8 @@ internal static class McpActionContract
         return method.GetParameters()
             .SelectMany(parameter => parameter.GetCustomAttributes<McpActionParameterAttribute>()
                 .Where(attribute => attribute.Action == action)
-                .Select(attribute => (Name: parameter.Name!, Required: attribute.Required, AllowsEmpty: false, Alternative: (string?)null)))
-            .Prepend(("action", true, false, (string?)null))
+                .Select(attribute => (Name: parameter.Name!, Required: attribute.Required, Alternative: (string?)null)))
+            .Prepend(("action", true, (string?)null))
             .ToArray();
     }
 
