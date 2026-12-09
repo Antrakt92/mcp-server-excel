@@ -7,6 +7,7 @@ retains the original project's version numbers and contributor credits.
 
 | Version | Published | Summary |
 | --- | --- | --- |
+| [5.13.3](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.13.3) | 2026-12-09 | Excel readiness and batch recovery |
 | [5.13.2](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.13.2) | 2026-12-08 | PivotTable field edits and worker reliability |
 | [5.13.1](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.13.1) | 2026-12-04 | Workbook comparison, chart types, and session reliability |
 | [5.13.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.13.0) | 2026-12-02 | Window diagnostics, VBA, and batch reliability |
@@ -45,6 +46,13 @@ retains the original project's version numbers and contributor credits.
 | [3.0.1](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v3.0.1) | 2026-10-29 | Named-range and chart fixes, idle-resource repair, dependency updates |
 | [3.0.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v3.0.0) | 2026-10-29 | Audit sessions, bounded reads, guarded VBA and CLI migration |
 | [2.5.4](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v2.5.4) | 2026-10-25 | First stable fork: process lifetime and portable packages |
+
+## 5.13.3 — 2026-12-09
+
+- Queued workbook readiness checks now ask Excel to cancel blocked COM calls. If the check ends without confirming readiness, save and close still wait for a confirmed state. Unsaved work stays in Excel.
+- If a batch opens, creates, or attaches to a workbook and receives an invalid session ID, the CLI and MCP keep the results already returned and stop the batch with an explicit unknown outcome.
+- The refresh-all guidance now explains that the workbook command explicitly refreshes connections, including those excluded from Excel’s own Refresh All. The command’s behavior is unchanged.
+- Removed unused internal PivotTable field enumeration code. The CLI and MCP field-listing commands continue to use the same implementation.
 
 ## 5.13.2 — 2026-12-08
 
