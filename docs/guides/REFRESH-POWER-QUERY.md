@@ -78,9 +78,9 @@ Parameter and connection-only queries are skipped because they have nothing of
 their own to refresh; Excel evaluates them when the loaded queries that use
 them refresh. If a query or PivotTable refresh fails, the operation continues
 where possible, reports `success: false`, and the CLI exits with code 1.
-Successful refreshes keep their new data. For Excel-style workbook-wide refresh
-of Power Query and other data connections plus all PivotTables, use
-`workbook refresh-all`.
+Successful refreshes keep their new data. Use `workbook refresh-all` to also
+refresh other workbook data connections and all PivotTables. This includes
+connections excluded from Excel's Refresh All.
 
 ## Include a trace summary
 

@@ -253,11 +253,11 @@ reported, not hidden or converted into success. An Excel execution cancellation
 or lost connection stops the run. A caller deadline or cancellation ends only
 the caller's wait: the outstanding run can continue, and its session is retained.
 
-The separate `workbook refresh-all` action matches Excel's workbook-wide
-refresh behavior: it refreshes Power Query loads, other workbook data
-connections, and all PivotTables. It reports outcomes for queries, connections,
-and PivotTables separately. Use it when other workbook connections should be
-included; `powerquery refresh-all` does not refresh unrelated connections.
+The separate `workbook refresh-all` action explicitly refreshes Power Query
+loads, other workbook data connections, and all PivotTables, including
+connections excluded from Excel's Refresh All. It reports outcomes for queries,
+connections, and PivotTables separately. Use `powerquery refresh-all` to leave
+unrelated connections alone.
 
 To refresh only selected queries, inspect `get-load-config` to identify loaded
 destinations and refresh each intended loaded query by name. Refresh dependent
