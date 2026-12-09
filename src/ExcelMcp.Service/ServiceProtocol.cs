@@ -89,6 +89,19 @@ public sealed class ServiceResponse
     /// <summary>JSON-serialized result data.</summary>
     public string? Result { get; init; }
 
+    internal ResultJson ValidateBatchStartupResult(string command, ResultJson result)
+    {
+        if (!result.Success || command is not ("session.open" or "session.create" or "session.attach"))
+            return result;
+
+        if (result.Data is JsonObject data && data["sessionId"] is JsonValue value &&
+            value.TryGetValue<string>(out var sessionId) && !string.IsNullOrWhiteSpace(sessionId))
+            return result;
+
+        const string message = "Workbook startup returned no valid session ID. Inspect session status before continuing.";
+        return ReadMalformedBatchResult(command, requestSessionId: null, new JsonException(message), message, readOnly: false);
+    }
+
     [System.Diagnostics.CodeAnalysis.SuppressMessage("ErrorHandling", "EXL002",
         Justification = "The fallback preserves the original service error or reports an invalid reply explicitly. Only malformed optional state is omitted.")]
     internal ResultJson ReadMalformedBatchResult(

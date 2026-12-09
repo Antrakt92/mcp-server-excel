@@ -324,6 +324,48 @@ public sealed class BatchToolProtocolTests(RecordingProgramTransportFixture fixt
     }
 
     [Theory]
+    [InlineData("session.open", """{"success":true}""", false)]
+    [InlineData("session.create", """{"success":true,"sessionId":42}""", false)]
+    [InlineData("session.attach", """{"success":true,"sessionId":" "}""", true)]
+    public async Task MalformedStartupReply_PreservesEarlierResultsAndStopsBatch(
+        string command, string reply, bool explicitDefault)
+    {
+        var arguments = Arguments(JsonSerializer.Serialize(new object[]
+        {
+            new { command = "sheet.list", sessionId = "already-open" },
+            new
+            {
+                command,
+                args = command == "session.attach"
+                    ? JsonSerializer.SerializeToElement(new { workbookId = "fixture-workbook" })
+                    : JsonSerializer.SerializeToElement(new { filePath = @"C:\fixture.xlsx" })
+            },
+            new { command = "sheet.list", sessionId = "already-open" }
+        }));
+        if (!explicitDefault)
+            arguments.Remove("workbook_session_id");
+        var call = await fixture.CallSequenceAsync("batch", arguments,
+            RecordingToolTest.Success("""{"success":true,"sheets":[]}"""),
+            RecordingToolTest.Success(reply),
+            RecordingToolTest.Success("""{"success":true,"sheets":[]}"""));
+
+        Assert.True(call.Result.IsError);
+        Assert.Equal(new[] { "sheet.list", command }, call.Requests.Select(request => request.Command));
+        using var output = Parse(call.Result);
+        var root = output.RootElement;
+        var results = root.GetProperty("results");
+        Assert.True(root.GetProperty("stoppedEarly").GetBoolean());
+        Assert.Equal(2, root.GetProperty("executedCount").GetInt32());
+        Assert.Equal(2, results.GetArrayLength());
+        Assert.True(results[0].GetProperty("success").GetBoolean());
+        Assert.Equal(0, results[0].GetProperty("index").GetInt32());
+        Assert.False(results[1].GetProperty("success").GetBoolean());
+        Assert.Equal(1, results[1].GetProperty("index").GetInt32());
+        Assert.Equal("InvalidResponse", results[1].GetProperty("errorCategory").GetString());
+        Assert.Equal("unknown", results[1].GetProperty("partialState").GetProperty("outcome").GetString());
+    }
+
+    [Theory]
     [InlineData("open", "file")]
     [InlineData("create", "file")]
     [InlineData("test", "file_read")]

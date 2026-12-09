@@ -238,7 +238,8 @@ public static partial class ExcelBatchTool
             cancellationToken: cancellationToken, operationId: operationId);
         try
         {
-            return ExcelToolsBase.ReadServiceResponse(response, command, ServiceProtocol.BatchResponseDocumentOptions);
+            return response.ValidateBatchStartupResult(command,
+                ExcelToolsBase.ReadServiceResponse(response, command, ServiceProtocol.BatchResponseDocumentOptions));
         }
         // JsonObject can also reject duplicate reply properties on first access.
         catch (Exception ex) when (ex is JsonException or ArgumentException)

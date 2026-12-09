@@ -93,6 +93,53 @@ public sealed class BatchCommandTests : IDisposable
     // MULTIPLE COMMANDS - Sequential execution
     // ============================================
 
+    [Theory]
+    [InlineData("session.open", """{"success":true}""", false)]
+    [InlineData("session.create", """{"success":true,"sessionId":42}""", false)]
+    [InlineData("session.attach", """{"success":true,"sessionId":" "}""", true)]
+    public async Task MalformedStartupReply_PreservesEarlierResultsAndStopsBatch(
+        string command, string reply, bool explicitDefault)
+    {
+        var commands = JsonSerializer.Serialize(new object[]
+        {
+            new { command = "sheet.list", sessionId = "already-open" },
+            new
+            {
+                command,
+                args = command == "session.attach"
+                    ? JsonSerializer.SerializeToElement(new { workbookId = "fixture-workbook" })
+                    : JsonSerializer.SerializeToElement(new { filePath = @"C:\fixture.xlsx" })
+            },
+            new { command = "sheet.list", sessionId = "already-open" }
+        });
+        var sent = new List<string>();
+        var result = await InProcessCliHelper.RunAsync(
+            explicitDefault ? ["batch", "--session", "default"] : ["batch"],
+            request =>
+            {
+                sent.Add(request.Command);
+                return new ServiceResponse
+                {
+                    Success = true,
+                    Result = request.Command == command ? reply : """{"success":true,"sheets":[]}"""
+                };
+            },
+            input: commands);
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.Equal(["sheet.list", command], sent);
+        var lines = result.Stdout.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries);
+        Assert.Equal(2, lines.Length);
+        using var first = JsonDocument.Parse(lines[0]);
+        using var second = JsonDocument.Parse(lines[1]);
+        Assert.True(first.RootElement.GetProperty("success").GetBoolean());
+        Assert.Equal(0, first.RootElement.GetProperty("index").GetInt32());
+        Assert.False(second.RootElement.GetProperty("success").GetBoolean());
+        Assert.Equal(1, second.RootElement.GetProperty("index").GetInt32());
+        Assert.Equal("InvalidResponse", second.RootElement.GetProperty("error").GetProperty("category").GetString());
+        Assert.Equal("unknown", second.RootElement.GetProperty("partialState").GetProperty("outcome").GetString());
+    }
+
     [Fact]
     public async Task Batch_BlockedLaterCommand_AlreadyFlushedEarlierResultAndCurrentProgress()
     {
