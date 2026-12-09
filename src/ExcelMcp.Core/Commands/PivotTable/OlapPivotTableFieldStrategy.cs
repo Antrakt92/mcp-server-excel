@@ -69,63 +69,6 @@ public partial class OlapPivotTableFieldStrategy : IPivotTableFieldStrategy
             ComUtilities.Release(ref cubeFields);
         }
     }
-    /// <inheritdoc/>
-
-    /// <inheritdoc/>
-    public PivotFieldListResult ListFields(Excel.PivotTable pivot, string workbookPath)
-    {
-        var fields = new List<PivotFieldInfo>();
-        Excel.CubeFields? cubeFields = null;
-
-        try
-        {
-            cubeFields = pivot.CubeFields;
-            int fieldCount = cubeFields.Count;
-
-            for (int i = 1; i <= fieldCount; i++)
-            {
-                Excel.CubeField? cubeField = null;
-                try
-                {
-                    cubeField = cubeFields[i];
-                    int orientation = (int)cubeField.Orientation;
-
-                    // Skip hidden fields
-                    if (orientation == XlPivotFieldOrientation.xlHidden)
-                        continue;
-
-                    var fieldInfo = new PivotFieldInfo
-                    {
-                        Name = cubeField.Name?.ToString() ?? $"Field{i}",
-                        CustomName = cubeField.Caption?.ToString() ?? "",
-                        Area = (PivotFieldArea)orientation,
-                        DataType = "Cube" // OLAP fields are always Cube type
-                    };
-
-                    // OLAP doesn't support AvailableValues like Regular PivotTables
-                    // Values come from OLAP dimension hierarchies
-
-                    fields.Add(fieldInfo);
-                }
-                finally
-                {
-                    ComUtilities.Release(ref cubeField);
-                }
-            }
-
-            return new PivotFieldListResult
-            {
-                Success = true,
-                Fields = fields,
-                FilePath = workbookPath
-            };
-        }
-        finally
-        {
-            ComUtilities.Release(ref cubeFields);
-        }
-    }
-    /// <inheritdoc/>
 
     /// <inheritdoc/>
     [System.Diagnostics.CodeAnalysis.SuppressMessage("ErrorHandling", "EXL002", Justification = "Field-operation failure transport returns Success=false with the original native message; cancellation and disconnected sessions propagate.")]

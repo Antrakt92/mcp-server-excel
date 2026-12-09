@@ -10,11 +10,6 @@ namespace Sbroenne.ExcelMcp.Core.Commands.PivotTable;
 public interface IPivotTableFieldStrategy
 {
     /// <summary>
-    /// Lists all fields in the PivotTable
-    /// </summary>
-    PivotFieldListResult ListFields(Excel.PivotTable pivot, string workbookPath);
-
-    /// <summary>
     /// Adds a field to the Row area
     /// </summary>
     PivotFieldResult AddRowField(Excel.PivotTable pivot, string fieldName, int? position, string workbookPath);

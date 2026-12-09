@@ -116,7 +116,12 @@ public sealed class BatchResultShapeTests
                 return new ServiceResponse
                 {
                     Success = true,
-                    Result = request.Command == "session.test" ? """{"canOpen":true}""" : """{"success":true}"""
+                    Result = request.Command switch
+                    {
+                        "session.test" => """{"canOpen":true}""",
+                        "session.open" or "session.create" or "session.attach" => """{"success":true,"sessionId":"selected"}""",
+                        _ => """{"success":true}"""
+                    }
                 };
             },
             input);

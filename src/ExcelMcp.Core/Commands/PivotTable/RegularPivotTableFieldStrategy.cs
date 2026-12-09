@@ -32,64 +32,6 @@ public class RegularPivotTableFieldStrategy : IPivotTableFieldStrategy
     }
 
     /// <inheritdoc/>
-    public PivotFieldListResult ListFields(Excel.PivotTable pivot, string workbookPath)
-    {
-        var fields = new List<PivotFieldInfo>();
-        Excel.PivotFields? pivotFields = null;
-
-        try
-        {
-            pivotFields = (Excel.PivotFields)pivot.PivotFields();
-            int fieldCount = pivotFields.Count;
-
-            for (int i = 1; i <= fieldCount; i++)
-            {
-                Excel.PivotField? field = null;
-                try
-                {
-                    field = pivotFields.Item(i);
-                    object? sourceName = field.SourceName;
-                    if (PivotTableHelpers.IsValuesPlaceholderField(field, sourceName))
-                        continue; // Excel's synthetic Values field has an error VARIANT, not a source column.
-                    int orientation = (int)field.Orientation;
-
-                    var fieldInfo = new PivotFieldInfo
-                    {
-                        Name = sourceName?.ToString() ?? field.Name?.ToString() ?? $"Field{i}",
-                        CustomName = field.Caption?.ToString() ?? "",
-                        Area = (PivotFieldArea)orientation,
-                        DataType = PivotTableHelpers.DetectFieldDataType(field)
-                    };
-
-                    // For value fields, get function from DataFields
-                    if (orientation == XlPivotFieldOrientation.xlDataField)
-                    {
-                        int comFunction = (int)field.Function;
-                        fieldInfo.Function = PivotTableHelpers.GetAggregationFunctionFromCom(comFunction);
-                    }
-
-                    fields.Add(fieldInfo);
-                }
-                finally
-                {
-                    ComUtilities.Release(ref field);
-                }
-            }
-
-            return new PivotFieldListResult
-            {
-                Success = true,
-                Fields = fields,
-                FilePath = workbookPath
-            };
-        }
-        finally
-        {
-            ComUtilities.Release(ref pivotFields);
-        }
-    }
-
-    /// <inheritdoc/>
     public PivotFieldResult AddRowField(Excel.PivotTable pivot, string fieldName, int? position, string workbookPath)
     {
         Excel.PivotField? field = null;

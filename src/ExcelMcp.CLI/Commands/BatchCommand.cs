@@ -298,7 +298,8 @@ internal sealed class BatchCommand : AsyncCommand<BatchCommand.Settings>
             ResultJson outcome;
             try
             {
-                outcome = connection.ReadResponse(request, response, receiptLookups[i]);
+                outcome = response.ValidateBatchStartupResult(command,
+                    connection.ReadResponse(request, response, receiptLookups[i]));
             }
             // Duplicate JSON properties can throw ArgumentException when JsonObject first reads them.
             catch (Exception ex) when (ex is JsonException or ArgumentException)
