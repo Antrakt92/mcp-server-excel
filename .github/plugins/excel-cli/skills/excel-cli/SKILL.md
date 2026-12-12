@@ -2,17 +2,27 @@
 name: excel-cli
 description: >
   Quick start for changing or checking an Excel workbook with the excelcli
-  command. Use before your first excelcli call. Gives the usual open, change,
-  check and save routine and the exact batch names for common actions, so you
-  can skip most --help and list-actions lookups.
+  command. Use before your first excelcli call to choose an inspection or
+  editing session and find common batch actions.
 ---
 
 # excelcli quick start
 
-If `excelcli` is not on PATH, run this plugin's `bin\start-cli.ps1` by its full
-path with the same arguments.
+Use the intended installation, including its configured path if it is missing
+from PATH. This plugin's `bin\start-cli.ps1` runs `npx -y @sbroenne/excelcli@latest`
+and may download and run upstream code even for `--help`. Use it only when that
+source and download are authorized. Never substitute it for the portable fork.
 
-## The routine: about three calls
+## Inspect without editing
+
+For a closed workbook in the portable fork, use `session open <FILE> --read-only`
+or pass `"readOnly":true` in the batch `session.open` args. Confirm `auditOnly:true`
+and reuse the returned session for reads. If the installed CLI lacks this mode,
+stop and choose a verified read-only route. Close only your own unchanged
+session with `session close --session <sessionId>`. Unexpected interactive edits
+need an ownership check before closing because close can discard them.
+
+## Edit and save when requested
 
 1. **Open and look** in one batch. Start the batch with `session.open`; later
    entries in the same batch use that workbook automatically. Read what you
@@ -50,11 +60,11 @@ the same session.
 
 ## Exact names for common actions
 
-Only run `<group> <action> --help` for actions that are not listed here.
+Check `<group> <action> --help` when support or argument names are uncertain.
 
 | Command | args |
 |---|---|
-| `session.open` | `filePath` |
+| `session.open` | `filePath`, `readOnly` (portable fork, optional) |
 | `session.close` | `save` (true/false) |
 | `sheet.list` | none |
 | `sheet.create` | `sheetName` |
