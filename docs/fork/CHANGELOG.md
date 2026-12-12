@@ -7,6 +7,7 @@ retains the original project's version numbers and contributor credits.
 
 | Version | Published | Summary |
 | --- | --- | --- |
+| [5.14.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.14.0) | 2026-12-12 | Print area checks and selective PDF export |
 | [5.13.3](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.13.3) | 2026-12-09 | Excel readiness and batch recovery |
 | [5.13.2](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.13.2) | 2026-12-08 | PivotTable field edits and worker reliability |
 | [5.13.1](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.13.1) | 2026-12-04 | Workbook comparison, chart types, and session reliability |
@@ -46,6 +47,15 @@ retains the original project's version numbers and contributor credits.
 | [3.0.1](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v3.0.1) | 2026-10-29 | Named-range and chart fixes, idle-resource repair, dependency updates |
 | [3.0.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v3.0.0) | 2026-10-29 | Audit sessions, bounded reads, guarded VBA and CLI migration |
 | [2.5.4](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v2.5.4) | 2026-10-25 | First stable fork: process lifetime and portable packages |
+
+## 5.14.0 — 2026-12-12
+
+- Check a saved XLSX or XLSM before printing with `file_read audit-print` or `excelcli session audit-print`. See missing formula results and separate visible errors from hidden cells and errors outside the print area. The report omits formula text and values. It flags unresolved markup and rejects duplicate cached values. Saved results can be stale.
+- Export selected print areas with `workbook export-print-areas`. Use a hidden, read-only Excel session with macros disabled. The result gives the page count of the new PDF. The workbook stays open for you to close without saving.
+- Batch input accepts an optional UTF-8 byte order mark. The CLI rejects malformed bytes before sending commands, so it cannot silently substitute characters in a file path or cell value. UTF-16 and UTF-32 files with a byte order mark remain supported.
+- Updated System.Text.Json to 11.0.1.
+
+See the [print workflow](https://github.com/Antrakt92/mcp-server-excel/blob/v5.14.0/docs/reference/workbook.md#check-a-report-before-printing) for examples.
 
 ## 5.13.3 — 2026-12-09
 
