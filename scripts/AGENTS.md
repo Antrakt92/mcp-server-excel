@@ -5,7 +5,7 @@ the root task map requires them outside this directory.
 
 - MSBuild owns .NET dependency evaluation, restore and incremental compilation.
   Do not add a project XML interpreter or source-hash freshness cache.
-- `Get-ValidationPlan.ps1` owns explicit changed-path rules. Standard .NET and
+- The `Get-ValidationPlan` function in `Get-ValidationPlan.ps1` owns explicit changed-path rules. Standard .NET and
   xUnit commands own compilation, test discovery and execution; shared
   PowerShell coordinates groups, deadlines and required-case evidence.
   Do not recreate source-reference inference or a custom build executable.
@@ -28,9 +28,12 @@ the root task map requires them outside this directory.
   even on self-hosted desktops with `CI=true`. Validate PID/start-time identity
   and use the retained process handle. Never save or stop Excel, MCP,
   foreground CLI or another worktree's service as build cleanup.
-- `release.yml` owns versions/changelogs. Do not dispatch publication as a test.
-  Follow the publication guides before authorized publication changes.
+- For this fork follow [portable packaging](../docs/fork/BUILD.md) and
+  [fork publication](../docs/fork/OVERVIEW.md#build-and-verify). Require a
+  confirmed stable GitHub release before the fork registry workflow.
+  `release.yml` owns upstream versions and changelogs only. Do not dispatch
+  publication as a test.
 
 Procedures and build ownership: [Development](../docs/DEVELOPMENT.md#build-and-check-ownership),
-[test commands](../tests/README.md), [release](../docs/RELEASE-STRATEGY.md),
+[test commands](../tests/README.md), [upstream release](../docs/RELEASE-STRATEGY.md),
 and [plugin publication](../.github/workflows/docs/publish-plugins-setup.md#maintenance-and-updates).

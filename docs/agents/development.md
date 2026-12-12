@@ -78,6 +78,10 @@ authorized to provision. The script checks the reviewed installer hash and
 Microsoft signature, never requests a restart, and fails if installation
 requires further action. Ordinary builds never install software.
 
+For an existing isolated Microsoft importer, follow the
+[build instructions](../fork/BUILD.md) for `AdoTypeLibraryImporterPath`.
+Pass the same path to `-ImporterPath` when validating the importer directly.
+
 `scripts\Import-AdoDefinitions.ps1 -ValidateOnly` verifies the installed tool
 and signed Windows ADO 2.8 definitions. Normal `dotnet build` imports those
 definitions into each project's `obj` directory and embeds only the used types.
@@ -172,16 +176,12 @@ diff, followed by `ponytail-review` when available. Local sessions may run the
 same installer explicitly; ordinary app setup does not silently execute it.
 Record concrete failure paths and tests, not just checklist completion.
 
-The October 2026 inspection of the active `main` ruleset found Copilot review on
-push enabled, draft review disabled, zero required approvals, and required
-conversation resolution. Required status checks were `CI Gate`, `Docs Site`,
-`dependency-review`, `CodeQL Completion`, and `Verify changeset present`;
-CODEOWNERS names one owner. These are observed settings, not settings applied
-by this repository change. Copilot review is advisory, not a required approval
-or status check; its unresolved threads can still block merging. Conversation
-resolution does not establish that a defect was fixed.
-Recheck live rules before relying on them; changing approval policy requires
-separate authorization. Setup workflows prepare tools, not code-review results.
+Check the destination repository and base branch before relying on hosted
+checks. For a fork PR, confirm the base is `Antrakt92/mcp-server-excel`.
+Inspect the live rules for that branch and the checks on the exact PR head.
+A workflow file or the absence of failing checks does not prove a run
+completed. Verify review requirements and unresolved threads separately.
+Setup workflows prepare tools. They do not establish that a review ran.
 
 GitHub's integrated agent firewall does not protect Windows runners;
 this configuration does not change firewall settings or provision runners.

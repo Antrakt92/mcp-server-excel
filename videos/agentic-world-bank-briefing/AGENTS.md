@@ -71,19 +71,17 @@ npm run slides
 After composition or source edits, run `npm run build` and then `npm run check`.
 For a HyperFrames update, use the documented project-upgrade flow and keep the
 new pin only if `npm run check` passes. Fix other errors and review warnings
-before handoff. PowerShell drops the `--` in `npm run dev -- --background`,
-so run the locked local CLI after `npm ci`:
-
-```powershell
-npm exec --no -- hyperframes preview --background
-npm exec --no -- hyperframes preview --status
-npm exec --no -- hyperframes preview --stop
-```
+before handoff. Use the same [locked preview commands](../excel-mcp-intro/AGENTS.md#checks-and-preview)
+from this composition's own directory.
 
 ## Render and publication
 
 `npm run render` writes `renders/agentic-world-bank-briefing-4k.mp4` at
 `--quality=high --crf=18 --resolution=landscape-4k`. Use `npm run render:draft`
 only for previews. Verify the output's dimensions and encoding before upload.
-YouTube upload and website embedding need the owner's approval; follow the
-publication steps in [the introduction video guide](../excel-mcp-intro/AGENTS.md#youtube-publication).
+Get the owner's approval before YouTube upload and website embedding. Use
+this composition's production file. Verify the new watch page and 2160p playback,
+then check the previous ID in `gh-pages/docs/samples/world-bank-briefing.md`,
+`gh-pages/sitegen/sitemap.py` and `gh-pages/tests/test_sample_download.py`.
+Keep the introduction video separate. Run [website checks](../../gh-pages/README.md#checks)
+before the PR and verify the published sample page and sitemap after deployment.

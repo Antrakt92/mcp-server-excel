@@ -17,20 +17,28 @@
   Website and release automation consume the reviewed include; the website's
   capability catalogue also uses canonical feature sections. Do not count files
   or folders, or add a post-merge rewrite of `main`.
-- Website pages are thin wrappers over canonical repository docs.
+- The fork website is the standalone static tree in `docs/fork/landing/`.
+  Serve that directory as the site root. Check the home page, quick start,
+  demo, relative links and assets on mobile and desktop. Keep `llms.txt` and
+  examples consistent with the distributed tools. The demo receipt identifies
+  the recorded version. Verify deployed content separately after publication.
+- The upstream MkDocs pages are thin wrappers over canonical repository docs.
   `gh-pages/hooks.py` and `gh-pages/sitegen/` write gitignored `_generated`
   snippets and machine-readable outputs. Do not hand-copy or separately maintain
   that content.
-- Adding/moving a published source requires its `PAGES` entry in
+- Adding/moving an upstream MkDocs source requires its `PAGES` entry in
   `gh-pages/sitegen/sources.py`, wrapper snippet, MkDocs nav, and deploy path
   filter to agree.
   Use local website links for published targets.
 
 Authoring procedures: `docs/CONTRIBUTING.md` and `gh-pages/README.md`.
 
-Website checks, from `gh-pages`:
+For MkDocs sources follow [the venv setup](../gh-pages/README.md#setup-one-time).
+Run these checks from `gh-pages` with that environment active. They do not
+validate the standalone fork site.
 
 ```powershell
+python -m unittest discover -s tests
 python -m mkdocs build --strict --clean
 python audit_site.py
 python check_deploy_paths.py
