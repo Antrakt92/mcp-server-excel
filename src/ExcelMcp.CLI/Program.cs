@@ -1,4 +1,3 @@
-using System.Text;
 using Sbroenne.ExcelMcp.Service;
 using Sbroenne.ExcelMcp.CLI.Commands;
 using Sbroenne.ExcelMcp.CLI.Generated;
@@ -26,9 +25,7 @@ internal sealed class Program
 
         // Decode the pipe before the runtime captures Console.In, without changing the console code page.
         if (Console.IsInputRedirected)
-            Console.SetIn(new StreamReader(Console.OpenStandardInput(),
-                new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true),
-                detectEncodingFromByteOrderMarks: false, leaveOpen: true));
+            Console.SetIn(BatchCommand.OpenInput(Console.OpenStandardInput()));
 
         using var cancellation = new CancellationTokenSource();
         var signalGate = new object();

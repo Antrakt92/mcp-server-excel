@@ -614,6 +614,57 @@ public sealed class WorkbookPackageStructureTests : IDisposable
     }
 
     [Theory]
+    [InlineData("<v>42</v><v/>")]
+    [InlineData("<v/><v>42</v>")]
+    public void AuditPrint_RejectsAmbiguousCachesInEitherOrder(string caches)
+    {
+        string sheet = $"""
+            <worksheet xmlns="{SpreadsheetNamespace}"><sheetData>
+              <row r="1"><c r="A1"><f>6*7</f>{caches}</c></row>
+            </sheetData></worksheet>
+            """;
+        string path = Workbook(extraParts: [("xl/worksheets/sheet1.xml", sheet)]);
+
+        var error = Assert.Throws<InvalidDataException>(() =>
+            WorkbookPackageComparison.AuditPrint(path, "Data", "A1", default));
+        Assert.Contains("Multiple cached values", error.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("formula", false)]
+    [InlineData("cache", false)]
+    [InlineData("columns", false)]
+    [InlineData("drawing", true)]
+    public void AuditPrint_OnlyRelevantAlternateContentPreventsCompletion(string scope, bool complete)
+    {
+        static string Alternate(string choice, string fallback) =>
+            $"""<mc:AlternateContent><mc:Choice Requires="x14">{choice}</mc:Choice><mc:Fallback>{fallback}</mc:Fallback></mc:AlternateContent>""";
+
+        string columns = scope == "columns" ? Alternate("""<cols><col min="1" max="1" hidden="1"/></cols>""", "") : "";
+        string formula = scope == "formula" ? Alternate("<f>Other!A1</f>", "<f>1</f>") : "<f>1</f>";
+        string cache = scope == "cache" ? Alternate("<v>1</v>", "<v/>") : "<v>1</v>";
+        string drawing = scope == "drawing" ? Alternate("<drawing/>", "<legacyDrawing/>") : "";
+        string sheet = $"""
+            <worksheet xmlns="{SpreadsheetNamespace}" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+                       xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main">
+              <sheetPr/>
+              {columns}
+              <sheetData><row r="1"><c r="A1">{formula}{cache}</c></row></sheetData>
+              {drawing}
+            </worksheet>
+            """;
+        string path = Workbook(extraParts: [("xl/worksheets/sheet1.xml", sheet)]);
+
+        var result = WorkbookPackageComparison.AuditPrint(path, "Data", "A1", default);
+        Assert.True(result.Success);
+        Assert.Equal(complete, result.Complete);
+        var report = Assert.Single(result.Sheets);
+        Assert.Equal(complete, report.Complete);
+        if (complete)
+            Assert.Equal("present", Assert.Single(report.Cells).CacheState);
+    }
+
+    [Theory]
     [InlineData("Other!A1_Total", null)]
     [InlineData("Other!A1.Total", null)]
     [InlineData("'Other'!A1Δ", null)]

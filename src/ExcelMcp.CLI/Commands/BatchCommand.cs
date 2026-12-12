@@ -23,6 +23,28 @@ namespace Sbroenne.ExcelMcp.CLI.Commands;
 /// </summary>
 internal sealed class BatchCommand : AsyncCommand<BatchCommand.Settings>
 {
+    // StreamReader auto-detection silently enables replacement fallback. Keep legacy
+    // BOM-marked files readable, but reject malformed bytes before dispatch.
+    internal static StreamReader OpenInput(Stream stream)
+    {
+        Encoding encoding = new UTF8Encoding(true, true);
+        if (stream is FileStream { CanSeek: true } file)
+        {
+            Span<byte> prefix = stackalloc byte[4];
+            int length = file.ReadAtLeast(prefix, prefix.Length, throwOnEndOfStream: false);
+            file.Position -= length;
+            encoding = prefix[..length] switch
+            {
+                [0xff, 0xfe, 0, 0] => new UTF32Encoding(false, true, true),
+                [0, 0, 0xfe, 0xff] => new UTF32Encoding(true, true, true),
+                [0xff, 0xfe, ..] => new UnicodeEncoding(false, true, true),
+                [0xfe, 0xff, ..] => new UnicodeEncoding(true, true, true),
+                _ => encoding
+            };
+        }
+        return new StreamReader(stream, encoding, detectEncodingFromByteOrderMarks: false, leaveOpen: true);
+    }
+
     internal sealed class Settings : CommandSettings
     {
         [CommandOption("-i|--input <FILE>")]
@@ -453,7 +475,9 @@ internal sealed class BatchCommand : AsyncCommand<BatchCommand.Settings>
             {
                 throw new FileNotFoundException($"Input file not found: {fullPath}");
             }
-            content = await File.ReadAllTextAsync(fullPath, cancellationToken);
+            using var file = File.OpenRead(fullPath);
+            using var reader = OpenInput(file);
+            content = await reader.ReadToEndAsync(cancellationToken);
         }
 
         cancellationToken.ThrowIfCancellationRequested();
