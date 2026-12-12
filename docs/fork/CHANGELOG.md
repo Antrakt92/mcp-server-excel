@@ -943,7 +943,7 @@ and the pinned .NET SDK 10.0.403 are unchanged.
 The root and extension npm audits and all-project NuGet audit reported no
 vulnerabilities on 2026-11-01. HyperFrames 0.8.226 was rejected because its resolved
 graph contains vulnerable Undici 7.25.0. Other deferred tooling updates and their
-remaining checks are recorded in [BUILD.md](BUILD.md#deferred-tooling-updates).
+remaining checks are recorded in [BUILD.md](https://github.com/Antrakt92/mcp-server-excel/blob/v3.3.0/docs/fork/BUILD.md#deferred-tooling-updates).
 
 ### Upstream, upgrade and verification
 
