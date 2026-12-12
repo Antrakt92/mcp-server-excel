@@ -86,6 +86,8 @@ public sealed class BatchCommandTests : IDisposable
         Assert.Equal(1, result.ExitCode);
         using var json = JsonDocument.Parse(result.Stdout);
         Assert.Equal("InvalidInput", json.RootElement.GetProperty("error").GetProperty("category").GetString());
+        Assert.StartsWith(encoding == "double-bom" ? "Batch input is not valid JSON" : "Invalid batch file encoding.",
+            json.RootElement.GetProperty("error").GetProperty("message").GetString());
         Assert.DoesNotContain("caf", result.Stdout);
     }
 

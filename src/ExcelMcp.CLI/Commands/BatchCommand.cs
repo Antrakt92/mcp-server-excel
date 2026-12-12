@@ -76,7 +76,10 @@ internal sealed class BatchCommand : AsyncCommand<BatchCommand.Settings>
         }
         catch (DecoderFallbackException)
         {
-            return CliErrorOutput.WriteError($"Batch input must be UTF-8. {BatchHelp.InputHint}", "InvalidInput");
+            var message = settings.InputFile is null or "" or "-"
+                ? "Batch input must be UTF-8."
+                : "Invalid batch file encoding. Use UTF-8 or BOM-marked UTF-16 or UTF-32.";
+            return CliErrorOutput.WriteError($"{message} {BatchHelp.InputHint}", "InvalidInput");
         }
         catch (JsonException ex)
         {
