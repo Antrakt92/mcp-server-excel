@@ -39,6 +39,59 @@ public sealed class BatchCommandTests : IDisposable
     }
 
     [Theory]
+    [InlineData("latin1")]
+    [InlineData("latin1-after-utf8-bom")]
+    [InlineData("utf16")]
+    [InlineData("utf16be")]
+    [InlineData("utf32")]
+    [InlineData("utf32be")]
+    [InlineData("truncated-utf16")]
+    [InlineData("double-bom")]
+    [InlineData("utf8-bom")]
+    public async Task Batch_FileEncoding_ValidatesBeforeDispatch(string encoding)
+    {
+        const string input = """[{"command":"session.open","args":{"filePath":"C:/café.xlsx"}}]""";
+        static byte[] WithBom(Encoding encoder, string value) =>
+            [.. encoder.GetPreamble(), .. encoder.GetBytes(value)];
+        byte[] bytes = encoding switch
+        {
+            "latin1" => Encoding.Latin1.GetBytes(input),
+            "latin1-after-utf8-bom" => [.. Encoding.UTF8.GetPreamble(), .. Encoding.Latin1.GetBytes(input)],
+            "utf16" => WithBom(Encoding.Unicode, input),
+            "utf16be" => WithBom(Encoding.BigEndianUnicode, input),
+            "utf32" => WithBom(Encoding.UTF32, input),
+            "utf32be" => WithBom(new UTF32Encoding(true, true), input),
+            "truncated-utf16" => WithBom(Encoding.Unicode, input)[..^1],
+            "double-bom" => [.. Encoding.UTF8.GetPreamble(), .. Encoding.UTF8.GetBytes("\uFEFF" + input)],
+            _ => [.. Encoding.UTF8.GetPreamble(), .. Encoding.UTF8.GetBytes(input)]
+        };
+        var file = Path.Combine(_tempDir, "input.json");
+        await File.WriteAllBytesAsync(file, bytes);
+        var requests = new List<ServiceRequest>();
+        var result = await InProcessCliHelper.RunAsync(["batch", "--input", file], request =>
+        {
+            requests.Add(request);
+            return new ServiceResponse { Success = true, Result = """{"sessionId":"fixture"}""" };
+        });
+
+        if (encoding is "utf8-bom" or "utf16" or "utf16be" or "utf32" or "utf32be")
+        {
+            Assert.Equal(0, result.ExitCode);
+            using var args = JsonDocument.Parse(Assert.Single(requests).Args!);
+            Assert.Equal("C:/café.xlsx", args.RootElement.GetProperty("filePath").GetString());
+            return;
+        }
+
+        Assert.Empty(requests);
+        Assert.Equal(1, result.ExitCode);
+        using var json = JsonDocument.Parse(result.Stdout);
+        Assert.Equal("InvalidInput", json.RootElement.GetProperty("error").GetProperty("category").GetString());
+        Assert.StartsWith(encoding == "double-bom" ? "Batch input is not valid JSON" : "Invalid batch file encoding.",
+            json.RootElement.GetProperty("error").GetProperty("message").GetString());
+        Assert.DoesNotContain("caf", result.Stdout);
+    }
+
+    [Theory]
     [InlineData("create")]
     [InlineData("update")]
     public async Task Batch_PowerQueryFailure_PreservesDiagnosticsAndPartialState(string action)
@@ -836,11 +889,13 @@ public sealed class BatchCommandTests : IDisposable
 [Collection("Service")]
 public sealed class BatchProcessSmokeTests
 {
-    [Fact]
-    public async Task Batch_RedirectedUtf8_PreservesUnicodeBeforeDispatch()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Batch_RedirectedUtf8_PreservesUnicodeBeforeDispatch(bool bom)
     {
         const string command = "diag.unknown-Łódź-試験";
-        var result = await RunRedirectedBatchAsync(new UTF8Encoding(encoderShouldEmitUTF8Identifier: false),
+        var result = await RunRedirectedBatchAsync(new UTF8Encoding(encoderShouldEmitUTF8Identifier: bom),
             $$"""{"command":"{{command}}"}""");
         Assert.Equal(1, result.ExitCode);
         using var json = JsonDocument.Parse(result.Stdout);

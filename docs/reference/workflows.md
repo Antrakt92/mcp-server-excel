@@ -122,8 +122,10 @@ actions through its tool inputs. See
 [VBA project passwords](../fork/AGENT-WORKFLOWS.md#vba-project-passwords).
 
 Other actions also accept `--input <file>`. Omitting `--input` or passing
-`--input -` reads stdin. Send UTF-8 JSON without a BOM when redirecting stdin
-to `excelcli.exe` from another process. A shell wrapper may transcode the stream.
+`--input -` reads stdin. Use UTF-8 JSON for both files and redirected stdin.
+A single leading UTF-8 BOM is optional. Files also support UTF-16 and UTF-32
+with a BOM. Invalid encoding stops the batch before any commands run.
+A shell wrapper may transcode the stream.
 If you must send the JSON through a legacy PowerShell wrapper whose encoding
 you do not control, escape non-ASCII characters in the serialized JSON.
 

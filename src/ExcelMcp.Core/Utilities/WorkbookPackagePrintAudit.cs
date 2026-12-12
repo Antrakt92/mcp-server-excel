@@ -165,6 +165,8 @@ public static partial class WorkbookPackageComparison
             token.ThrowIfCancellationRequested();
             if (reader.NodeType != XmlNodeType.Element)
                 continue;
+            if (reader.NamespaceURI != ns && (reader.Depth == 1 || inSheetData || inColumns))
+                report.Complete &= !HasAlternatePrintData(reader, ns, token);
             if (reader.Depth == 1)
             {
                 inSheetData = reader.NamespaceURI == ns && reader.LocalName == "sheetData";
@@ -225,12 +227,17 @@ public static partial class WorkbookPackageComparison
             bool text = reader.GetAttribute("t") == "str";
             using var subtree = reader.ReadSubtree();
             string? kind = null, formula = null, group = null, sharedRange = null;
-            bool cached = false;
+            bool cached = false, foundCache = false;
             while (subtree.Read())
             {
                 token.ThrowIfCancellationRequested();
-                if (subtree.Depth != 1 || subtree.NodeType != XmlNodeType.Element || subtree.NamespaceURI != ns)
+                if (subtree.Depth != 1 || subtree.NodeType != XmlNodeType.Element)
                     continue;
+                if (subtree.NamespaceURI != ns)
+                {
+                    report.Complete &= !HasAlternatePrintData(subtree, ns, token);
+                    continue;
+                }
                 if (subtree.LocalName == "f")
                 {
                     if (kind is not null)
@@ -242,6 +249,9 @@ public static partial class WorkbookPackageComparison
                 }
                 else if (subtree.LocalName == "v")
                 {
+                    if (foundCache)
+                        throw new InvalidDataException("Multiple cached values in the same saved cell.");
+                    foundCache = true;
                     cached = text;
                     if (!subtree.IsEmptyElement)
                     {
@@ -322,6 +332,26 @@ public static partial class WorkbookPackageComparison
         }
         report.Complete &= foundData;
         report.Cells = cells;
+    }
+
+    // Do not guess which markup-compatibility branch Excel will use. Drawings and
+    // other unrelated alternatives do not affect the saved formula or visibility audit.
+    private static bool HasAlternatePrintData(XmlReader reader, string ns, CancellationToken token)
+    {
+        if (reader.LocalName != "AlternateContent" ||
+            reader.NamespaceURI != "http://schemas.openxmlformats.org/markup-compatibility/2006")
+            return false;
+
+        bool relevant = false;
+        using var branches = reader.ReadSubtree();
+        while (branches.Read())
+        {
+            token.ThrowIfCancellationRequested();
+            if (branches.NodeType == XmlNodeType.Element && branches.NamespaceURI == ns &&
+                branches.LocalName is "sheetFormatPr" or "cols" or "col" or "sheetData" or "row" or "c" or "f" or "v")
+                relevant = true;
+        }
+        return relevant;
     }
 
     private static int Index(XmlReader reader, string name, int maximum) =>
