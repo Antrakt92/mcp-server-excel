@@ -5,6 +5,14 @@ agents that run terminal commands. It offers the same features as the MCP
 Server and usually uses fewer AI tokens. Looking for the MCP Server instead? See the
 [MCP Server Installation Guide](INSTALLATION-MCP-SERVER.md).
 
+For the **Antrakt fork** on Windows x64, download the `ExcelMcp-Antrakt-CLI-…-win-x64.zip`
+asset from the [fork release](https://github.com/Antrakt92/mcp-server-excel/releases/latest).
+Compare `Get-FileHash -LiteralPath 'PATH-TO-ZIP' -Algorithm SHA256` with the
+matching entry in that release's `SHA256SUMS` before extracting the entire
+archive into its own folder. Run `.\excelcli.exe --version` from that folder.
+The npm, NuGet, plugin and architecture-specific installation options below
+use the upstream distribution. Keep the same launcher throughout a session.
+
 ## System Requirements
 
 ### Required
@@ -48,13 +56,11 @@ npx -y @sbroenne/excelcli@latest --version
 npx -y @sbroenne/excelcli@latest --help
 ```
 
-All CLI arguments follow the package name, for example:
+Arguments follow the package name. Check available worksheet actions without
+opening Excel.
 
 ```powershell
-npx -y @sbroenne/excelcli@latest -q session open "C:\Data\Test.xlsx"
-npx -y @sbroenne/excelcli@latest -q session list
-# Replace SESSION_ID with the ID returned by session open:
-npx -y @sbroenne/excelcli@latest -q session close --session "SESSION_ID"
+npx -y @sbroenne/excelcli@latest list-actions sheet
 ```
 
 These commands do not install bare `excelcli` on PATH. `@latest` selects the
@@ -78,8 +84,8 @@ Do not use `--omit=optional`. It forwards arguments,
 standard input/output, and exit codes to the same `excelcli.exe`; session
 management and Excel behavior are unchanged.
 
-Avoid installing multiple distributions of `excelcli` on the same PATH. Use
-`where.exe excelcli` to check which installation your shell will run.
+Avoid installing multiple distributions of `excelcli` on the same PATH. In PowerShell,
+use `Get-Command excelcli -All` to check command resolution, including wrappers.
 
 ### Standalone Executable (Also Primary)
 
@@ -101,8 +107,9 @@ Skip this section for npx and global npm installations.
 ```powershell
 $toolsDir = "C:\Tools\ExcelMcp"
 $userPath = [Environment]::GetEnvironmentVariable("PATH", "User")
-if ($userPath -notlike "*$toolsDir*") {
-    [Environment]::SetEnvironmentVariable("PATH", "$userPath;$toolsDir", "User")
+if (($userPath -split ';') -notcontains $toolsDir) {
+    $updatedPath = (@($userPath, $toolsDir) | Where-Object { $_ }) -join ';'
+    [Environment]::SetEnvironmentVariable("PATH", $updatedPath, "User")
     Write-Host "Added $toolsDir to user PATH. Restart your terminal to apply."
 }
 ```
@@ -115,11 +122,7 @@ Or manually: **Settings → System → About → Advanced system settings → En
 excelcli --version
 excelcli --help
 
-# Test with an existing workbook
-excelcli -q session open "C:\Data\Test.xlsx"
-excelcli -q session list
-# Replace SESSION_ID with the ID returned by session open:
-excelcli -q session close --session "SESSION_ID"
+excelcli list-actions sheet
 ```
 
 ---
@@ -218,14 +221,20 @@ version of an already running background service.
 
 ### Update to New Version
 
-**Before updating:** finish operations, explicitly save and close the intended
-workbook sessions, then stop the CLI service:
+Before updating, use `-q session list` with the current launcher. Resolve
+pending work with its owner. Save or close only as authorized. Once stopping
+the service will not interrupt other sessions, request shutdown through the
+same launcher. For an npx installation, run
 
 ```powershell
 npx -y @sbroenne/excelcli@latest -q service stop
 ```
 
 For standalone or global installations, use `excelcli -q service stop`.
+Check the exit code and JSON `success` flag. A timeout does not establish
+shutdown. Confirm the service has stopped with `-q service status` through
+the same launcher before replacing any files.
+
 Normal shutdown closes workbooks opened by ExcelMcp only when they have no
 unsaved changes. Unsaved or attached workbooks stay open. Excel copies left by
 an earlier service are reported, not closed. The next workbook command starts
@@ -324,23 +333,27 @@ For complete VBA command usage and a macro-enabled workbook example, see
 
 ### "Workbook is locked" or "Cannot open file"
 
-Use `excelcli session discover` and `excelcli session attach --workbook-id <ID>`
-to connect to the intended workbook if it is already open. For a new open, Excel
-handles file access and may open the file read-only. Check `excelcli workbook get-info`
-for `readOnly` before editing, and respond to any prompts in Excel.
+For a workbook already open in Excel, run `excelcli session discover`. Check
+`data.complete` and `data.errors`, verify the intended workbook and use
+`excelcli session attach --workbook-id <ID>` with that workbook's ID. Use the
+returned `data.sessionId` for subsequent operations. Do not save, close or
+discard another owner's edits.
+If Excel opens a file read-only, check the workbook state before editing.
 
 ### Permission Issues
 
-```powershell
-# Run PowerShell/CMD as Administrator if you encounter permission errors
-# excelcli.exe is a standalone exe - no installation needed
-```
+Use the same Windows account and desktop as Excel. Keep the terminal at
+normal privileges. Check access to the workbook and its parent folder,
+including write access if you intend to save. For an existing session, use
+`excelcli -q workbook get-info --session <id>` to check `data.readOnly` and
+`data.fullName`. If access is blocked, resolve it with the file owner before
+retrying. Do not elevate the terminal or change Office security settings.
 
 ---
 
 ## Uninstallation
 
-Save and close your intended workbook sessions and stop the service first.
+Follow the session and shutdown checks under [Updating the CLI](#updating-the-cli) first.
 Remove Copilot's CLI plugin with
 `copilot plugin uninstall excel-cli@awesome-copilot` if installed from Awesome
 Copilot. Use `copilot plugin uninstall excel-cli@mcp-server-excel-plugins`
@@ -374,7 +387,7 @@ dotnet tool uninstall --global Sbroenne.ExcelMcp.CLI
 After installation:
 
 1. **Learn the basics:** Try `npx -y @sbroenne/excelcli@latest --help`
-   (or `excelcli --help` for global/standalone installs) and open a test workbook
+   (or `excelcli --help` for global/standalone installs)
 2. **Explore features:** See the [feature overview](../FEATURES.md) for capabilities. Use CLI help for current actions and inputs across all 33 feature command categories.
 3. **Read the guides:**
    - [MCP Server Installation Guide](INSTALLATION-MCP-SERVER.md) - for AI assistants like Claude Desktop and Copilot Chat

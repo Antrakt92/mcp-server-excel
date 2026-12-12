@@ -74,7 +74,10 @@ The MCP and CLI ZIPs are portable Windows x64 distributions with a bundled .NET 
 
 Starting with 5.4.0, the fork publishes an MCPB desktop extension containing the same Windows x64 server as its MCP ZIP. The generated `server.json` identifies this bundle by its release URL and SHA-256 for MCP Registry publication.
 
-Each release includes `SHA256SUMS`, `RELEASE-MANIFEST.json` and `VERIFICATION-RESULTS.json`. Preserve them with the downloaded packages. GitHub's automatic source archives provide the tagged source snapshot. See [4.1.0 verification](VERIFICATION-4.1.0.md) and [recovery](RECOVERY.md) for verification and switching versions.
+Each release includes `SHA256SUMS`, `RELEASE-MANIFEST.json` and `VERIFICATION-RESULTS.json`. Preserve them with the downloaded packages. GitHub's automatic source archives provide the tagged source snapshot. Use the verification results attached to the exact release you downloaded.
+For the latest stable build see [current verification results](https://github.com/Antrakt92/mcp-server-excel/releases/latest/download/VERIFICATION-RESULTS.json).
+The [4.1.0 report](VERIFICATION-4.1.0.md) covers that historical release only.
+Follow [recovery](RECOVERY.md) before switching versions.
 
 ## Build and verify
 

@@ -25,42 +25,48 @@ know the operation names — but they are useful when scripting.
 
 === "MCP Server"
 
-    The assistant opens a session, refreshes, then closes it:
+    Use the session ID returned by a successful `file` open for the intended
+    workbook. Confirm it is an authorized editing session before refreshing.
 
     ```text
-    file(action: 'open', file_path: 'C:\reports\Q3-report.xlsx')
-    powerquery(action: 'refresh', query_name: 'SalesData', timeout_seconds: 300)
-    file(action: 'close', save: true)
+    powerquery(action: 'refresh', workbook_session_id: '<SESSION_ID>', query_name: 'SalesData', timeout_seconds: 300)
     ```
 
 === "CLI"
 
+    Verify the workbook and use the ID of its writable CLI session.
+
     ```powershell
-    $session = (excelcli -q session open C:\reports\Q3-report.xlsx | ConvertFrom-Json).data.sessionId
-    excelcli -q powerquery refresh --session $session --query-name SalesData --timeout-seconds 300
-    excelcli -q session close --session $session --save
+    $session = Read-Host 'CLI session ID'
+    if ([string]::IsNullOrWhiteSpace($session)) { throw 'Session ID required.' }
+    $reply = excelcli -q powerquery refresh --session $session --query-name SalesData --timeout-seconds 300 | ConvertFrom-Json
+    if ($LASTEXITCODE -ne 0 -or $reply.success -ne $true) {
+        throw 'Refresh failed or is incomplete. Inspect the same session.'
+    }
+    $reply.data
     ```
+
+Verify the refreshed data and save or close only when requested. A timeout
+can leave Excel working. Inspect the session before retrying or closing it.
 
 Public timeout values are always integer seconds. `refresh` defaults to a
 **30-minute** data-operation timeout when its timeout is omitted or `0`. For
-quick queries pass something smaller (60–120 seconds) so a stuck refresh fails
-fast instead of holding the session.
+quick queries a smaller limit (60–120 seconds) can return control to the caller
+sooner. It does not stop work already running in Excel.
 
 ## Understand timeout ownership
 
 | Timeout | Configure it with | Applies to | Default and range |
 |---|---|---|---|
-| Session operation timeout | MCP `file open/create` `timeout_seconds`; CLI `session open/create --timeout-seconds` | Workbook startup and operations that do not supply a dedicated data-operation timeout, including Power Query `create`, `update`, and `evaluate` | 120 seconds; 10–3600 |
-| Refresh/data-operation timeout | The refresh action's MCP `timeout_seconds`, CLI `--timeout-seconds`, or batch `timeoutSeconds` | Power Query `refresh` and `refresh-all`; `load-to` uses the same 30-minute default but has no caller override | Power Query omitted/`0`: 1800 seconds; explicit range 0–2147483. Other timeout-bearing categories use 1–2147483. |
+| Session operation timeout | MCP `file open/create` `timeout_seconds`; CLI `session open/create --timeout-seconds` | Workbook startup and operations that do not supply a dedicated data-operation timeout, including `evaluate` and `update` with refresh disabled | 120 seconds; 10–3600 |
+| Refresh/data-operation timeout | The refresh action's MCP `timeout_seconds`, CLI `--timeout-seconds`, or batch `timeoutSeconds` | Power Query `refresh` and `refresh-all`; `create`, `load-to` and `update` with refresh use the fixed 30-minute limit | Power Query omitted/`0`: 1800 seconds; explicit range 0–2147483. |
 
-A dedicated refresh/data-operation timeout replaces the session operation wait
-for that operation; the two limits are not layered. `powerquery load-to` has no
-caller timeout option and uses the fixed 30-minute data-operation timeout;
-passing `timeoutSeconds` is rejected as action-inapplicable rather than ignored.
+A data-operation timeout replaces the session wait for that operation.
+Only `refresh` and `refresh-all` accept the Power Query timeout override.
 
 ## Refresh everything
 
-Use the `refresh-all` action to refresh every query in the workbook:
+Use `refresh-all` to refresh the loaded queries in the workbook.
 
 ```powershell
 excelcli -q powerquery refresh-all --session $session
@@ -87,9 +93,10 @@ connections excluded from Excel's Refresh All.
 Add `trace: true` to MCP `powerquery` action `refresh` or `refresh-all`, or pass
 `--trace` in the CLI. The result includes a compact summary of Power Query's
 activity during that refresh, including data-source time and quiet gaps. It does
-not restart Excel. If no trace entries are found, enable tracing with MCP
+not restart Excel. If no trace entries are found, get approval before changing tracing or
+restarting Excel. For an authorized change use MCP
 `settings` action `set-pq-tracing` and `enabled=true`, or CLI
-`excelcli settings set-pq-tracing --enabled true`, then restart Excel before
+`excelcli settings set-pq-tracing --enabled true`, then arrange a safe restart with the owner before
 refreshing again. This is a per-user setting, so other Excel processes started
 while it is on may also write trace files. The setting remains enabled until
 you explicitly turn it off.
@@ -119,19 +126,19 @@ time filter to inspect a smaller trace window.
 
 ## Test M code before you save it
 
-The most valuable habit when an AI assistant writes Power Query for you is
-**test-then-commit**. The `evaluate` action runs M code and returns a data
-preview *without* creating a permanent query:
+In the authorized editing session, preview the M code with `evaluate`.
+This executes the query, so check the source and permissions first.
 
 ```text
-1. powerquery(action: 'evaluate', mCode: '...')   # test - nothing is persisted
-2. powerquery(action: 'create',   queryName: 'SalesData', mCode: '...')
-3. powerquery(action: 'refresh',  queryName: 'SalesData')
+powerquery(action: 'evaluate', workbook_session_id: '<SESSION_ID>', m_code: '...')
 ```
 
-`evaluate` returns the Power Query engine's real error message, which is far more
-useful than the COM exception you get from a failed `create`. Skipping it is how
-workbooks end up polluted with broken queries.
+Review the preview and any errors before creating a query. If the requested
+destination is a worksheet, `create` already loads the query there.
+
+```text
+powerquery(action: 'create', workbook_session_id: '<SESSION_ID>', query_name: 'SalesData', m_code: '...')
+```
 
 For large M programs, use `m_code_file` in MCP, `--m-code-file` in the CLI, or
 `mCodeFile` in batch JSON. Supply exactly one of the inline and file forms. The

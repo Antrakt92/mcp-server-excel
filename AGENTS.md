@@ -13,6 +13,15 @@ context; do not seek access to other users' sessions or elevate permissions.
 Workbook location does not change this scope. Running in the user's context
 does not authorize changes to unrelated workbooks.
 
+## Session Start
+
+Check the checkout, remotes, branch and working changes. For this fork, target
+`Antrakt92/mcp-server-excel`. Verify the base repository explicitly before
+opening a PR. The upstream project and its npm packages use their own versions.
+Read the [fork overview](docs/fork/OVERVIEW.md) for distribution work and
+[agent workflows](docs/fork/AGENT-WORKFLOWS.md) before relying on an installed
+client. A source build, an installed executable and a connected host can differ.
+
 ## Code Review Rules
 
 Report high-confidence defects introduced by the change, not style or unrelated
@@ -58,8 +67,8 @@ choices and tradeoffs; read the records relevant to an architectural change,
 not the entire collection for every task. Surface conflicts before changing a
 decision. Actionable rules belong here and in the applicable guides below.
 
-Work requests are tracked in GitHub Issues; see
-[issue tracker](docs/agents/issue-tracker.md). Contributor setup and client
+For work tracked in GitHub Issues, see the [issue tracker](docs/agents/issue-tracker.md).
+Contributor setup and client
 instruction discovery are in [agent development](docs/agents/development.md).
 
 ## Task-specific guidance
@@ -78,6 +87,7 @@ Paths are relative to the repository root.
 | `tests/**/*.cs` | [Testing strategy](tests/AGENTS.md) |
 | Workflows, project files, SDK/build configuration, PowerShell scripts, `.changeset/**` | [Build and release](scripts/AGENTS.md) |
 | README/index files, FEATURES, CHANGELOG, SECURITY, PRIVACY, docs, specs, skills, or website | [Documentation](docs/AGENTS.md) |
+| Portable fork builds, installation or publishing | [Build](docs/fork/BUILD.md), [recovery](docs/fork/RECOVERY.md), [fork distribution](docs/fork/OVERVIEW.md#distribution) |
 | Core command metadata, generators, MCP, or native help | [Product agent guidance](docs/agents/product-guidance.md) |
 | MCP Server or MCP generator | [MCP boundaries](src/ExcelMcp.McpServer/AGENTS.md) |
 | `llm-tests/**` | [LLM evaluations](llm-tests/AGENTS.md) |
@@ -284,10 +294,16 @@ PRs record the root cause, affected contracts, and validation.
   dismiss it with a clear recorded reason when no change is appropriate. Never
   leave review comments unanswered or unresolved.
 - User-visible changes require a changeset; internal/docs/tests/CI changes use
-  the `skip-changelog` PR label. Versions and `CHANGELOG.md` are release-generated.
+  the `skip-changelog` PR label. The upstream release workflow owns upstream
+  versions and `CHANGELOG.md`. Keep the [fork history](docs/fork/CHANGELOG.md)
+  separate. Do not edit upstream versions for a portable fork release.
   Follow [.changeset/README.md](.changeset/README.md) for package names and
   validate the fragment against the PR's actual base before pushing.
-- Plugin publication changes must follow
+- For an authorized fork release use [the portable builder](docs/fork/BUILD.md)
+  and the [fork publication procedure](docs/fork/OVERVIEW.md#build-and-verify).
+  Packaging does not publish or activate anything. The inherited upstream
+  release and plugin workflows cannot publish the fork.
+- Upstream plugin publication changes must follow
   `.github/workflows/docs/publish-plugins-setup.md#maintenance-and-updates`;
   the published repository is output-only.
 - Unchanged plugin output must not create publication commits/tags. Awesome

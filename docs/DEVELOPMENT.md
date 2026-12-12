@@ -55,7 +55,8 @@ Explicit `Build-ReleasePackages.ps1 -Components ...` runs may narrow components.
 The same packaging commands are available for local troubleshooting; a complete
 local package run is not required for every edit or commit. Actions runs cheap
 extension source checks before expensive packaging and retains checks of
-the finished distributions. Publication stays in authorized Actions workflows.
+the finished distributions. These are the upstream package checks. For the portable fork use
+[the fork builder](fork/BUILD.md) and [the fork distribution procedure](fork/OVERVIEW.md#build-and-verify).
 
 For the constraints behind this workflow, including completion checks, output
 isolation and owned-process cleanup, follow [build rules](../scripts/AGENTS.md).
@@ -124,16 +125,13 @@ git checkout -b docs/update-description
 ### 2. **Make Your Changes**
 
 ```powershell
-# Make code changes, add tests, update docs
-# Commit frequently with clear messages
-
-git add .
-git commit -m "Add feature X with tests and documentation
-
-- Implement core functionality
-- Add focused integration tests
-- Update command documentation
-- Include usage examples"
+git status --short --branch
+git diff
+# Replace these paths with the reviewed files for this change.
+git add -- AGENTS.md docs/agents/development.md
+git diff --cached --check
+git diff --cached
+git commit -m "Clarify the development workflow"
 ```
 
 ### 3. **Push Feature Branch**
@@ -145,7 +143,7 @@ git push origin feature/your-feature-name
 
 ### 4. **Create Pull Request**
 
-1. Go to [GitHub Repository](https://github.com/sbroenne/mcp-server-excel)
+1. For a fork change, open [Antrakt92/mcp-server-excel](https://github.com/Antrakt92/mcp-server-excel) and confirm the base repository and branch.
 2. Click **"New Pull Request"**
 3. Select your feature branch
 4. Fill out the PR template:
@@ -157,31 +155,29 @@ git push origin feature/your-feature-name
 
 ### 5. **PR Review Process**
 
-- **Automated checks** will run (build, tests, linting)
-- **Code review** by maintainers
-- **Address feedback** if requested
-- **Merge strategy**: **Squash merge** — All PRs are merged as a single commit to `main` to keep history clean
-  - When you click "Merge pull request," select the squash merge option
-  - Verify the final commit message accurately describes your changes
-  - This ensures `main` has a clean, linear history with one commit per feature/fix
+Review the [local and GitHub checks](agents/development.md#local-review-and-github-gates).
+Check the PR head, actual runs and unresolved feedback. Use a merge method
+allowed by the destination repository. Verify the merged tree against the
+reviewed changes.
 
 ### 6. **After Merge**
 
-```powershell
-# Switch back to main and pull latest
-git checkout main
-git pull origin main
-
-# Delete the feature branch (cleanup)
-git branch -d feature/your-feature-name
-git push origin --delete feature/your-feature-name
-```
+In a clean primary checkout, run `git switch main` and confirm the current
+branch is `main`. Run `git fetch origin`, then `git merge --ff-only origin/main`.
+Stop on any error. Preserve local changes or divergence for review.
+Before retiring a branch, check its tip, worktrees, open PRs and
+merged history. A squash can have a different commit ID. Verify the content
+before cleanup and check whether GitHub already removed the remote branch.
 
 ## 🏷️ **Release Process**
 
 ### Creating a New Release
 
-**Only maintainers** can create releases. The process is:
+For this fork follow [Build portable fork packages](fork/BUILD.md) and
+[Build and verify](fork/OVERVIEW.md#build-and-verify). A PR or a build
+does not authorize a release.
+
+The following workflow is for upstream maintainers only.
 
 1. **Ensure all changes are merged** to `main` via PRs
 
@@ -200,12 +196,9 @@ We follow [Semantic Versioning](https://semver.org/):
 
 ## 🔒 **Branch Protection Rules**
 
-The `main` branch is protected with:
-
-- **Require pull request reviews** - Changes must be reviewed
-- **Require status checks** - CI/CD must pass
-- **Require up-to-date branches** - Must be current with main
-- **No direct pushes** - All changes via PR only
+Check the destination repository's current rules for `main` and the required
+checks on your PR. Always use a PR for this project, even when GitHub permits
+a direct push.
 
 ## 🧪 **Testing Requirements & Organization**
 

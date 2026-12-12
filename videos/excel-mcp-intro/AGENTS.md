@@ -10,14 +10,14 @@ to those skills, not copied instructions in this project.
 Run `npm run check` after every composition HTML change. Fix all errors before
 handoff and review warnings before rendering.
 
-For a Studio handoff, use HyperFrames' persistent preview, not a shell background
-wrapper around the foreground server. These commands use the project's pinned
-CLI through the `dev` script. Run `npm ci` first to install the locked tooling:
+For a Studio handoff use the persistent preview. Install the locked tooling
+with `npm ci` in this directory when needed. In PowerShell, invoke the local
+CLI directly so npm script argument forwarding cannot drop preview flags.
 
 ```powershell
-npm run dev -- --background  # preview --background
-npm run dev -- --status      # preview --status
-npm run dev -- --stop        # preview --stop
+.\node_modules\.bin\hyperframes.cmd preview --background
+.\node_modules\.bin\hyperframes.cmd preview --status
+.\node_modules\.bin\hyperframes.cmd preview --stop
 ```
 
 Verify readiness with `preview --status`, keep the preview alive through review,
@@ -26,12 +26,9 @@ and stop it explicitly with `preview --stop` afterward.
 ## Version and render quality
 
 `package.json` pins the HyperFrames CLI so the project remains reproducible.
-Review upgrades with the unpinned latest CLI, not the project's old version:
-
-```powershell
-npx hyperframes@latest upgrade --project . --check
-npx hyperframes@latest upgrade --project .
-```
+Keep the pin for ordinary checks. For an authorized upgrade review the exact
+candidate and its dependencies first. Use that version's `upgrade --project . --check`
+before applying the upgrade and review the manifest and lockfile changes.
 
 Validate rendered output before accepting an upgrade. Keep any required
 render-profile changes with the version bump.
@@ -54,8 +51,12 @@ an existing video ID; upload the production MP4 as a new video.
 3. Verify the new public watch page and its 2160p playback option. Record the new
    video ID and YouTube publication timestamp; do not infer publication from a
    local file, an old public video, or a clean Git working tree.
-4. Update `README.md`, `gh-pages/docs/index.md`, `gh-pages/overrides/main.html`,
-   and `gh-pages/sitegen/sitemap.py` together, including thumbnails and publication dates.
-5. Run the website checks in [gh-pages/README.md](../../gh-pages/README.md), merge
-   through a PR, and verify the deployed homepage and sitemap use the new ID.
+4. Search the tracked tree for the previous video ID. Check `README.upstream.md`,
+   `vscode-extension/README.md`, `gh-pages/docs/index.md`, the homepage override,
+   `gh-pages/sitegen/sitemap.py` and its sample download tests. Update the
+   approved references, thumbnails and dates together. The portable fork demo
+   has separate evidence and media.
+5. Run the website checks in [gh-pages/README.md](../../gh-pages/README.md).
+   Use a PR. Verify the deployed homepage and sitemap after publication by
+   the site owner.
    Leave previous videos unchanged unless the user explicitly asks otherwise.

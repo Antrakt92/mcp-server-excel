@@ -10,6 +10,14 @@
 Agents discover available operations through built-in CLI help. The CLI offers
 the same features as the MCP Server and usually uses fewer AI tokens.
 
+For the **Antrakt fork** on Windows x64, download the `ExcelMcp-Antrakt-CLI-…-win-x64.zip`
+asset from the [fork release](https://github.com/Antrakt92/mcp-server-excel/releases/latest).
+Compare `Get-FileHash -LiteralPath 'PATH-TO-ZIP' -Algorithm SHA256` with the
+matching entry in that release's `SHA256SUMS` before extracting the entire
+archive into its own folder. Run `.\excelcli.exe --version` from that folder.
+The npm, NuGet, plugin and architecture-specific installation options below
+use the upstream distribution. Keep the same launcher throughout a session.
+
 > **Primary distribution: npm or standalone executable** — Run `npx -y @sbroenne/excelcli@latest --help` or download `excelcli.exe` from the [latest release](https://github.com/sbroenne/mcp-server-excel/releases/latest). No .NET runtime required.
 > **Secondary distribution: NuGet .NET tool** — `dotnet tool install --global Sbroenne.ExcelMcp.CLI` (requires .NET 10 runtime).
 
@@ -45,8 +53,9 @@ Windows. A missing matching runtime fails with reinstall guidance rather than
 falling back to another architecture. CLI arguments follow the package name
 when using `npx`, for example `npx -y @sbroenne/excelcli@latest -q session list`.
 `@latest` uses normal npm caching and does not replace a running CLI service.
-Finish and explicitly save/close workbook sessions before stopping the old
-service for an update.
+Before updating, inspect `session list` through the current launcher. Resolve
+pending work with its owner. Save or close only as authorized and confirm
+that stopping the service will not interrupt another session.
 
 ### Primary Installation: Standalone Executable
 
@@ -63,9 +72,15 @@ dotnet tool install --global Sbroenne.ExcelMcp.CLI
 
 📖 **[Full Installation Guide](https://github.com/sbroenne/mcp-server-excel/blob/main/docs/INSTALLATION-CLI.md)** - PATH setup, GitHub Copilot plugin, updating, uninstalling, and troubleshooting
 
-📚 **CLI usage guide:** See the session workflow, troubleshooting, advanced usage, and CI/CD examples below.
+📚 **CLI usage guide:** See the session workflow, troubleshooting, batch example, and CI/CD guidance below.
 
-> For commands that work on an open workbook, start with `excelcli session open <file>`, pass the returned ID as `--session <id>`, and close the session when finished. Use `excelcli session close --session <id> --save` to save changes on close. Add `--show` when Excel needs to display a sign-in prompt. The `sheet copy-to-file` and `sheet move-to-file` commands use `--source-file` and `--target-file` without opening a session first.
+For a closed workbook, use `excelcli session open <file>`. Add `--show` for
+interactive sign-in. For a workbook already open in Excel, run
+`excelcli session discover` and check `data.complete` and `data.errors`. Attach to
+the intended workbook with `excelcli session attach --workbook-id <ID>`.
+Pass the returned `data.sessionId` as `--session <id>`. Save or close only
+when authorized. `sheet copy-to-file` and `sheet move-to-file` take
+`--source-file` and `--target-file` without a session.
 
 For a known sequence, use `excelcli batch` to avoid launching the CLI for every
 step. Start with `excelcli batch --help` for runnable PowerShell examples and
@@ -122,7 +137,7 @@ Drives the **actual Excel application** via COM — not a file-format parser —
 
 ```powershell
 # Check excelcli.exe location
-where.exe excelcli
+Get-Command excelcli -All
 
 # If not found, ensure the directory containing excelcli.exe is in your PATH
 # The default location after extraction might be: C:\Tools\ExcelMcp\
@@ -145,10 +160,12 @@ where.exe excelcli
 
 ### Permission Issues
 
-```powershell
-# Run PowerShell/CMD as Administrator if you encounter permission errors
-# excelcli.exe is a standalone exe - no installation needed
-```
+Use the same Windows account and desktop as Excel. Keep the terminal at
+normal privileges. Check access to the workbook and its parent folder,
+including write access if you intend to save. For an existing session, use
+`excelcli -q workbook get-info --session <id>` to check `data.readOnly` and
+`data.fullName`. If access is blocked, resolve it with the file owner before
+retrying. Do not elevate the terminal or change Office security settings.
 
 ### IRM / AIP Protected Workbooks
 
@@ -202,11 +219,11 @@ or attaching to them. `service status` and `service stop` include
 `retainedExcelProcessCount` and `retainedExcelProcesses`, with each copy's
 `processId`, UTC `startTime`, and `workbookState: "unknown"`. Stopping an
 already-stopped service leaves these Excel copies open.
-`service stop` always stops the service. If a workbook was busy, waiting for a
-prompt, or its state could not be confirmed, that Excel copy is left exactly as
-it is, made visible, and reported in `shutdownWarning`; nothing is saved,
-discarded, or terminated.
-Use `session discover`, check `complete` and `errors`, then explicitly attach
+`service stop` requests a graceful shutdown. A timeout or cancellation can
+leave the service running. Check the exit code, `success` and any
+`data.shutdownWarning`, then confirm `service status` before switching binaries.
+A retained workbook can still contain unsaved changes.
+Use `session discover`, check `data.complete` and `data.errors`, then attach
 with `session attach --workbook-id <ID>` to inspect the intended workbook.
 Do not infer that an unknown workbook is empty or safe to terminate.
 
@@ -226,16 +243,60 @@ under `%TEMP%\ExcelMcp\cli-daemon` as `<pipe-hash>.json.shutdown.txt`.
 
 ### Scripting & Automation
 
+This PowerShell 7.4 script refreshes two existing queries in one writable
+session opened exclusively for the job. Supply its ID and the expected absolute
+path. Use the same CLI that opened the session. Set `$cli` to its full path
+if you extracted the ZIP. Confirm the queries and their sources are approved
+first. Keep other writers out of this session. Excel AutoSave can persist
+changes immediately.
+
 ```powershell
-# PowerShell script example
-$files = Get-ChildItem *.xlsx
-foreach ($file in $files) {
-    $sessionId = (excelcli -q session open $file.FullName | ConvertFrom-Json).data.sessionId
-    excelcli -q powerquery refresh --session $sessionId --query-name "Sales Data"
-    excelcli -q datamodel refresh --session $sessionId
-    excelcli -q session close --session $sessionId --save
+param(
+    [Parameter(Mandatory)][string]$SessionId,
+    [Parameter(Mandatory)][string]$ExpectedPath
+)
+
+$ErrorActionPreference = 'Stop'
+$cli = 'excelcli'
+$listing = & $cli -q session list | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0 -or $listing.success -ne $true) { throw 'Session listing failed.' }
+$owned = @($listing.data.sessions | Where-Object sessionId -CEQ $SessionId)
+if ($owned.Count -ne 1 -or $owned[0].filePath -ne $ExpectedPath -or
+    $owned[0].isAttached -ne $false -or $owned[0].auditOnly -ne $false -or
+    $owned[0].operationPending -ne $false -or $owned[0].activeOperations -ne 0) {
+    throw 'Expected one idle, owned session outside audit mode.'
 }
+
+$info = & $cli -q workbook get-info --session $SessionId | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0 -or $info.success -ne $true -or
+    $info.data.fullName -ne $ExpectedPath -or $info.data.readOnly -ne $false) {
+    throw 'Could not confirm the intended writable workbook.'
+}
+
+$commands = @(
+    @{ command = 'powerquery.refresh'; args = @{ queryName = 'Sales Data' } }
+    @{ command = 'powerquery.refresh'; args = @{ queryName = 'Costs' } }
+)
+$lines = @(ConvertTo-Json -InputObject $commands -Depth 4 -Compress |
+    & $cli -q batch --session $SessionId --input - --stop-on-error)
+$exitCode = $LASTEXITCODE
+$results = @($lines | ForEach-Object { ConvertFrom-Json -InputObject $_ -NoEnumerate })
+if ($exitCode -ne 0 -or $results.Count -ne $commands.Count) {
+    throw 'Refresh incomplete. Inspect the results and session before continuing.'
+}
+for ($i = 0; $i -lt $commands.Count; $i++) {
+    if ($results[$i].index -ne $i -or $results[$i].command -cne $commands[$i].command -or
+        $results[$i].success -ne $true) {
+        throw "Unexpected or failed refresh at index $i. Inspect the session."
+    }
+}
+$results
 ```
+
+This script leaves the workbook open. Inspect the actual data before an
+authorized save or close. A failed command can leave partial
+changes or work still running. Inspect that same session before retrying.
+Keep replies local because they can include workbook data.
 
 Each command prints a JSON result and exits with code 0 on success. It exits
 with code 1 when the command fails or its result reports `success: false` (for
@@ -257,33 +318,11 @@ See [result details and migration examples](../../docs/reference/workflows.md#re
 
 ### CI/CD Integration
 
-Excel COM requires a self-hosted Windows runner with desktop Excel installed; GitHub-hosted runners do not include Excel.
-
-```yaml
-# GitHub Actions example
-jobs:
-  process-excel:
-    runs-on: [self-hosted, Windows, excel]
-    steps:
-      - name: Download ExcelMcp CLI
-        shell: pwsh
-        run: |
-          $version = (Invoke-RestMethod "https://api.github.com/repos/sbroenne/mcp-server-excel/releases/latest").tag_name.TrimStart('v')
-          $architecture = [Runtime.InteropServices.RuntimeInformation]::OSArchitecture
-          $suffix = if ($architecture -eq 'Arm64') { 'windows-arm64' } else { 'windows' }
-          Invoke-WebRequest "https://github.com/sbroenne/mcp-server-excel/releases/download/v$version/ExcelMcp-CLI-$version-$suffix.zip" -OutFile cli.zip
-          Expand-Archive cli.zip -DestinationPath C:\Tools\ExcelMcp
-          "C:\Tools\ExcelMcp" >> $env:GITHUB_PATH
-
-      - name: Process Excel Files
-        shell: pwsh
-        run: |
-          $sessionId = (excelcli -q session open data.xlsx | ConvertFrom-Json).data.sessionId
-          excelcli -q powerquery create --session $sessionId --query-name "Query1" --m-code-file queries\query1.pq
-          excelcli -q powerquery refresh --session $sessionId --query-name "Query1"
-          excelcli -q session close --session $sessionId --save
-```
-
+Run workbook automation on a dedicated, self-hosted Windows runner with
+desktop Excel in an interactive session. GitHub-hosted runners lack Excel.
+Use a verified CLI installation and an explicitly provisioned test workbook.
+Run jobs sequentially and keep private replies out of CI logs. Stop on any
+failed or missing result. Do not save or discard changes as automatic cleanup.
 
 ## ✅ Tested Scenarios
 
