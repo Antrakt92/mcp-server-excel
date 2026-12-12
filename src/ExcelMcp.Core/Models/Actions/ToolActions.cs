@@ -55,7 +55,10 @@ public enum FileAction
     EnableConnections,
 
     [System.Text.Json.Serialization.JsonStringEnumMemberName("enable-macros")]
-    EnableMacros
+    EnableMacros,
+
+    [System.Text.Json.Serialization.JsonStringEnumMemberName("audit-print")]
+    AuditPrint
 }
 
 // NOTE: PowerQueryAction is now generated from IPowerQueryCommands interface

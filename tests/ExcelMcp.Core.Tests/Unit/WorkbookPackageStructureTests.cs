@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.IO.Compression;
 using System.Text;
 using System.Text.Json;
@@ -470,6 +471,172 @@ public sealed class WorkbookPackageStructureTests : IDisposable
 
         Assert.Equal(beforeBytes, File.ReadAllBytes(before));
         Assert.Equal(afterBytes, File.ReadAllBytes(after));
+    }
+
+    [Theory]
+    [InlineData("en-US")]
+    [InlineData("de-DE")]
+    public void AuditPrint_ResolvesSharedMasterOutsideDisjointAreasAndSeparatesErrorsWithoutExposingValues(string culture)
+    {
+        const string names = """<definedName name="_xlnm.Print_Area" localSheetId="0">'Report, 1'!$A$2:$C$3,'Report, 1'!$F$4</definedName>""";
+        string sheet = $"""
+            <worksheet xmlns="{SpreadsheetNamespace}">
+              <cols><col min="2" max="2" hidden="1"/></cols>
+              <sheetData>
+                <row r="1"><c r="A1"><f t="shared" ref="A1:A2" si="0">'Other tab'!$C1</f><v>789654</v></c></row>
+                <row r="2">
+                  <c r="A2" t="e"><f t="shared" si="0"/><v>#N/A</v></c>
+                  <c r="B2" t="e"><v>#REF!</v></c>
+                  <c r="C2"><f>"PRIVATE!A1"</f></c>
+                  <c r="D2" t="e"><v>#VALUE!</v></c>
+                </row>
+                <row r="3" hidden="true"><c r="A3" t="e"><v>#DIV/0!</v></c></row>
+                <row r="4"><c r="F4"><f>SUM(1,2)</f><v>789654</v></c></row>
+              </sheetData>
+            </worksheet>
+            """;
+        string path = Workbook([new("Report, 1", 27, "xl/worksheets/r.xml", null),
+            new("Other tab", 6, "xl/worksheets/b.xml", null)], names,
+            extraParts: [("xl/worksheets/r.xml", sheet)], macro: true);
+        byte[] before = File.ReadAllBytes(path);
+        var originalCulture = CultureInfo.CurrentCulture;
+        WorkbookPrintAuditResult result;
+        try
+        {
+            CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo(culture);
+            result = WorkbookPackageComparison.AuditPrint(path, "Report, 1", null, default);
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = originalCulture;
+        }
+        Assert.True(result.Success);
+        Assert.True(result.Complete);
+        var report = Assert.Single(result.Sheets);
+        Assert.Equal("Report, 1", report.SheetName);
+        Assert.Equal("printArea", report.Scope);
+        Assert.Equal(1, report.VisibleErrors);
+        Assert.Equal(2, report.HiddenErrors);
+        Assert.Equal(1, report.OutsideErrors);
+        Assert.Equal(1, report.MissingCaches);
+        Assert.Equal(3, report.FormulaCount);
+        Assert.Equal(1, report.HiddenRows);
+        Assert.Equal(1, report.HiddenColumns);
+        Assert.Equal(["A2", "B2", "C2", "A3", "F4"], report.Cells.Select(c => c.Address));
+        Assert.Equal("shared", report.Cells[0].FormulaKind);
+        Assert.Equal("error", report.Cells[0].CacheState);
+        Assert.True(report.Cells[0].DirectSheetReference);
+        Assert.True(report.Cells[1].HiddenColumn);
+        Assert.False(report.Cells[2].DirectSheetReference);
+        Assert.Equal("missing", report.Cells[2].CacheState);
+        Assert.True(report.Cells[3].HiddenRow);
+        Assert.Equal("present", report.Cells[4].CacheState);
+        string json = JsonSerializer.Serialize(result);
+        foreach (string marker in new[] { "PRIVATE", "789654", "Other tab", "#REF!", "SUM(" })
+            Assert.DoesNotContain(marker, json);
+        Assert.Equal(before, File.ReadAllBytes(path));
+    }
+
+    [Theory]
+    [InlineData("", "noPrintArea")]
+    [InlineData("OFFSET(Data!$A$1,0,0,5,5)", "unsupportedPrintArea")]
+    [InlineData("Other!$A$1", "unsupportedPrintArea")]
+    [InlineData("Data!A1:B2", "unsupportedPrintArea")]
+    [InlineData("Data!$A$1:$B2", "unsupportedPrintArea")]
+    public void AuditPrint_IncompleteScopeDoesNotSilentlyExpandToWholeSheet(string formula, string scope)
+    {
+        string path = Workbook(names: formula.Length == 0 ? "" :
+            $"""<definedName name="_xlnm.Print_Area" localSheetId="0">{formula}</definedName>""");
+        var result = WorkbookPackageComparison.AuditPrint(path, null, null, default);
+        Assert.False(result.Complete);
+        Assert.Equal(scope, Assert.Single(result.Sheets).Scope);
+        Assert.Empty(result.Sheets[0].Cells);
+        var explicitRange = WorkbookPackageComparison.AuditPrint(path, "Data", "$A$1:$B$3", default);
+        Assert.True(explicitRange.Complete);
+        Assert.Equal("range", Assert.Single(explicitRange.Sheets).Scope);
+        Assert.Throws<ArgumentException>(() => WorkbookPackageComparison.AuditPrint(path, null, "A1", default));
+        Assert.Throws<ArgumentException>(() => WorkbookPackageComparison.AuditPrint(path, "Data", "XFE1", default));
+        Assert.Throws<ArgumentException>(() => WorkbookPackageComparison.AuditPrint(path, "Other", null, default));
+        Assert.Throws<OperationCanceledException>(() =>
+            WorkbookPackageComparison.AuditPrint(path, null, null, new CancellationToken(true)));
+    }
+
+    [Fact]
+    public void AuditPrint_MissingSharedMasterAndExternalReferencesRemainUnknown()
+    {
+        string sheet = $"""
+            <worksheet xmlns="{StrictSpreadsheetNamespace}"><sheetData>
+              <row r="7">
+                <c r="A7"><f t="shared" si="9"/><v>0</v></c>
+                <c r="B7" t="str"><f>""</f><v/></c>
+                <c r="C7"><f>'[external.xlsx]Sheet1'!A1</f><v>0</v></c>
+                <c r="D7"><f>Data!$B$5</f><v/></c>
+              </row>
+            </sheetData></worksheet>
+            """;
+        string path = Workbook(strict: true, extraParts: [("xl/worksheets/sheet1.xml", sheet)]);
+        var result = WorkbookPackageComparison.AuditPrint(path, "data", "A7:D7", default);
+        Assert.True(result.Success);
+        Assert.False(result.Complete);
+        var report = Assert.Single(result.Sheets);
+        Assert.False(report.Complete);
+        Assert.False(report.Truncated);
+        Assert.Equal(4, report.FormulaCount);
+        Assert.Equal(1, report.MissingCaches);
+        Assert.Equal("present", report.Cells[1].CacheState);
+        Assert.Equal("missing", report.Cells[3].CacheState);
+        Assert.Null(report.Cells[0].DirectSheetReference);
+        Assert.Null(report.Cells[2].DirectSheetReference);
+        Assert.False(report.Cells[3].DirectSheetReference);
+        Assert.DoesNotContain("external.xlsx", JsonSerializer.Serialize(result));
+    }
+
+    [Fact]
+    public void AuditPrint_TruncatedDetailsStillCountLateErrorsAcrossOverlappingPrintAreasOnce()
+    {
+        const string names = """<definedName name="_xlnm.Print_Area" localSheetId="0">Data!$A$1:$A$1025,Data!$A$1025</definedName>""";
+        string rows = string.Concat(Enumerable.Range(1, 1024).Select(row =>
+            $"""<row r="{row}"><c r="A{row}"><f>1</f><v>1</v></c></row>"""));
+        string sheet = $"""
+            <worksheet xmlns="{SpreadsheetNamespace}"><sheetData>
+              {rows}
+              <row r="1025"><c r="A1025" t="e"><f>1/0</f><v>#DIV/0!</v></c></row>
+            </sheetData></worksheet>
+            """;
+        string path = Workbook(names: names, extraParts: [("xl/worksheets/sheet1.xml", sheet)]);
+        var result = WorkbookPackageComparison.AuditPrint(path, null, null, default);
+        Assert.False(result.Complete);
+        var report = Assert.Single(result.Sheets);
+        Assert.True(report.Truncated);
+        Assert.Equal(1024, report.Cells.Count);
+        Assert.Equal(1025, report.FormulaCount);
+        Assert.Equal(1, report.VisibleErrors);
+    }
+
+    [Theory]
+    [InlineData("Other!A1_Total", null)]
+    [InlineData("Other!A1.Total", null)]
+    [InlineData("'Other'!A1Δ", null)]
+    [InlineData("SUM(Table1[Other!A1])", null)]
+    [InlineData("SUM(Table1[[#Data],[Other!A1]])", null)]
+    [InlineData("SUM(Table1[Qty])+Other!A1", true)]
+    [InlineData("SUM(Other!$A$1:B3)", true)]
+    [InlineData("SUM(Table1[Qty])", false)]
+    public void AuditPrint_DirectReferencesRespectFormulaTokenBoundaries(string formula, bool? direct)
+    {
+        string sheet = $"""
+            <worksheet xmlns="{SpreadsheetNamespace}"><sheetData>
+              <row r="1"><c r="A1"><f>{formula}</f><v>42</v></c></row>
+            </sheetData></worksheet>
+            """;
+        string path = Workbook([new("Data", 3, "xl/worksheets/r.xml", null),
+            new("Other", 5, "xl/worksheets/b.xml", null)], extraParts: [("xl/worksheets/r.xml", sheet)]);
+        var result = WorkbookPackageComparison.AuditPrint(path, "Data", "A1", default);
+        Assert.True(result.Success);
+        var report = Assert.Single(result.Sheets);
+        Assert.Equal(direct, Assert.Single(report.Cells).DirectSheetReference);
+        Assert.Equal(direct.HasValue, report.Complete);
+        Assert.Equal(direct.HasValue, result.Complete);
     }
 
     private sealed record SheetFixture(string Name, uint SheetId, string PartName, string? CodeName,

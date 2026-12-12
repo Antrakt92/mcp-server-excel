@@ -45,12 +45,14 @@ public sealed class AuditSessionPolicyTests
     [InlineData("chartconfig.get-text-format")]
     [InlineData("vba.view")]
     [InlineData("workbook.get-info")]
+    [InlineData("workbook.export-print-areas")]
     [InlineData("calculationmode.get-settings")]
     [InlineData("session.notices")]
     public void InspectionCommands_RemainAvailable(string command) =>
         AuditSessionPolicy.EnsureAllowed(command, null);
 
     [Theory]
+    [InlineData("workbook.export-fixed-format")]
     [InlineData("range.set-values")]
     [InlineData("chartconfig.set-text-format")]
     [InlineData("pivottable.share-cache")]

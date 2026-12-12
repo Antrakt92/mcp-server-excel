@@ -122,7 +122,8 @@ public class ServiceRegistryGenerator : IIncrementalGenerator
             ("session.discover", "Sbroenne.ExcelMcp.ComInterop.Session.WorkbookDiscoveryResult"),
             ("session.notices", "Sbroenne.ExcelMcp.Core.Models.SessionNoticesResult"),
             ("session.test", "Sbroenne.ExcelMcp.Core.Models.FileValidationInfo"),
-            ("session.compare-packages", "Sbroenne.ExcelMcp.Core.Models.WorkbookPackageComparisonResult")
+            ("session.compare-packages", "Sbroenne.ExcelMcp.Core.Models.WorkbookPackageComparisonResult"),
+            ("session.audit-print", "Sbroenne.ExcelMcp.Core.Models.WorkbookPrintAuditResult")
         })
             if (compilation.GetTypeByMetadataName(typeName) is { } type)
                 Emit(command, type, true);
@@ -1510,7 +1511,7 @@ public class ServiceRegistryGenerator : IIncrementalGenerator
         info.Category is not ("window" or "screenshot") &&
         (info.Category != "calculationmode" || method.ActionName == "set-precision") &&
         (info.Category != "chart" || method.ActionName != "export-image") &&
-        (info.Category != "workbook" || method.ActionName is not ("save-as" or "save-copy-as" or "export-fixed-format" or "inspect-document"));
+        (info.Category != "workbook" || method.ActionName is not ("save-as" or "save-copy-as" or "export-fixed-format" or "export-print-areas" or "inspect-document"));
 
     private static string GenerateCliManifest(List<ServiceInfo> categories)
     {

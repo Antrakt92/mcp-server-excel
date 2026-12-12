@@ -26,7 +26,7 @@ internal static class CliInputPolicy
     {
         (string Name, string Option)[] operands = command switch
         {
-            "workbook.save-as" or "workbook.save-copy-as" or "workbook.export-fixed-format" or "chart.export-image" =>
+            "workbook.save-as" or "workbook.save-copy-as" or "workbook.export-fixed-format" or "workbook.export-print-areas" or "chart.export-image" =>
                 [("targetPath", "--target-path")],
             "sheet.copy-to-file" or "sheet.move-to-file" =>
                 [("sourceFile", "--source-file"), ("targetFile", "--target-file")],

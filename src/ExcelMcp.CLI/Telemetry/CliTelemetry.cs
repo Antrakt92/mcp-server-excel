@@ -21,7 +21,7 @@ internal static class CliTelemetry
     {
         ["service"] = ["start", "stop", "status", "shutdown", "ping"],
         ["session"] = ["create", "open", "save", "close", "list", "test", "discover", "attach",
-            "notices", "operation-result", "process-diagnostics", "compare-packages", "enable-editing", "enable-connections", "enable-macros"],
+            "notices", "operation-result", "process-diagnostics", "compare-packages", "audit-print", "enable-editing", "enable-connections", "enable-macros"],
         ["batch"] = ["run"],
         ["list-actions"] = ["run"]
     };

@@ -174,7 +174,7 @@ internal sealed class BatchCommand : AsyncCommand<BatchCommand.Settings>
             var cmd = commands[i];
             var command = canonicalCommands[i];
             var itemTimer = Stopwatch.StartNew();
-            var sessionId = command is ExcelController.PackageComparisonCommand or "session.list"
+            var sessionId = command == "session.list" || ExcelController.IsPackageInspection(command)
                 || ExcelController.SelectsWorkbookWithoutSession(command)
                 ? null : cmd.SessionId ?? activeSession;
             if (validationErrors.TryGetValue(i, out var validationError))

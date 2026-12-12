@@ -105,12 +105,17 @@ public static partial class ExcelFileTool
     /// It reads the local Application log only when include_crash_event is true and an abnormal exit was confirmed.
     /// include_windows samples top-level windows on the current desktop for a live owned Excel process, including VBA form frames.
     /// It reports visibility and screen bounds without reading window text or interacting with Excel.
+    /// audit-print checks saved XLSX/XLSM print areas or a specified range without opening Excel.
+    /// It reports formula and cache status, hidden rows and columns, and saved errors without cell values or formula text.
+    /// Check complete for unresolved scopes or truncated details. Cached results may be stale.
     /// compare-packages compares two saved XLSX/XLSM files without opening Excel.
     /// It returns added, removed and changed part names and SHA-256 hashes.
     /// matchesAllowlist reports whether every difference was allowed. A mismatch still returns the complete diff.
     /// </remarks>
     /// <param name="action">Discover or list workbooks, test a workbook path, inspect opening notices, or look up an operation receipt. Batch command: session.{action}.</param>
-    /// <param name="file_path">Full Windows path or URL. Required for test. Batch args key: filePath.</param>
+    /// <param name="file_path">Required for test (full Windows path or URL) and audit-print (absolute Windows path to a saved XLSX/XLSM). Batch args key: filePath.</param>
+    /// <param name="sheet_name">Worksheet for audit-print. Omit to inspect visible worksheets. Batch args key: sheetName.</param>
+    /// <param name="range_address">A1 range for audit-print instead of the saved print area. Requires sheet_name. Batch args key: rangeAddress.</param>
     /// <param name="timeout_seconds">Timeout for test, in seconds (10-3600). Batch args key: timeoutSeconds.</param>
     /// <param name="workbook_session_id">Session for notices, operation-result, or process-diagnostics. Attach a discovered Protected View workbook before inspecting notices. Batch entry key: sessionId (outside args).</param>
     /// <param name="operation_id">UUID supplied with the tracked command. Required for operation-result. Batch args key: operationId.</param>
@@ -128,7 +133,8 @@ public static partial class ExcelFileTool
     public static partial Task<CallToolResult> ExcelFileRead(
         FileReadAction action,
         ServiceBridge.ServiceBridge bridge,
-        [McpActionParameter("test", Required = true), DefaultValue(null)] string? file_path,
+        [McpActionParameter("test", Required = true), McpActionParameter("audit-print", Required = true)]
+        [DefaultValue(null)] string? file_path,
         [McpActionParameter("test"), DefaultValue(120)] int timeout_seconds = 120,
         [McpActionParameter("notices", Required = true), McpActionParameter("operation-result", Required = true),
             McpActionParameter("process-diagnostics", Required = true)]
@@ -141,6 +147,8 @@ public static partial class ExcelFileTool
         [McpActionParameter("compare-packages"), DefaultValue(null)] string[]? allowed_parts = null,
         [McpActionParameter("compare-packages"), DefaultValue(false)] bool include_structure = false,
         [McpActionParameter("compare-packages"), DefaultValue(false)] bool include_vba_project = false,
+        [McpActionParameter("audit-print"), DefaultValue(null)] string? sheet_name = null,
+        [McpActionParameter("audit-print"), DefaultValue(null)] string? range_address = null,
         CancellationToken cancellationToken = default) =>
         action switch
         {
@@ -154,6 +162,10 @@ public static partial class ExcelFileTool
                         includeCrashEvent = include_crash_event,
                         includeWindows = include_windows ? true : (bool?)null
                     }, cancellationToken), cancellationToken),
+            FileReadAction.AuditPrint => ExcelToolsBase.ExecuteToolActionAsync("file_read", "audit-print",
+                () => ExcelToolsBase.ForwardToServiceAsync(bridge, ExcelController.PrintAuditCommand, null,
+                    new { filePath = file_path, sheetName = sheet_name, rangeAddress = range_address },
+                    cancellationToken), cancellationToken),
             FileReadAction.ComparePackages => ExcelToolsBase.ExecuteToolActionAsync("file_read", "compare-packages",
                 () => ExcelToolsBase.ForwardToServiceAsync(bridge, ExcelController.PackageComparisonCommand, null,
                     new

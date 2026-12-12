@@ -120,7 +120,11 @@ assumption that passing compilation proves runtime correctness.
   destructive consequences without adding file-copy steps. Copying or exporting
   is appropriate only when part of the user's request.
 - Production code uses Excel COM to read or change workbook content. The
-  explicit `session.compare-packages` action is an offline exception for
+  offline exceptions are limited to read-only checks of caller-selected saved
+  XLSX/XLSM packages. `session.audit-print` may inspect bounded worksheet XML,
+  print areas, visibility, formula and cache metadata. Return addresses,
+  classifications and counts without formula text or cell values. Never
+  evaluate formulas or follow external targets. Use `session.compare-packages` for
   hashing parts of two caller-selected, saved XLSX/XLSM files and optional
   bounded structural metadata inspection. Keep it read-only, bound its archive
   inputs and output, and return part identities, hashes and requested sheet,

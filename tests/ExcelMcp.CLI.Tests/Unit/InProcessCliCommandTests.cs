@@ -490,6 +490,32 @@ public sealed class InProcessCliCommandTests
     }
 
     [Fact]
+    public async Task AuditPrint_SendsScopeWithoutWorkbookSession()
+    {
+        var factory = new RecordingClientFactory(new ServiceResponse
+        {
+            Success = true,
+            Result = """{"success":true,"complete":false}"""
+        });
+        using var output = new StringWriter();
+        int exit = await Program.RunAsync(
+            ["--quiet", "session", "audit-print", "--file-path", @"C:\saved.xlsm",
+                "--sheet-name", "Sales West", "--range-address", "A1:B4"],
+            CreateRuntime(factory, output, new StringWriter()));
+
+        Assert.Equal(0, exit);
+        var request = Assert.Single(factory.Requests);
+        Assert.Equal("session.audit-print", request.Command);
+        Assert.Null(request.SessionId);
+        using var args = JsonDocument.Parse(request.Args!);
+        Assert.Equal(@"C:\saved.xlsm", args.RootElement.GetProperty("filePath").GetString());
+        Assert.Equal("Sales West", args.RootElement.GetProperty("sheetName").GetString());
+        Assert.Equal("A1:B4", args.RootElement.GetProperty("rangeAddress").GetString());
+        using var result = JsonDocument.Parse(output.ToString());
+        Assert.False(result.RootElement.GetProperty("data").GetProperty("complete").GetBoolean());
+    }
+
+    [Fact]
     public async Task ComparePackages_SendsExactPartsWithoutWorkbookSession()
     {
         var factory = new RecordingClientFactory(new ServiceResponse
@@ -539,14 +565,16 @@ public sealed class InProcessCliCommandTests
     }
 
     [Fact]
-    public async Task ComparePackages_InBatchDoesNotUseOrClearActiveWorkbookSession()
+    public async Task OfflinePackageCommands_InBatchDoNotUseOrClearActiveWorkbookSession()
     {
         var factory = new RecordingClientFactory(
             new ServiceResponse { Success = true, Result = """{"success":true,"matchesAllowlist":true,"changes":[]}""" },
+            new ServiceResponse { Success = true, Result = """{"success":true,"complete":false}""" },
             new ServiceResponse { Success = true, Result = """{"success":true,"worksheets":[]}""" });
         const string input = """
             [
               {"command":"session.compare-packages","sessionId":"entry","args":{"beforePath":"C:/before.xlsm","afterPath":"C:/after.xlsm","includeVbaProject":true}},
+              {"command":"session.audit-print","sessionId":"entry","args":{"filePath":"C:/after.xlsm"}},
               {"command":"sheet.list"}
             ]
             """;
@@ -563,6 +591,13 @@ public sealed class InProcessCliCommandTests
                 Assert.Null(compare.SessionId);
                 using var args = JsonDocument.Parse(compare.Args!);
                 Assert.True(args.RootElement.GetProperty("includeVbaProject").GetBoolean());
+            },
+            audit =>
+            {
+                Assert.Equal("session.audit-print", audit.Command);
+                Assert.Null(audit.SessionId);
+                using var args = JsonDocument.Parse(audit.Args!);
+                Assert.Equal("C:/after.xlsm", args.RootElement.GetProperty("filePath").GetString());
             },
             sheet => Assert.Equal("active", sheet.SessionId));
     }

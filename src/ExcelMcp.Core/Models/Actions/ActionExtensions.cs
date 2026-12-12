@@ -20,6 +20,7 @@ public static class ActionExtensions
         FileAction.OperationResult => "operation-result",
         FileAction.ProcessDiagnostics => "process-diagnostics",
         FileAction.ComparePackages => "compare-packages",
+        FileAction.AuditPrint => "audit-print",
         FileAction.EnableEditing => "enable-editing",
         FileAction.EnableConnections => "enable-connections",
         FileAction.EnableMacros => "enable-macros",

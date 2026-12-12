@@ -42,7 +42,7 @@ internal sealed partial class ExcelController : IDisposable
     private readonly Dictionary<string, ExcelProcessIdentity> _unconfirmedCloseAttempts = new(StringComparer.Ordinal);
     private readonly CloseHistory _closeHistory = new();
     private readonly OperationReceipts _operationReceipts = new();
-    private readonly SemaphoreSlim _packageComparisons = new(1, 1);
+    private readonly SemaphoreSlim _packageInspections = new(1, 1);
     private readonly CancellationTokenSource _stop = new();
     private readonly DaemonHost _host;
     private readonly DaemonHost _controlHost;
@@ -184,33 +184,55 @@ internal sealed partial class ExcelController : IDisposable
 
     internal const string PackageComparisonCommand = "session.compare-packages";
 
-    private async Task<ServiceResponse> ComparePackagesAsync(ServiceRequest request)
+    internal const string PrintAuditCommand = "session.audit-print";
+
+    internal static bool IsPackageInspection(string command) =>
+        command is PackageComparisonCommand or PrintAuditCommand;
+
+    private async Task<ServiceResponse> InspectPackageAsync(ServiceRequest request)
     {
         if (request.SessionId is not null)
-            throw new ArgumentException("Compare two saved workbook files without a session ID.");
+            throw new ArgumentException("Inspect saved workbook files without a session ID.");
+
+        if (!_packageInspections.Wait(0, request.CallerCancellation))
+            return ExcelWorkerHost.Failure(request, "ServiceBusy", "Another workbook package inspection is running.");
+
+        try
+        {
+            var json = await Task.Run(() => InspectPackage(request), request.CallerCancellation);
+            return new ServiceResponse { Success = true, Command = request.Command, Result = json };
+        }
+        finally
+        {
+            _packageInspections.Release();
+        }
+    }
+
+    private static string InspectPackage(ServiceRequest request)
+    {
+        if (request.Command == PrintAuditCommand)
+        {
+            var audit = ServiceRegistry.DeserializeArgs<PrintAuditArguments>(request.Args);
+            string filePath = FilePathValidation.NormalizeAbsoluteWindowsPath(audit.FilePath ?? "");
+            var result = WorkbookPackageComparison.AuditPrint(
+                filePath, audit.SheetName, audit.RangeAddress, request.CallerCancellation);
+            return JsonSerializer.Serialize(result, ServiceProtocol.JsonOptions);
+        }
 
         var options = ServiceRegistry.DeserializeArgs<PackageComparisonArguments>(request.Args);
         string beforePath = FilePathValidation.NormalizeAbsoluteWindowsPath(options.BeforePath ?? "");
         string afterPath = FilePathValidation.NormalizeAbsoluteWindowsPath(options.AfterPath ?? "");
-        if (!_packageComparisons.Wait(0, request.CallerCancellation))
-            return ExcelWorkerHost.Failure(request, "ServiceBusy", "Another workbook package comparison is running.");
+        var comparison = WorkbookPackageComparison.Compare(
+            beforePath, afterPath, options.AllowedParts, request.CallerCancellation,
+            options.IncludeStructure, options.IncludeVbaProject);
+        return JsonSerializer.Serialize(comparison, ServiceProtocol.JsonOptions);
+    }
 
-        try
-        {
-            var result = await Task.Run(() => WorkbookPackageComparison.Compare(
-                beforePath, afterPath, options.AllowedParts, request.CallerCancellation,
-                options.IncludeStructure, options.IncludeVbaProject), request.CallerCancellation);
-            return new ServiceResponse
-            {
-                Success = true,
-                Command = request.Command,
-                Result = JsonSerializer.Serialize(result, ServiceProtocol.JsonOptions)
-            };
-        }
-        finally
-        {
-            _packageComparisons.Release();
-        }
+    private sealed class PrintAuditArguments
+    {
+        public string? FilePath { get; init; }
+        public string? SheetName { get; init; }
+        public string? RangeAddress { get; init; }
     }
 
     private sealed class PackageComparisonArguments
@@ -279,8 +301,8 @@ internal sealed partial class ExcelController : IDisposable
             }
             if (_shutdown is not null)
                 return ExcelWorkerHost.Failure(request, "SessionUnavailable", "The service is stopping. No new work was started.");
-            if (request.Command == PackageComparisonCommand)
-                return await ComparePackagesAsync(request);
+            if (IsPackageInspection(request.Command))
+                return await InspectPackageAsync(request);
             if (request.Command == "session.discover")
                 return await DiscoverAsync(request.CallerCancellation, waitForWorkerCompletion);
 
@@ -615,10 +637,10 @@ internal sealed partial class ExcelController : IDisposable
                 OperationCanceledException => "Cancelled",
                 TimeoutException => "Timeout",
                 ArgumentException or JsonException => "InvalidInput",
-                InvalidDataException or EndOfStreamException when request.Command == PackageComparisonCommand => "InvalidInput",
-                FileNotFoundException or DirectoryNotFoundException when request.Command == PackageComparisonCommand => "NotFound",
-                UnauthorizedAccessException when request.Command == PackageComparisonCommand => "Permissions",
-                IOException when request.Command == PackageComparisonCommand => "OperationFailed",
+                InvalidDataException or EndOfStreamException when IsPackageInspection(request.Command) => "InvalidInput",
+                FileNotFoundException or DirectoryNotFoundException when IsPackageInspection(request.Command) => "NotFound",
+                UnauthorizedAccessException when IsPackageInspection(request.Command) => "Permissions",
+                IOException when IsPackageInspection(request.Command) => "OperationFailed",
                 _ => "ServiceUnavailable"
             },
             ExceptionType = ex.GetType().Name,

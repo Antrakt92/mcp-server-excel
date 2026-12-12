@@ -499,6 +499,8 @@ public sealed class ExcelMcpService : IDisposable
         ["includeStructure"] = "include bounded saved-package structural diagnostics",
         ["includeVbaProject"] = "compare saved VBA project data without exposing its contents",
         ["filePath"] = "absolute path to the workbook",
+        ["sheetName"] = "saved worksheet name",
+        ["rangeAddress"] = "A1 range on the selected worksheet; requires sheetName",
         ["show"] = "true to show the Excel window",
         ["readOnly"] = "true for a persistent audit session that rejects workbook mutations and saving",
         ["timeoutSeconds"] = "whole seconds from 10 through 3600 (default 120)",
@@ -526,6 +528,7 @@ public sealed class ExcelMcpService : IDisposable
             "operation-result" => ["operationId"],
             "process-diagnostics" => ["includeCrashEvent", "includeWindows"],
             "compare-packages" => ["beforePath", "afterPath", "allowedParts", "includeStructure", "includeVbaProject"],
+            "audit-print" => ["filePath", "sheetName", "rangeAddress"],
             _ => []
         };
         var unknownParameters = ServiceRegistry.GetJsonPropertyNames(argsJson, includeNullValues: true)

@@ -9,7 +9,7 @@ internal static class AuditSessionPolicy
 {
     internal static void EnsureAllowed(string command, string? args)
     {
-        if (command is "session.notices" or "session.list")
+        if (command is "session.notices" or "session.list" or "workbook.export-print-areas")
             return;
         if (command == "session.close")
         {

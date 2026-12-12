@@ -10,7 +10,9 @@ current command details, and the linked guidance for workflow decisions.
 
 ---
 
-## File Operations (15 operations)
+## File Operations (16 operations)
+
+- Audit saved formulas, cached errors and hidden rows and columns in print areas without opening Excel.
 
 - **Start work:** Open an existing workbook or create a new one and retain its Excel session.
 - **Discover sessions:** List managed sessions or discover already-open workbooks in the current user's Windows session.
@@ -114,7 +116,9 @@ open a modal preview.
 
 ---
 
-## Workbook (32 operations)
+## Workbook (33 operations)
+
+- Export selected print areas from a read-only worksheet and count the resulting PDF pages.
 
 - **Inspect and describe:** Get a bounded worksheet/table/name overview with optional previews, read workbook state, and manage document properties, protection, and view settings.
 - **Inspect hidden information:** Run Excel's available Document Inspector modules and explicitly remove findings from one selected category.

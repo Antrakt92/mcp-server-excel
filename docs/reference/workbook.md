@@ -529,3 +529,48 @@ unsaved work too.
 
 Printing and print preview are not exposed: a default printer can produce
 physical output, and modal preview can block unattended sessions.
+
+## Check a report before printing
+
+Run this against a saved local XLSX or XLSM. No Excel session is required.
+
+```powershell
+excelcli session audit-print --file-path C:\Reports\Book.xlsm --sheet-name Summary
+```
+
+In MCP use `file_read` with `action: "audit-print"`, `file_path` and optional
+`sheet_name`. Omit the sheet to check visible worksheets. To replace the saved
+print area with an A1 rectangle, supply both the sheet and `range_address`
+(CLI `--range-address A1:H50`).
+
+Check `complete` and each sheet's `scope` first. A missing or unsupported print
+area cannot certify a clean report. Saved areas must use absolute A1 references. Inspect `visibleErrors`, `hiddenErrors`
+and `outsideErrors` separately. `missingCaches` counts formulas without a
+stored result. A stored result can be stale. This command never recalculates
+or returns formula text or cell values. `directSheetReference` describes
+sheet-qualified A1 references, including those from shared formula definitions.
+It does not trace indirect dependencies. A null result means unknown.
+Detail stops at 1,024 cells across the report. When `truncated` is true the
+counts still cover the scope.
+
+### Verify PDF pagination in Excel
+
+Open a dedicated hidden session with `file` action `open` and `read_only: true`.
+Keep macros disabled. Use `workbook` action `export-print-areas` with
+`workbook_session_id`, `sheet_name`, `target_path` and optional `area_indices`.
+Close with `save: false` even if export fails.
+
+```powershell
+excelcli session open C:\Reports\Book.xlsm --read-only
+# Substitute the session ID returned above.
+excelcli workbook export-print-areas --session <id> --sheet-name Summary --area-indices "1,3" --target-path C:\Reports\Preview.pdf
+excelcli session close --session <id>
+```
+
+Use a new PDF path in an existing directory. Select unique, one-based areas
+on one visible worksheet. Omit the indices to print all configured areas on
+that sheet. Excel prints in area order and can repeat print titles. Compare
+`pageCount` from the generated PDF with the expected number of pages, which
+can differ from the area count. Pagination depends on the local printer and
+page setup. The PDF contains report data. The command leaves the session open
+and does not save the workbook.

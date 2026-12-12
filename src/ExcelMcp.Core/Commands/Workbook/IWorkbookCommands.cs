@@ -75,7 +75,7 @@ public interface IWorkbookCommands
     /// Does not edit, save, refresh, recalculate, run macros, or change the active view.
     /// </summary>
     /// <param name="batch">Excel batch session.</param>
-    /// <param name="sheetName">Optional worksheet filter for sheet/table metadata; required when includePreview is true.</param>
+    /// <param name="sheetName">Worksheet name. Required for export-print-areas or when includePreview is true. Otherwise filters sheet/table metadata.</param>
     /// <param name="includeSheets">Include worksheet names, visibility, and used-range geometry.</param>
     /// <param name="includeTables">Include table names, worksheets, and ranges.</param>
     /// <param name="includeDefinedNames">Include visible user-defined workbook names and their RefersTo expressions.</param>
@@ -240,6 +240,15 @@ public interface IWorkbookCommands
         [RequiredParameter] string targetPath,
         bool overwrite = false,
         WorkbookCopyPackageCheck? packageCheck = null);
+
+    /// <summary>Export configured print areas of one visible worksheet to a new PDF and count its pages. Requires a hidden, read-only open with macros disabled. Does not save or close the workbook.</summary>
+    /// <param name="batch">Excel batch session.</param>
+    /// <param name="sheetName">Exact worksheet name.</param>
+    /// <param name="targetPath">Absolute path for a new PDF in an existing directory.</param>
+    /// <param name="areaIndices">Comma-separated, one-based print area numbers in worksheet order. Omit for all configured areas.</param>
+    [ServiceAction("export-print-areas")]
+    PrintAreaExportResult ExportPrintAreas(IExcelBatch batch, [RequiredParameter] string sheetName,
+        [RequiredParameter] string targetPath, string? areaIndices = null);
 
     /// <summary>Exports the workbook to PDF or XPS using Excel's fixed-format renderer.</summary>
     /// <param name="batch">Excel batch session</param>
