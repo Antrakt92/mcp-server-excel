@@ -240,6 +240,8 @@ internal sealed class Program
                     .WithDescription("Inspect resources or recorded process exit for a workbook session");
                 branch.AddCommand<SessionOperationResultCommand>("operation-result")
                     .WithDescription("Look up a tracked table.append, session.save, or vba.invoke command by operation ID and session.");
+                branch.AddCommand<SessionAuditPrintCommand>("audit-print")
+                    .WithDescription("Check saved XLSX/XLSM print areas or a range without opening Excel. Reports formula and cache status, hidden rows and columns, and saved errors without cell values or formula text. Check complete for unresolved scopes or truncated details. Cached results may be stale.");
                 branch.AddCommand<SessionComparePackagesCommand>("compare-packages")
                     .WithDescription("Compare saved XLSX/XLSM package parts by SHA-256 without opening Excel.");
                 branch.AddCommand<SessionTestCommand>("test")

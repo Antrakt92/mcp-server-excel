@@ -11,7 +11,7 @@ using Sbroenne.ExcelMcp.Core.Models;
 namespace Sbroenne.ExcelMcp.Core.Utilities;
 
 /// <summary>Read-only comparison of decompressed entry bytes in saved Excel packages.</summary>
-public static class WorkbookPackageComparison
+public static partial class WorkbookPackageComparison
 {
     private const int MaxArchiveBytes = 256 * 1024 * 1024;
     private const int MaxDirectoryBytes = 8 * 1024 * 1024;
@@ -202,7 +202,7 @@ public static class WorkbookPackageComparison
 
     private sealed record PackageInventory(Dictionary<string, string> Hashes,
         Dictionary<string, byte[]> Metadata, Dictionary<string, string?> CodeNames,
-        PackageZipEntry? VbaPart, string? VbaUnavailable);
+        PackageZipEntry? VbaPart, string? VbaUnavailable, Dictionary<string, PackageZipEntry> Entries);
 
     private static PackageInventory ReadInventory(
         FileStream stream, string extension, CancellationToken cancellationToken, bool includeStructure, bool includeVbaProject)
@@ -269,7 +269,7 @@ public static class WorkbookPackageComparison
         var (vbaPart, vbaUnavailable) = includeVbaProject
             ? FindVbaPart(stream, entries, types, workbookPart, metadata, digest, buffer, cancellationToken)
             : (null, null);
-        return new PackageInventory(hashes, metadata, codeNames, vbaPart, vbaUnavailable);
+        return new PackageInventory(hashes, metadata, codeNames, vbaPart, vbaUnavailable, entries);
     }
 
     private static (PackageZipEntry? Part, string? Unavailable) FindVbaPart(FileStream file,

@@ -1,0 +1,433 @@
+using System.Globalization;
+using System.IO.Compression;
+using System.Text;
+using System.Text.Json;
+using System.Xml;
+using System.Xml.Linq;
+using Sbroenne.ExcelMcp.Core.Commands.Range;
+using Sbroenne.ExcelMcp.Core.Models;
+
+namespace Sbroenne.ExcelMcp.Core.Utilities;
+
+public static partial class WorkbookPackageComparison
+{
+    /// <summary>Inspect a saved workbook without opening Excel or evaluating any formulas.</summary>
+    public static WorkbookPrintAuditResult AuditPrint(
+        string filePath, string? sheetName, string? rangeAddress, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (sheetName is not null && string.IsNullOrWhiteSpace(sheetName))
+            throw new ArgumentException("Supply a nonblank worksheet name.", nameof(sheetName));
+        PrintRectangle? requested = null;
+        if (rangeAddress is not null)
+        {
+            if (sheetName is null || !TryRectangle(rangeAddress, out var area))
+                throw new ArgumentException("An explicit range requires a worksheet and one local A1 rectangle.", nameof(rangeAddress));
+            requested = area;
+        }
+
+        string path = NormalizePackagePath(filePath);
+        using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        var inventory = ReadInventory(file, Path.GetExtension(path), cancellationToken, includeStructure: true, includeVbaProject: false);
+        var snapshot = WorkbookPackageStructure.ReadSnapshot(
+            inventory.Metadata, inventory.Hashes.Keys, inventory.CodeNames, cancellationToken);
+        var book = WorkbookPackageStructure.ReadXml(inventory.Metadata, snapshot.WorkbookPart, "workbook", cancellationToken);
+        XNamespace ns = book.Name.Namespace;
+        var tabs = book.Element(ns + "sheets")!.Elements(ns + "sheet").ToArray();
+        // Name scopes and uniqueness were validated against the workbook's saved tab order.
+        var printAreas = book.Elements(ns + "definedNames").Elements(ns + "definedName")
+            .Where(item => string.Equals((string?)item.Attribute("name"), "_xlnm.Print_Area", StringComparison.OrdinalIgnoreCase)
+                && item.Attribute("localSheetId") is not null)
+            .ToDictionary(item => (int)item.Attribute("localSheetId")!, item => item.Value);
+        var reports = new List<WorkbookPrintSheetAudit>();
+        int remaining = 1024;
+        foreach (var sheet in snapshot.Sheets)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (sheet.SheetType != "worksheet" ||
+                sheetName is not null && !string.Equals(sheetName, sheet.Name, StringComparison.OrdinalIgnoreCase))
+                continue;
+            bool hidden = (string?)tabs[sheet.Position].Attribute("state") is not (null or "visible");
+            if (hidden && sheetName is null)
+                continue;
+            var savedArea = printAreas.GetValueOrDefault(sheet.Position);
+            PrintRectangle[] areas = requested.HasValue ? [requested.Value] : ParsePrintAreas(sheet.Name, savedArea);
+            string scope = hidden ? "hiddenSheet" : requested.HasValue ? "range" : savedArea is null ? "noPrintArea"
+                : areas.Length == 0 ? "unsupportedPrintArea" : "printArea";
+            var report = new WorkbookPrintSheetAudit { SheetName = sheet.Name, Scope = scope };
+            reports.Add(report);
+            if (hidden || areas.Length == 0)
+                continue;
+            var entry = inventory.Entries[sheet.PartName];
+            using var payload = new ZipPayloadStream(file, entry.DataOffset, entry.CompressedLength,
+                entry.Method == Deflated, cancellationToken);
+            using var inflated = entry.Method == Deflated ? new DeflateStream(payload, CompressionMode.Decompress) : null;
+            using var reader = XmlReader.Create(inflated ?? (Stream)payload, new XmlReaderSettings
+            {
+                DtdProcessing = DtdProcessing.Prohibit,
+                XmlResolver = null,
+                MaxCharactersInDocument = MaxPartBytes,
+                IgnoreComments = true,
+                IgnoreProcessingInstructions = true
+            });
+            try
+            {
+                InspectWorksheet(reader, areas, report, remaining, cancellationToken);
+            }
+            catch (XmlException)
+            {
+                // A parser message can contain workbook text and must not reach the caller.
+                throw new InvalidDataException("A worksheet contains invalid XML.");
+            }
+            remaining -= report.Cells.Count;
+        }
+        if (sheetName is not null && reports.Count == 0)
+            throw new ArgumentException("The selected worksheet does not exist.", nameof(sheetName));
+        var result = new WorkbookPrintAuditResult
+        {
+            Success = true,
+            Complete = reports.Count > 0 && reports.All(sheet => sheet.Complete),
+            Sheets = reports
+        };
+        using var output = new StructureOutputLimit(cancellationToken);
+        JsonSerializer.Serialize(output, result);
+        return result;
+    }
+
+    private readonly record struct PrintRectangle(int Left, int Top, int Right, int Bottom)
+    {
+        internal bool Contains(int column, int row) => column >= Left && column <= Right && row >= Top && row <= Bottom;
+    }
+
+    private static bool TryRectangle(string address, out PrintRectangle rectangle)
+    {
+        rectangle = default;
+        if (address.Length is 0 or > 25 || address.Any(char.IsWhiteSpace))
+            return false;
+        int split = address.IndexOf(':');
+        string first = split < 0 ? address : address[..split];
+        string last = split < 0 ? address : address[(split + 1)..];
+        if (!RangeHelpers.TryParseCellReference(first, out int left, out int top) ||
+            !RangeHelpers.TryParseCellReference(last, out int right, out int bottom) || left > right || top > bottom)
+            return false;
+        rectangle = new PrintRectangle(left, top, right, bottom);
+        return true;
+    }
+
+    private static PrintRectangle[] ParsePrintAreas(string sheet, string? formula)
+    {
+        if (formula is null or { Length: > 8192 })
+            return [];
+        string quoted = "'" + sheet.Replace("'", "''", StringComparison.Ordinal) + "'!";
+        string plain = sheet + "!";
+        var areas = new List<PrintRectangle>();
+        var rest = formula.AsSpan().Trim();
+        if (!rest.IsEmpty && rest[0] == '=')
+            rest = rest[1..].TrimStart();
+        while (!rest.IsEmpty && areas.Count < 64)
+        {
+            if (rest.StartsWith(quoted, StringComparison.OrdinalIgnoreCase))
+                rest = rest[quoted.Length..];
+            else if (rest.StartsWith(plain, StringComparison.OrdinalIgnoreCase))
+                rest = rest[plain.Length..];
+            int separator = rest.IndexOf(',');
+            var address = separator < 0 ? rest : rest[..separator];
+            // Relative defined names depend on Excel's evaluation context.
+            // A valid absolute A1 cell has two anchors per endpoint.
+            if (address.Count('$') != (address.Contains(':') ? 4 : 2) ||
+                !TryRectangle(address.Trim().ToString(), out var area))
+                return [];
+            areas.Add(area);
+            if (separator < 0)
+                return [.. areas];
+            rest = rest[(separator + 1)..].TrimStart();
+        }
+        return [];
+    }
+
+    private static void InspectWorksheet(XmlReader reader, PrintRectangle[] areas, WorkbookPrintSheetAudit report,
+        int remaining, CancellationToken token)
+    {
+        reader.MoveToContent();
+        if (reader.LocalName != "worksheet")
+            throw new InvalidDataException("A worksheet relationship has an unexpected target.");
+        string ns = reader.NamespaceURI;
+        var hiddenColumns = new bool[16_385];
+        var scalarBuffer = new char[1024];
+        var cells = new List<WorkbookPrintCell>();
+        var masters = new Dictionary<uint, (PrintRectangle Area, bool? Direct)>();
+        var shared = new List<(int Index, uint Group, int Column, int Row)>();
+        bool inSheetData = false, inColumns = false, foundData = false, hiddenRow = false;
+        int row = 0, lastColumn = 0, lastColumnDefinition = 0;
+        report.Complete = true;
+        while (reader.Read())
+        {
+            token.ThrowIfCancellationRequested();
+            if (reader.NodeType != XmlNodeType.Element)
+                continue;
+            if (reader.Depth == 1)
+            {
+                inSheetData = reader.NamespaceURI == ns && reader.LocalName == "sheetData";
+                inColumns = reader.NamespaceURI == ns && reader.LocalName == "cols";
+                if (inSheetData && foundData || inColumns && foundData)
+                    throw new InvalidDataException("Unexpected worksheet layout order.");
+                foundData |= inSheetData;
+                if (reader.LocalName == "sheetFormatPr" && Flag(reader, "zeroHeight"))
+                    report.Complete = false;
+                continue;
+            }
+            if (reader.NamespaceURI != ns)
+                continue;
+            if (inColumns && reader.Depth == 2 && reader.LocalName == "col")
+            {
+                int start = Index(reader, "min", 16_384);
+                int end = Index(reader, "max", 16_384);
+                if (start <= lastColumnDefinition || start > end)
+                    throw new InvalidDataException("Invalid or overlapping worksheet columns.");
+                lastColumnDefinition = end;
+                if (Flag(reader, "hidden"))
+                {
+                    for (int i = start; i <= end; i++)
+                    {
+                        hiddenColumns[i] = true;
+                        if (areas.Any(area => area.Left <= i && i <= area.Right))
+                            report.HiddenColumns++;
+                    }
+                }
+            }
+            if (!inSheetData)
+                continue;
+            if (reader.Depth == 2 && reader.LocalName == "row")
+            {
+                int next = reader.GetAttribute("r") is null ? row + 1 : Index(reader, "r", 1_048_576);
+                if (next <= row || next > 1_048_576)
+                    throw new InvalidDataException("Invalid or unordered worksheet row.");
+                row = next;
+                lastColumn = 0;
+                hiddenRow = Flag(reader, "hidden");
+                if (hiddenRow && areas.Any(area => area.Top <= row && row <= area.Bottom))
+                    report.HiddenRows++;
+            }
+            if (reader.Depth != 3 || reader.LocalName != "c")
+                continue;
+            string? address = reader.GetAttribute("r");
+            if (address is null)
+            {
+                report.Complete = false;
+                continue;
+            }
+            if (address.Length > 10 || address.Contains('$') || address.Any(char.IsWhiteSpace) ||
+                !RangeHelpers.TryParseCellReference(address, out int column, out int cellRow) ||
+                cellRow != row || column <= lastColumn)
+                throw new InvalidDataException("Invalid or unordered worksheet cell.");
+            lastColumn = column;
+            bool error = reader.GetAttribute("t") == "e";
+            bool text = reader.GetAttribute("t") == "str";
+            using var subtree = reader.ReadSubtree();
+            string? kind = null, formula = null, group = null, sharedRange = null;
+            bool cached = false;
+            while (subtree.Read())
+            {
+                token.ThrowIfCancellationRequested();
+                if (subtree.Depth != 1 || subtree.NodeType != XmlNodeType.Element || subtree.NamespaceURI != ns)
+                    continue;
+                if (subtree.LocalName == "f")
+                {
+                    if (kind is not null)
+                        throw new InvalidDataException("Multiple formulas in the same saved cell.");
+                    kind = subtree.GetAttribute("t") ?? "normal";
+                    group = subtree.GetAttribute("si");
+                    sharedRange = subtree.GetAttribute("ref");
+                    formula = ReadScalar(subtree, scalarBuffer, token);
+                }
+                else if (subtree.LocalName == "v")
+                {
+                    cached = text;
+                    if (!subtree.IsEmptyElement)
+                    {
+                        while (subtree.Read() && subtree.NodeType != XmlNodeType.EndElement)
+                        {
+                            token.ThrowIfCancellationRequested();
+                            if (subtree.NodeType == XmlNodeType.Element)
+                                throw new InvalidDataException("A saved cache contains unexpected elements.");
+                            cached |= subtree.NodeType is XmlNodeType.Text or XmlNodeType.CDATA;
+                        }
+                    }
+                }
+            }
+            if (kind is null && !error)
+                continue;
+            bool? direct = null;
+            if (kind is "normal" or "shared" or "array" && !string.IsNullOrEmpty(formula))
+                direct = DirectReference(formula, report.SheetName);
+            uint groupId = 0;
+            bool grouped = kind == "shared" && uint.TryParse(group, NumberStyles.None, CultureInfo.InvariantCulture, out groupId);
+            if (grouped && !string.IsNullOrEmpty(formula))
+            {
+                if (masters.Count >= 65_536)
+                    throw new InvalidDataException("Shared formula group limit exceeded.");
+                if (!TryRectangle(sharedRange ?? "", out var extent) || !extent.Contains(column, row) ||
+                    !masters.TryAdd(groupId, (extent, direct)))
+                {
+                    masters[groupId] = (default, null);
+                }
+            }
+            if (!areas.Any(area => area.Contains(column, row)))
+            {
+                if (error)
+                    report.OutsideErrors++;
+                continue;
+            }
+            if (kind is not null)
+            {
+                report.FormulaCount++;
+                if (!cached)
+                    report.MissingCaches++;
+            }
+            if (error)
+            {
+                if (hiddenRow || hiddenColumns[column])
+                    report.HiddenErrors++;
+                else
+                    report.VisibleErrors++;
+                if (!cached)
+                    report.Complete = false;
+            }
+            if (cells.Count == remaining)
+            {
+                report.Truncated = true;
+                report.Complete = false;
+                continue;
+            }
+            if (grouped)
+                shared.Add((cells.Count, groupId, column, row));
+            else if (kind == "shared" || kind is not null && direct is null)
+                report.Complete = false;
+            string formulaKind = kind switch
+            {
+                null => "none",
+                "normal" or "shared" or "array" or "dataTable" => kind,
+                _ => "unknown"
+            };
+            cells.Add(new WorkbookPrintCell(address, formulaKind, error ? "error" : cached ? "present" : "missing",
+                direct, hiddenRow, hiddenColumns[column]));
+        }
+        foreach (var member in shared)
+        {
+            bool? direct = masters.TryGetValue(member.Group, out var master) &&
+                master.Area.Contains(member.Column, member.Row) ? master.Direct : null;
+            if (direct is null)
+                report.Complete = false;
+            cells[member.Index] = cells[member.Index] with { DirectSheetReference = direct };
+        }
+        report.Complete &= foundData;
+        report.Cells = cells;
+    }
+
+    private static int Index(XmlReader reader, string name, int maximum) =>
+        int.TryParse(reader.GetAttribute(name), NumberStyles.None, CultureInfo.InvariantCulture, out int value) &&
+        value >= 1 && value <= maximum ? value : throw new InvalidDataException("Invalid worksheet index.");
+
+    private static bool Flag(XmlReader reader, string name) => reader.GetAttribute(name) switch
+    {
+        "1" or "true" => true,
+        null or "0" or "false" => false,
+        _ => throw new InvalidDataException("Invalid worksheet visibility flag.")
+    };
+
+    private static string ReadScalar(XmlReader reader, char[] buffer, CancellationToken token)
+    {
+        if (reader.IsEmptyElement)
+            return "";
+        var text = new StringBuilder();
+        while (reader.Read() && reader.NodeType != XmlNodeType.EndElement)
+        {
+            token.ThrowIfCancellationRequested();
+            if (reader.NodeType == XmlNodeType.Element)
+                throw new InvalidDataException("A saved formula contains unexpected elements.");
+            int read;
+            while ((read = reader.ReadValueChunk(buffer, 0, buffer.Length)) != 0)
+            {
+                if (read > 32_767 - text.Length)
+                    throw new InvalidDataException("Saved formula size limit exceeded.");
+                text.Append(buffer, 0, read);
+            }
+        }
+        return text.ToString();
+    }
+
+    // Only classify explicit sheet-qualified A1 references. Ignore string literals, including escaped quotes.
+    private static bool? DirectReference(string formula, string currentSheet)
+    {
+        bool? result = false;
+        for (int i = 0; i < formula.Length; i++)
+        {
+            char current = formula[i];
+            if (current == '"')
+            {
+                int end = formula.IndexOf('"', i + 1);
+                if (end < 0)
+                    return null;
+                i = end;
+                continue;
+            }
+            if (current == '[')
+            {
+                // A table heading may itself look like a reference. Ignore nested selectors
+                // and escaped bracket characters, preserving uncertainty for embedded '!'.
+                int depth = 1;
+                while (depth > 0 && ++i < formula.Length)
+                {
+                    if (formula[i] == '\'' && i + 1 < formula.Length)
+                        i++;
+                    else if (formula[i] == '[')
+                        depth++;
+                    else if (formula[i] == ']')
+                        depth--;
+                    else if (formula[i] == '!')
+                        result = null;
+                }
+                if (depth != 0)
+                    return null;
+                continue;
+            }
+            string target;
+            if (current == '\'')
+            {
+                int start = ++i;
+                while (i < formula.Length && (formula[i] != '\'' || i + 1 < formula.Length && formula[i + 1] == '\''))
+                    i += formula[i] == '\'' ? 2 : 1;
+                if (i + 1 >= formula.Length || formula[i + 1] != '!')
+                    return null;
+                target = formula[start..i].Replace("''", "'", StringComparison.Ordinal);
+                i++;
+            }
+            else if (current == '!')
+            {
+                int start = i;
+                while (start > 0 && (char.IsLetterOrDigit(formula[start - 1]) || formula[start - 1] is '_' or '.'))
+                    start--;
+                if (start == i || start > 0 && formula[start - 1] is ']' or ':' or '#')
+                {
+                    result = null;
+                    continue;
+                }
+                target = formula[start..i];
+            }
+            else
+                continue;
+            int endCell = i + 1;
+            while (endCell < formula.Length && (char.IsAsciiLetterOrDigit(formula[endCell]) || formula[endCell] == '$'))
+                endCell++;
+            // Names can start with A1 (for example A1_Total). Require a complete A1 token.
+            bool boundary = endCell == formula.Length || char.IsWhiteSpace(formula[endCell]) ||
+                "+-*/^&%=<>:,;)#".Contains(formula[endCell]);
+            if (!boundary || target.Contains('[') || target.Contains(':') ||
+                !RangeHelpers.TryParseCellReference(formula[(i + 1)..endCell], out _, out _))
+                result = null;
+            else if (!target.Equals(currentSheet, StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+        return result;
+    }
+}

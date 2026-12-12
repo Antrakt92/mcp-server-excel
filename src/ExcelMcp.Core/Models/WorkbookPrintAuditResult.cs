@@ -1,0 +1,47 @@
+namespace Sbroenne.ExcelMcp.Core.Models;
+
+/// <summary>Bounded saved worksheet diagnostics. No calculation, cell content or formula text.</summary>
+public sealed class WorkbookPrintAuditResult : ResultBase
+{
+    /// <summary>Whether every requested worksheet, area and formula was resolved and reported.</summary>
+    public required bool Complete { get; init; }
+    /// <summary>Requested worksheet, or visible worksheets in tab order.</summary>
+    public required IReadOnlyList<WorkbookPrintSheetAudit> Sheets { get; init; }
+}
+
+/// <summary>Saved cell diagnostics inside the union of selected rectangles. Counts include hidden cells.</summary>
+public sealed class WorkbookPrintSheetAudit
+{
+    /// <summary>Saved worksheet name.</summary>
+    public required string SheetName { get; init; }
+    /// <summary>printArea, range, hiddenSheet, noPrintArea or unsupportedPrintArea.</summary>
+    public required string Scope { get; init; }
+    /// <summary>False for unavailable scope, unresolved references, or truncated detail.</summary>
+    public bool Complete { get; internal set; }
+    /// <summary>Distinct saved hidden rows in scope.</summary>
+    public int HiddenRows { get; internal set; }
+    /// <summary>Distinct saved hidden columns in scope.</summary>
+    public int HiddenColumns { get; internal set; }
+    /// <summary>Number of cells carrying a formula element in scope.</summary>
+    public int FormulaCount { get; internal set; }
+    /// <summary>Formula cells in scope without a saved result.</summary>
+    public int MissingCaches { get; internal set; }
+    /// <summary>Visible cells with a saved error in scope.</summary>
+    public int VisibleErrors { get; internal set; }
+    /// <summary>Cells with a saved error in a hidden row or column in scope.</summary>
+    public int HiddenErrors { get; internal set; }
+    /// <summary>Saved error cells outside the requested rectangles.</summary>
+    public int OutsideErrors { get; internal set; }
+    /// <summary>Detail limit reached. Counts still cover the whole scope.</summary>
+    public bool Truncated { get; internal set; }
+    /// <summary>Formula and error cells in scope, up to 1,024 details across the workbook.</summary>
+    public IReadOnlyList<WorkbookPrintCell> Cells { get; internal set; } = [];
+}
+
+/// <summary>Classification of a saved formula or error cell, omitting its contents.</summary>
+public sealed record WorkbookPrintCell(
+    string Address, string FormulaKind, string CacheState,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.Never)]
+    bool? DirectSheetReference,
+    bool HiddenRow,
+    bool HiddenColumn);

@@ -36,7 +36,7 @@ internal static class WorkbookPackageStructure
         };
     }
 
-    private static WorkbookPackageStructureSnapshot ReadSnapshot(
+    internal static WorkbookPackageStructureSnapshot ReadSnapshot(
         IReadOnlyDictionary<string, byte[]> metadata, IReadOnlyCollection<string> partNames,
         IReadOnlyDictionary<string, string?> codeNames, CancellationToken cancellationToken)
     {
@@ -384,7 +384,7 @@ internal static class WorkbookPackageStructure
         return reachable;
     }
 
-    private static XElement ReadXml(IReadOnlyDictionary<string, byte[]> metadata, string part,
+    internal static XElement ReadXml(IReadOnlyDictionary<string, byte[]> metadata, string part,
         string expectedRoot, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();

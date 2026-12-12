@@ -219,7 +219,88 @@ public sealed class ProgramTestTransportLifecycleTests(ITestOutputHelper output)
         }
     }
 
-    private static void CreateComparisonPackage(string path, string workbook)
+    [Fact]
+    public async Task AuditPrint_ReportsSavedRangeThroughToolAndBatchWithoutSession()
+    {
+        using var cancellation = new CancellationTokenSource();
+        var input = new Pipe();
+        var outputPipe = new Pipe();
+        var host = await ProgramTransportTestHost.StartAsync(input, outputPipe, cancellation.Token, "PrintAuditClient");
+        var directory = Directory.CreateTempSubdirectory("ExcelMcpPrintAudit-");
+        try
+        {
+            var path = Path.Join(directory.FullName, "print.xlsx");
+            CreateComparisonPackage(path, """
+                <workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+                  <sheets><sheet name="Sales West" sheetId="1" r:id="rId1"/></sheets>
+                </workbook>
+                """, """
+                <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+                  <sheetData><row r="2"><c r="A2"><f>12345+1</f><v>12346</v></c><c r="C2"><f t="shared" si="9"/></c></row></sheetData>
+                </worksheet>
+                """);
+            var arguments = new Dictionary<string, object?>
+            {
+                ["action"] = "audit-print",
+                ["file_path"] = path,
+                ["sheet_name"] = "Sales West",
+                ["range_address"] = "A1:B4"
+            };
+            var response = await host.Client.CallToolAsync("file_read", arguments, cancellationToken: cancellation.Token);
+            Assert.False(response.IsError, response.StructuredContent?.GetRawText());
+            var report = response.StructuredContent!.Value;
+            Assert.True(report.GetProperty("complete").GetBoolean());
+            var sheet = Assert.Single(report.GetProperty("sheets").EnumerateArray());
+            Assert.Equal("Sales West", sheet.GetProperty("sheetName").GetString());
+            Assert.Equal("range", sheet.GetProperty("scope").GetString());
+            var cell = Assert.Single(sheet.GetProperty("cells").EnumerateArray());
+            Assert.Equal("A2", cell.GetProperty("address").GetString());
+            Assert.Equal("present", cell.GetProperty("cacheState").GetString());
+            Assert.DoesNotContain("12345", report.GetRawText());
+            Assert.DoesNotContain("12346", report.GetRawText());
+
+            var batch = await host.Client.CallToolAsync("batch", new Dictionary<string, object?>
+            {
+                ["action"] = "run",
+                ["workbook_session_id"] = "unused",
+                ["commands"] = new object[]
+                {
+                    new { command = "session.audit-print", args = new { filePath = path, sheetName = "Sales West", rangeAddress = "A1:B4" } },
+                    new { command = "session.list" }
+                }
+            }, cancellationToken: cancellation.Token);
+            Assert.False(batch.IsError, batch.StructuredContent?.GetRawText());
+            var results = batch.StructuredContent!.Value.GetProperty("results");
+            Assert.Equal("session.audit-print", results[0].GetProperty("command").GetString());
+            Assert.True(JsonElement.DeepEquals(report.GetProperty("sheets"), results[0].GetProperty("sheets")));
+            Assert.Empty(results[1].GetProperty("sessions").EnumerateArray());
+
+            arguments["range_address"] = "C2";
+            var unknown = await host.Client.CallToolAsync("file_read", arguments, cancellationToken: cancellation.Token);
+            Assert.False(unknown.IsError);
+            var partial = unknown.StructuredContent!.Value;
+            Assert.False(partial.GetProperty("complete").GetBoolean());
+            Assert.Equal(JsonValueKind.Null, partial.GetProperty("sheets")[0].GetProperty("cells")[0]
+                .GetProperty("directSheetReference").ValueKind);
+            arguments.Remove("sheet_name");
+            var invalid = await host.Client.CallToolAsync("file_read", arguments, cancellationToken: cancellation.Token);
+            Assert.True(invalid.IsError);
+            Assert.Equal("InvalidInput", invalid.StructuredContent!.Value.GetProperty("errorCategory").GetString());
+        }
+        finally
+        {
+            try
+            {
+                await ProgramTransportTestHost.StopAsync(host.Client, input, outputPipe, host.ServerTask, output, cancellation);
+            }
+            finally
+            {
+                directory.Delete(recursive: true);
+            }
+        }
+    }
+
+    private static void CreateComparisonPackage(string path, string workbook, string? worksheet = null)
     {
         using var package = ZipFile.Open(path, ZipArchiveMode.Create);
         var parts = new Dictionary<string, string>
@@ -237,6 +318,18 @@ public sealed class ProgramTestTransportLifecycleTests(ITestOutputHelper output)
                 """,
             ["xl/workbook.xml"] = workbook
         };
+        if (worksheet is not null)
+        {
+            parts["[Content_Types].xml"] = parts["[Content_Types].xml"].Replace("</Types>",
+                """<Override PartName="/xl/worksheets/report.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>""",
+                StringComparison.Ordinal);
+            parts["xl/_rels/workbook.xml.rels"] = """
+                <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+                  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/report.xml"/>
+                </Relationships>
+                """;
+            parts["xl/worksheets/report.xml"] = worksheet;
+        }
         foreach (var part in parts)
         {
             using var writer = new StreamWriter(package.CreateEntry(part.Key).Open());

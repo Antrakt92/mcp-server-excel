@@ -425,6 +425,44 @@ internal sealed class SessionProcessDiagnosticsCommand : AsyncCommand<SessionPro
     }
 }
 
+internal sealed class SessionAuditPrintCommand : AsyncCommand<SessionAuditPrintCommand.Settings>
+{
+    public override async Task<int> ExecuteAsync(CommandContext context, Settings settings, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(settings.FilePath))
+            return CliErrorOutput.WriteError("File path is required.");
+
+        var request = new ServiceRequest
+        {
+            Command = ExcelController.PrintAuditCommand,
+            Args = JsonSerializer.Serialize(new
+            {
+                filePath = settings.FilePath,
+                sheetName = settings.SheetName,
+                rangeAddress = settings.RangeAddress
+            }, ServiceProtocol.JsonOptions)
+        };
+        using var client = await CliCommandRuntime.Current.ClientFactory.ConnectAsync(cancellationToken);
+        var response = await CliTelemetry.TrackCommandAsync(request, () => client.SendAsync(request, cancellationToken));
+        return CliResultOutput.Write(response, request.Command);
+    }
+
+    internal sealed class Settings : CommandSettings
+    {
+        [CommandOption("--file-path <FILE>")]
+        [Description("Required absolute path to the saved XLSX/XLSM.")]
+        public string? FilePath { get; init; }
+
+        [CommandOption("--sheet-name <SHEET>")]
+        [Description("Worksheet to audit. Omit to inspect visible worksheets.")]
+        public string? SheetName { get; init; }
+
+        [CommandOption("--range-address <RANGE>")]
+        [Description("A1 range instead of the saved print area. Requires --sheet-name.")]
+        public string? RangeAddress { get; init; }
+    }
+}
+
 internal sealed class SessionComparePackagesCommand : AsyncCommand<SessionComparePackagesCommand.Settings>
 {
     public override async Task<int> ExecuteAsync(CommandContext context, Settings settings, CancellationToken cancellationToken)

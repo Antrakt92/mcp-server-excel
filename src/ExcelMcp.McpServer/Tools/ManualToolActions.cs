@@ -39,5 +39,7 @@ public enum FileReadAction
     [JsonStringEnumMemberName("process-diagnostics")]
     ProcessDiagnostics,
     [JsonStringEnumMemberName("compare-packages")]
-    ComparePackages
+    ComparePackages,
+    [JsonStringEnumMemberName("audit-print")]
+    AuditPrint
 }

@@ -56,6 +56,7 @@ public sealed class PageLayoutPersistenceTests
             })) { }
             await Dispatch(service, session, "session.close", new { save = true });
             session = null;
+
             using (var opened = await Send(service, null, "session.open", new { filePath = path }))
                 session = opened.RootElement.GetProperty("sessionId").GetString();
             Assert.False(string.IsNullOrEmpty(session));
@@ -80,6 +81,74 @@ public sealed class PageLayoutPersistenceTests
             Assert.StartsWith("%PDF-", text, StringComparison.Ordinal);
             Assert.Equal(2, Regex.Matches(text, @"/Type\s*/Page\b", RegexOptions.CultureInvariant).Count);
             Assert.Contains("/MediaBox", text, StringComparison.Ordinal);
+            File.Delete(pdf);
+            async Task RejectExport(string indices)
+            {
+                var response = await service.ProcessAsync(new ServiceRequest
+                {
+                    Command = "workbook.export-print-areas",
+                    SessionId = session,
+                    Args = JsonSerializer.Serialize(new { sheetName = "Sheet1", targetPath = pdf, areaIndices = indices })
+                });
+                Assert.False(response.Success);
+                Assert.False(File.Exists(pdf));
+            }
+            await RejectExport("1");
+            using (await Send(service, session, "range.set-values", new
+            {
+                sheetName = "Sheet1",
+                rangeAddress = "A30:A31",
+                values = new object[][] { ["Beta"], ["End"] }
+            })) { }
+            using (await Send(service, session, "worksheetstyle.set-page-setup", new
+            {
+                sheetName = "Sheet1",
+                pageSetupOptions = new { printArea = "A1:B20,A30:B31", printTitleRows = "" }
+            })) { }
+            await Dispatch(service, session, "session.close", new { save = true });
+            var original = System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(path));
+            session = null;
+            using (var opened = await Send(service, null, "session.open", new { filePath = path, readOnly = true }))
+                session = opened.RootElement.GetProperty("sessionId").GetString();
+            await RejectExport("0");
+            await RejectExport("3");
+            await RejectExport("2,2");
+            using var selected = await Send(service, session, "workbook.export-print-areas",
+                new { sheetName = "Sheet1", targetPath = pdf, areaIndices = "1" });
+            Assert.Equal(2, selected.RootElement.GetProperty("pageCount").GetInt32());
+            using (var first = UglyToad.PdfPig.PdfDocument.Open(pdf))
+            {
+                Assert.Contains("Report", first.GetPage(1).Text);
+                Assert.DoesNotContain("Beta", string.Concat(first.GetPages().Select(page => page.Text)));
+            }
+            File.Delete(pdf);
+            using var second = await Send(service, session, "workbook.export-print-areas",
+                new { sheetName = "Sheet1", targetPath = pdf, areaIndices = "2" });
+            Assert.Equal(1, second.RootElement.GetProperty("pageCount").GetInt32());
+            using (var last = UglyToad.PdfPig.PdfDocument.Open(pdf))
+            {
+                Assert.Contains("Beta", last.GetPage(1).Text);
+                Assert.DoesNotContain("Report", last.GetPage(1).Text);
+            }
+            File.Delete(pdf);
+            using var all = await Send(service, session, "workbook.export-print-areas",
+                new { sheetName = "Sheet1", targetPath = pdf });
+            Assert.Equal(3, all.RootElement.GetProperty("pageCount").GetInt32());
+            using (var state = await Send(service, session, "worksheetstyle.get-page-setup", new { sheetName = "Sheet1" }))
+                Assert.Equal("$A$1:$B$20,$A$30:$B$31", state.RootElement.GetProperty("printArea").GetString());
+            await Dispatch(service, session, "session.close", new { save = false });
+            session = null;
+            using var controller = new ExcelController(launcher: new("unused.exe", []));
+            var response = await controller.ProcessAsync(new ServiceRequest
+            {
+                Command = "session.audit-print",
+                Args = JsonSerializer.Serialize(new { filePath = path })
+            });
+            Assert.True(response.Success, response.ErrorMessage);
+            using var audit = JsonDocument.Parse(response.Result!);
+            Assert.True(audit.RootElement.GetProperty("complete").GetBoolean());
+            Assert.Equal("printArea", audit.RootElement.GetProperty("sheets")[0].GetProperty("scope").GetString());
+            Assert.Equal(original, System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(path)));
         }
         catch (Exception exception)
         {

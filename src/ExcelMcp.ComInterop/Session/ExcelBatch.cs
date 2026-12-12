@@ -876,6 +876,7 @@ internal sealed partial class ExcelBatch : IExcelBatch, IExcelBatchTeardownState
                     _workbooks = tempWorkbooks;
                     _context = new ExcelContext(_workbookPath, _excel, _workbook!)
                     {
+                        IsReadOnlyPrintSession = _openReadOnly && !_showExcel && tempWorkbooks.Count == 1,
                         ProcessIdentity = _excelProcessIdentity
                     };
 

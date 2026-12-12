@@ -46,6 +46,9 @@ public sealed class ExcelContext
     /// </summary>
     public Excel.Workbook Book { get; }
 
+    // Set only on the initial, owned single-workbook open. Reopen and attach create new contexts.
+    internal bool IsReadOnlyPrintSession { get; init; }
+
     internal ExcelProcessIdentity? ProcessIdentity { get; init; }
 
     /// <summary>
