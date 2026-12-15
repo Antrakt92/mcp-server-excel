@@ -125,6 +125,7 @@ public static partial class ExcelFileTool
     /// <param name="after_path">Absolute Windows path to the resulting saved XLSX/XLSM. Required for compare-packages. Batch args key: afterPath.</param>
     /// <param name="allowed_parts">Exact package part names allowed to change. Omit to allow no changes. Batch args key: allowedParts.</param>
     /// <param name="include_structure">Include bounded saved sheet identities, relationships, local name scopes and parent-style candidates. Does not change matchesAllowlist. Batch args key: includeStructure.</param>
+    /// <param name="include_cell_changes">Summarize saved cell changes with counts and sample addresses, excluding values and formula text. Check cellChanges.complete for coverage. Does not change matchesAllowlist. Batch args key: includeCellChanges.</param>
     /// <param name="include_vba_project">Compare saved VBA modules, forms and project metadata without returning contents. Does not change matchesAllowlist. Batch args key: includeVbaProject.</param>
     [McpServerTool(Name = "file_read", Title = "Read-Only File Operations", ReadOnly = true,
         Destructive = false)]
@@ -147,6 +148,7 @@ public static partial class ExcelFileTool
         [McpActionParameter("compare-packages"), DefaultValue(null)] string[]? allowed_parts = null,
         [McpActionParameter("compare-packages"), DefaultValue(false)] bool include_structure = false,
         [McpActionParameter("compare-packages"), DefaultValue(false)] bool include_vba_project = false,
+        [McpActionParameter("compare-packages"), DefaultValue(false)] bool include_cell_changes = false,
         [McpActionParameter("audit-print"), DefaultValue(null)] string? sheet_name = null,
         [McpActionParameter("audit-print"), DefaultValue(null)] string? range_address = null,
         CancellationToken cancellationToken = default) =>
@@ -174,7 +176,8 @@ public static partial class ExcelFileTool
                         afterPath = after_path,
                         allowedParts = allowed_parts,
                         includeStructure = include_structure,
-                        includeVbaProject = include_vba_project
+                        includeVbaProject = include_vba_project,
+                        includeCellChanges = include_cell_changes
                     },
                     cancellationToken), cancellationToken),
             _ => ExecuteFileReadAsync(action, bridge, file_path, timeout_seconds, workbook_session_id, cancellationToken)

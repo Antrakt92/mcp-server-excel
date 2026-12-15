@@ -38,7 +38,7 @@ internal static class WorkbookPackageStructure
 
     internal static WorkbookPackageStructureSnapshot ReadSnapshot(
         IReadOnlyDictionary<string, byte[]> metadata, IReadOnlyCollection<string> partNames,
-        IReadOnlyDictionary<string, string?> codeNames, CancellationToken cancellationToken)
+        IReadOnlyDictionary<string, string?> codeNames, CancellationToken cancellationToken, bool forCellComparison = false)
     {
         long total = 0;
         foreach (var bytes in metadata.Values)
@@ -62,6 +62,9 @@ internal static class WorkbookPackageStructure
         RequireSpreadsheetNamespace(sheetNamespace);
         var workbookRelationships = relationships.Where(item => item.OwnerPart == workbookPart)
             .ToDictionary(item => item.Id, StringComparer.Ordinal);
+        if (forCellComparison && workbook.Elements(sheetNamespace + "sheets").Elements()
+            .Any(item => item.Name != sheetNamespace + "sheet"))
+            throw new InvalidDataException("Unsupported worksheet collection markup.");
         var sheets = ReadSheets(workbook, workbookRelationships, codeNames, cancellationToken);
         var names = ReadDefinedNames(workbook, sheets, cancellationToken);
         var styles = ReadParentStyles(metadata, workbookRelationships.Values, cancellationToken);
@@ -112,7 +115,10 @@ internal static class WorkbookPackageStructure
                     throw new InvalidDataException("The package relationship metadata contains an invalid target mode.");
                 bool external = mode == "External";
                 string target = RequiredText(relationship, "Target");
-                string? resolved = external ? null : ResolveTarget(owner, target);
+                // A fragment-only hyperlink identifies a location, not a ZIP part. Never expose or follow it.
+                bool localAnchor = !external && IsRelationship(type, "hyperlink") &&
+                    target.StartsWith('#') && !target.AsSpan(1).IsWhiteSpace();
+                string? resolved = external || localAnchor ? null : ResolveTarget(owner, target);
                 string? existingTarget = resolved is null ? null : parts.GetValueOrDefault(resolved);
                 result.Add(new WorkbookPackageRelationship
                 {
@@ -122,7 +128,8 @@ internal static class WorkbookPackageStructure
                     Type = type,
                     External = external,
                     TargetPart = existingTarget ?? resolved,
-                    TargetExists = external ? null : existingTarget is not null
+                    LocalAnchor = localAnchor,
+                    TargetExists = resolved is null ? null : existingTarget is not null
                 });
                 RequireRecordCount(result.Count);
             }
@@ -216,6 +223,36 @@ internal static class WorkbookPackageStructure
         var root = ReadXml(metadata, styles[0].TargetPart!, "styleSheet", cancellationToken);
         XNamespace ns = root.Name.Namespace;
         RequireSpreadsheetNamespace(ns);
+        var parentHash = StyleHasher(root, cancellationToken, out _);
+        var result = new List<WorkbookPackageParentStyle>();
+        foreach (var style in ReadStyleRecords(root, "cellStyles", "cellStyle"))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            string name = RequiredText(style, "name");
+            int xfId = ReadIndex(RequiredText(style, "xfId"));
+            string hash = parentHash(xfId);
+            result.Add(new WorkbookPackageParentStyle { Name = name, XfId = xfId, DefinitionSha256 = hash });
+        }
+        return result;
+    }
+
+    // Use the same resolved dependencies for cell formatting and the parent-style report.
+    internal static string[] CellStyleHashes(XElement root, CancellationToken cancellationToken)
+    {
+        if (root.Descendants().Any(e => e.Name.LocalName == "AlternateContent"))
+            throw new InvalidDataException("Alternate style records are unsupported for cell comparison.");
+        var parentHash = StyleHasher(root, cancellationToken, out var hashCell);
+        return ReadStyleRecords(root, "cellXfs", "xf").Select(xf =>
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            string? parent = (string?)xf.Attribute("xfId");
+            return hashCell(xf) + (parent is null ? "" : parentHash(ReadIndex(parent)));
+        }).ToArray();
+    }
+
+    private static Func<int, string> StyleHasher(XElement root, CancellationToken cancellationToken,
+        out Func<XElement, string> hashCell)
+    {
         var parents = ReadStyleRecords(root, "cellStyleXfs", "xf");
         var fonts = ReadStyleRecords(root, "fonts", "font");
         var fills = ReadStyleRecords(root, "fills", "fill");
@@ -228,56 +265,55 @@ internal static class WorkbookPackageStructure
                 throw new InvalidDataException("The styles part contains duplicate number-format IDs.");
         }
 
-        var result = new List<WorkbookPackageParentStyle>();
         var hashes = new Dictionary<int, string>();
         var dependencyHashes = new Dictionary<(string Kind, int Index), string>();
-        foreach (var style in ReadStyleRecords(root, "cellStyles", "cellStyle"))
+        hashCell = xf => Hash(xf, true);
+        return Parent;
+
+        string Parent(int xfId)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            string name = RequiredText(style, "name");
-            int xfId = ReadIndex(RequiredText(style, "xfId"));
             if (xfId >= parents.Count)
-                throw new InvalidDataException("A named cell style refers to a missing parent definition.");
-            if (!hashes.TryGetValue(xfId, out string? hash))
-            {
-                var xf = parents[xfId];
-                using var buffer = new CanonicalBuffer();
-                using var writer = new BinaryWriter(buffer, Encoding.UTF8, leaveOpen: true);
-                WriteCanonical(writer, xf, ["fontId", "fillId", "borderId", "numFmtId"], cancellationToken);
-                WriteStyleReference(writer, xf, "fontId", fonts, dependencyHashes, cancellationToken);
-                WriteStyleReference(writer, xf, "fillId", fills, dependencyHashes, cancellationToken);
-                WriteStyleReference(writer, xf, "borderId", borders, dependencyHashes, cancellationToken);
-                string? formatId = (string?)xf.Attribute("numFmtId");
-                writer.Write("numFmtId");
-                writer.Write(formatId is not null);
-                if (formatId is not null)
-                {
-                    int id = ReadIndex(formatId);
-                    if (formats.TryGetValue(id, out var definition))
-                    {
-                        writer.Write("custom");
-                        if (!dependencyHashes.TryGetValue(("numFmtId", id), out string? formatHash))
-                        {
-                            formatHash = CanonicalHash(definition, ["numFmtId"], cancellationToken);
-                            dependencyHashes.Add(("numFmtId", id), formatHash);
-                        }
-                        writer.Write(formatHash);
-                    }
-                    else if (id < 164)
-                    {
-                        writer.Write("builtin");
-                        writer.Write(id);
-                    }
-                    else
-                        throw new InvalidDataException("A parent style refers to a missing custom number format.");
-                }
-                writer.Flush();
-                hash = Convert.ToHexStringLower(SHA256.HashData(buffer.GetBuffer().AsSpan(0, (int)buffer.Length)));
-                hashes.Add(xfId, hash);
-            }
-            result.Add(new WorkbookPackageParentStyle { Name = name, XfId = xfId, DefinitionSha256 = hash });
+                throw new InvalidDataException("A cell style refers to a missing parent definition.");
+            if (!hashes.TryGetValue(xfId, out var hash))
+                hashes.Add(xfId, hash = Hash(parents[xfId], false));
+            return hash;
         }
-        return result;
+
+        string Hash(XElement xf, bool cell)
+        {
+            using var buffer = new CanonicalBuffer();
+            using var writer = new BinaryWriter(buffer, Encoding.UTF8, leaveOpen: true);
+            WriteCanonical(writer, xf, cell ? ["fontId", "fillId", "borderId", "numFmtId", "xfId"] : ["fontId", "fillId", "borderId", "numFmtId"], cancellationToken);
+            WriteStyleReference(writer, xf, "fontId", fonts, dependencyHashes, cancellationToken);
+            WriteStyleReference(writer, xf, "fillId", fills, dependencyHashes, cancellationToken);
+            WriteStyleReference(writer, xf, "borderId", borders, dependencyHashes, cancellationToken);
+            string? formatId = (string?)xf.Attribute("numFmtId");
+            writer.Write("numFmtId");
+            writer.Write(formatId is not null);
+            if (formatId is not null)
+            {
+                int id = ReadIndex(formatId);
+                if (formats.TryGetValue(id, out var definition))
+                {
+                    writer.Write("custom");
+                    if (!dependencyHashes.TryGetValue(("numFmtId", id), out string? formatHash))
+                    {
+                        formatHash = CanonicalHash(definition, ["numFmtId"], cancellationToken);
+                        dependencyHashes.Add(("numFmtId", id), formatHash);
+                    }
+                    writer.Write(formatHash);
+                }
+                else if (id < 164)
+                {
+                    writer.Write("builtin");
+                    writer.Write(id);
+                }
+                else
+                    throw new InvalidDataException("A parent style refers to a missing custom number format.");
+            }
+            writer.Flush();
+            return Convert.ToHexStringLower(SHA256.HashData(buffer.GetBuffer().AsSpan(0, (int)buffer.Length)));
+        }
     }
 
     private static List<XElement> ReadStyleRecords(XElement root, string collection, string record)
@@ -576,7 +612,7 @@ internal static class WorkbookPackageStructure
         return (int)parsed;
     }
 
-    private static bool IsRelationship(string type, string suffix) =>
+    internal static bool IsRelationship(string type, string suffix) =>
         type == TransitionalRelationships + suffix || type == StrictRelationships + suffix;
 
     private static void RequireSpreadsheetNamespace(XNamespace ns)

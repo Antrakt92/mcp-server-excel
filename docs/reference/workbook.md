@@ -182,6 +182,30 @@ Excel calculation results, or rendering. The comparator caps each ZIP at
 256 MiB and 8,192 parts, and reports up to 1,024 changed parts. It rejects
 split, encrypted, or ZIP64 archives and returns an error if a limit is exceeded.
 
+To locate changes after an Excel save, set MCP `include_cell_changes` to
+`true`, pass CLI `--include-cell-changes`, or use batch `includeCellChanges`.
+The optional `cellChanges` report compares saved cells by worksheet name
+and address. It counts differences in constants, formulas, cached results
+and styles separately. A formula can change while its cached result stays
+the same. Excel can also refresh a cache without changing the formula.
+The report omits cell values and formula text. It never recalculates.
+Only common worksheets contribute cell counts. Matching uses exact tab names.
+Values use their saved types and text, resolving shared string indexes.
+Styles compare direct cell formats, excluding conditional formatting, theme
+rendering and rich text runs. Cache differences count only where both cells
+contain formulas. Unsupported formula types (including shared and array
+formulas), missing addresses or limits discard the entire cell summary.
+The cell scan allows 64 MiB of expanded worksheet and shared string XML
+and 500,000 combined rows, cells and shared strings per input.
+
+Check `complete` before relying on counts. `unsupported` flags gaps in
+coverage. `truncated` indicates that the address sample reached its limit
+of 128 entries. Counts can still be complete. Added and removed rows
+describe the presence of saved row elements. A renamed sheet can appear
+as a removal and an addition. These differences do not establish who
+edited a workbook or how. `matchesAllowlist` still checks every changed
+part, even when the cell counts show no differences.
+
 Set MCP `include_structure` to `true`, or add CLI `--include-structure`, for
 structural diagnostics. Batch arguments use `includeStructure`. The optional
 `structure` contains before/after manifests with saved tab positions, sheet
@@ -189,6 +213,8 @@ names, `sheetId`, relationship IDs, part names, sheet types and `CodeName`.
 Defined names include their zero-based `localSheetId` and resolved sheet scope.
 Their formulas and cell values are excluded. Relationship records identify each
 owner and resolved internal target, including missing owners or targets.
+A fragment-only internal hyperlink has `localAnchor: true`. Its target
+is omitted and contributes no package path to the relationship graph.
 External target URLs are excluded and never opened.
 
 `parentStyleMappings` pairs named parent styles using their names and definition
@@ -212,7 +238,10 @@ to compare the VBA project identified by the saved workbook's internal
 relationship. Batch arguments use `includeVbaProject`. The separate
 `vbaProject` result shows changed module source, module metadata, caches,
 and designer streams. It reports whether serialized reference records and
-protection metadata changed without exposing their values. Designer stream
+protection metadata changed without exposing their values.
+`protectionMetadataScope` is `serializedOnly`. Excel can rewrite these bytes
+when saving. A change alone cannot establish that the protection settings
+changed. Verify the intended protection on a fresh open in Excel. Designer stream
 changes show a change in stored bytes. Check the form in Excel to establish
 appearance or behavior.
 

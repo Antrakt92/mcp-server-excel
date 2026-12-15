@@ -142,6 +142,7 @@ public sealed class ProgramTestTransportLifecycleTests(ITestOutputHelper output)
             Assert.False(change.GetProperty("allowed").GetBoolean());
             Assert.False(payload.TryGetProperty("structure", out _));
             Assert.False(payload.TryGetProperty("vbaProject", out _));
+            Assert.False(payload.TryGetProperty("cellChanges", out _));
 
             var structural = Path.Join(directory.FullName, "structural.xlsx");
             CreateComparisonPackage(structural,
@@ -162,6 +163,29 @@ public sealed class ProgramTestTransportLifecycleTests(ITestOutputHelper output)
             Assert.Empty(structure.GetProperty("parentStyleMappings").EnumerateArray());
             var vba = structuralResponse.StructuredContent!.Value.GetProperty("vbaProject");
             Assert.Equal("absent", vba.GetProperty("status").GetString());
+
+            var cells = Path.Join(directory.FullName, "cells.xlsx");
+            CreateComparisonPackage(cells, """
+                <workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+                  <sheets><sheet name="Demo" sheetId="1" r:id="rId1"/></sheets>
+                </workbook>
+                """, """
+                <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+                  <sheetData><row r="2"><c r="A2"><v>123456789</v></c></row></sheetData>
+                </worksheet>
+                """);
+            var cellResponse = await host.Client.CallToolAsync("file_read", new Dictionary<string, object?>
+            {
+                ["action"] = "compare-packages",
+                ["before_path"] = cells,
+                ["after_path"] = cells,
+                ["include_cell_changes"] = true
+            }, cancellationToken: cancellation.Token);
+            Assert.False(cellResponse.IsError, cellResponse.StructuredContent?.GetRawText());
+            var cellPayload = cellResponse.StructuredContent!.Value;
+            Assert.True(cellPayload.GetProperty("cellChanges").GetProperty("complete").GetBoolean());
+            Assert.False(cellPayload.TryGetProperty("structure", out _));
+            Assert.DoesNotContain("123456789", cellPayload.GetRawText(), StringComparison.Ordinal);
 
             var malformedMetadata = Path.Join(directory.FullName, "malformed-metadata.xlsx");
             CreateComparisonPackage(malformedMetadata,
@@ -187,11 +211,15 @@ public sealed class ProgramTestTransportLifecycleTests(ITestOutputHelper output)
                 ["workbook_session_id"] = "unused",
                 ["commands"] = new object[]
                 {
-                    new { command = "session.compare-packages", args = new { beforePath = before, afterPath = after, includeVbaProject = true } }
+                    new { command = "session.compare-packages", args = new { beforePath = before, afterPath = after, includeVbaProject = true } },
+                    new { command = "session.compare-packages", args = new { beforePath = cells, afterPath = cells, includeCellChanges = true } }
                 }
             }, cancellationToken: cancellation.Token);
             Assert.False(batch.IsError, batch.StructuredContent?.GetRawText());
-            var item = Assert.Single(batch.StructuredContent!.Value.GetProperty("results").EnumerateArray());
+            var results = batch.StructuredContent!.Value.GetProperty("results");
+            Assert.Equal(2, results.GetArrayLength());
+            Assert.True(results[1].GetProperty("cellChanges").GetProperty("complete").GetBoolean());
+            var item = results[0];
             Assert.Equal("session.compare-packages", item.GetProperty("command").GetString());
             Assert.Equal("absent", item.GetProperty("vbaProject").GetProperty("status").GetString());
 

@@ -21,6 +21,10 @@ public sealed class WorkbookPackageComparisonResult : ResultBase
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public WorkbookPackageStructureReport? Structure { get; init; }
 
+    /// <summary>Optional cell-level diagnostics, independent of the exact part allowlist.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public WorkbookCellChanges? CellChanges { get; init; }
+
     /// <summary>Optional saved VBA project comparison, independent of the ZIP allowlist.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public WorkbookVbaProjectComparison? VbaProject { get; init; }
@@ -49,6 +53,9 @@ public sealed class WorkbookVbaProjectComparison
 
     /// <summary>Number of serialized reference records in the second VBA project, when inspected.</summary>
     public int? AfterReferenceCount { get; init; }
+
+    /// <summary>Only serialized records are compared. A change does not establish a change to protection settings.</summary>
+    public string ProtectionMetadataScope { get; } = "serializedOnly";
 
     /// <summary>Whether the serialized protection metadata changed, or unknown.</summary>
     public string ProtectionMetadata { get; init; } = "unknown";

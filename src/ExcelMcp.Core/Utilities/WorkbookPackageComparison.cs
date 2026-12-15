@@ -33,7 +33,7 @@ public static partial class WorkbookPackageComparison
     /// <summary>Returns the complete difference and checks it against exact case-sensitive ZIP entry names.</summary>
     public static WorkbookPackageComparisonResult Compare(
         string beforePath, string afterPath, IReadOnlyList<string>? allowedParts, CancellationToken cancellationToken,
-        bool includeStructure = false, bool includeVbaProject = false)
+        bool includeStructure = false, bool includeVbaProject = false, bool includeCellChanges = false)
     {
         cancellationToken.ThrowIfCancellationRequested();
         string beforeFile = NormalizePackagePath(beforePath);
@@ -43,7 +43,7 @@ public static partial class WorkbookPackageComparison
         using var beforeStream = new FileStream(beforeFile, FileMode.Open, FileAccess.Read, FileShare.Read);
         using var afterStream = new FileStream(afterFile, FileMode.Open, FileAccess.Read, FileShare.Read);
         return ComparePinned(beforeStream, afterStream, beforeFile, afterFile, allowlist, cancellationToken,
-            includeStructure, includeVbaProject);
+            includeStructure, includeVbaProject, includeCellChanges);
     }
 
     // The checked save keeps these file identities pinned until publication. The paths supply their expected formats.
@@ -59,10 +59,26 @@ public static partial class WorkbookPackageComparison
     private static WorkbookPackageComparisonResult ComparePinned(
         FileStream beforeStream, FileStream afterStream, string beforeFile, string afterFile,
         HashSet<string> allowlist, CancellationToken cancellationToken, bool includeStructure = false,
-        bool includeVbaProject = false)
+        bool includeVbaProject = false, bool includeCellChanges = false)
     {
-        var beforeInventory = ReadInventory(beforeStream, Path.GetExtension(beforeFile), cancellationToken, includeStructure, includeVbaProject);
-        var afterInventory = ReadInventory(afterStream, Path.GetExtension(afterFile), cancellationToken, includeStructure, includeVbaProject);
+        bool cellsAvailable = includeCellChanges;
+        PackageInventory Inventory(FileStream stream, string file)
+        {
+            string extension = Path.GetExtension(file);
+            try
+            {
+                return ReadInventory(stream, extension, cancellationToken, includeStructure || cellsAvailable, includeVbaProject);
+            }
+            catch (InvalidDataException) when (cellsAvailable && !includeStructure)
+            {
+                // Retry only the mandatory inventory. Its validation failures still propagate.
+                cellsAvailable = false;
+                return ReadInventory(stream, extension, cancellationToken, false, includeVbaProject);
+            }
+        }
+
+        var beforeInventory = Inventory(beforeStream, beforeFile);
+        var afterInventory = Inventory(afterStream, afterFile);
         var before = beforeInventory.Hashes;
         var after = afterInventory.Hashes;
         var changes = new List<WorkbookPackagePartChange>();
@@ -104,6 +120,8 @@ public static partial class WorkbookPackageComparison
             MatchesAllowlist = changes.All(part => part.Allowed),
             Changes = changes,
             Structure = structure,
+            CellChanges = !includeCellChanges ? null : !cellsAvailable ? new WorkbookCellChanges { Unsupported = true } : CompareCells(
+                beforeStream, beforeInventory, afterStream, afterInventory, cancellationToken),
             VbaProject = includeVbaProject ? CompareVbaProjects(
                 beforeStream, beforeInventory, afterStream, afterInventory, cancellationToken) : null
         };
