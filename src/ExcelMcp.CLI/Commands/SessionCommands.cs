@@ -476,7 +476,8 @@ internal sealed class SessionComparePackagesCommand : AsyncCommand<SessionCompar
                 afterPath = settings.AfterPath,
                 allowedParts = settings.AllowedParts,
                 includeStructure = settings.IncludeStructure,
-                includeVbaProject = settings.IncludeVbaProject
+                includeVbaProject = settings.IncludeVbaProject,
+                includeCellChanges = settings.IncludeCellChanges
             }, ServiceProtocol.JsonOptions)
         };
         using var client = await CliCommandRuntime.Current.ClientFactory.ConnectAsync(cancellationToken);
@@ -505,6 +506,10 @@ internal sealed class SessionComparePackagesCommand : AsyncCommand<SessionCompar
         [CommandOption("--include-vba-project")]
         [Description("Compare saved VBA project data without returning contents or changing allowlist decisions.")]
         public bool IncludeVbaProject { get; init; }
+
+        [CommandOption("--include-cell-changes")]
+        [Description("Summarize saved cell changes with counts and sample addresses. Check cellChanges.complete for coverage. No values or formula text are returned.")]
+        public bool IncludeCellChanges { get; init; }
     }
 }
 

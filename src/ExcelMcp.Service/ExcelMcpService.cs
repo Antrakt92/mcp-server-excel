@@ -497,6 +497,7 @@ public sealed class ExcelMcpService : IDisposable
         ["afterPath"] = "absolute path to the resulting saved XLSX/XLSM",
         ["allowedParts"] = "array of exact package part names allowed to change",
         ["includeStructure"] = "include bounded saved-package structural diagnostics",
+        ["includeCellChanges"] = "summarize changes to saved cells without values or formula text",
         ["includeVbaProject"] = "compare saved VBA project data without exposing its contents",
         ["filePath"] = "absolute path to the workbook",
         ["sheetName"] = "saved worksheet name",
@@ -527,7 +528,7 @@ public sealed class ExcelMcpService : IDisposable
             "enable-macros" => ["approved", "allowReopen"],
             "operation-result" => ["operationId"],
             "process-diagnostics" => ["includeCrashEvent", "includeWindows"],
-            "compare-packages" => ["beforePath", "afterPath", "allowedParts", "includeStructure", "includeVbaProject"],
+            "compare-packages" => ["beforePath", "afterPath", "allowedParts", "includeStructure", "includeVbaProject", "includeCellChanges"],
             "audit-print" => ["filePath", "sheetName", "rangeAddress"],
             _ => []
         };

@@ -224,7 +224,7 @@ internal sealed partial class ExcelController : IDisposable
         string afterPath = FilePathValidation.NormalizeAbsoluteWindowsPath(options.AfterPath ?? "");
         var comparison = WorkbookPackageComparison.Compare(
             beforePath, afterPath, options.AllowedParts, request.CallerCancellation,
-            options.IncludeStructure, options.IncludeVbaProject);
+            options.IncludeStructure, options.IncludeVbaProject, options.IncludeCellChanges);
         return JsonSerializer.Serialize(comparison, ServiceProtocol.JsonOptions);
     }
 
@@ -242,6 +242,7 @@ internal sealed partial class ExcelController : IDisposable
         public string[]? AllowedParts { get; init; }
         public bool IncludeStructure { get; init; }
         public bool IncludeVbaProject { get; init; }
+        public bool IncludeCellChanges { get; init; }
     }
 
     internal static bool SelectsWorkbookWithoutSession(string command) =>

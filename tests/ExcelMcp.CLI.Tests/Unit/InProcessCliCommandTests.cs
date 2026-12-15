@@ -527,7 +527,7 @@ public sealed class InProcessCliCommandTests
         int exit = await Program.RunAsync(
             ["--quiet", "session", "compare-packages", "--before-path", @"C:\source.xlsm",
                 "--after-path", @"C:\saved.xlsm", "--allow-part", "xl/vbaProject.bin",
-                "--allow-part", "docProps/core.xml", "--include-structure", "--include-vba-project"],
+                "--allow-part", "docProps/core.xml", "--include-structure", "--include-vba-project", "--include-cell-changes"],
             CreateRuntime(factory, output, new StringWriter()));
 
         Assert.Equal(0, exit);
@@ -539,6 +539,7 @@ public sealed class InProcessCliCommandTests
         Assert.Equal(@"C:\saved.xlsm", arguments.RootElement.GetProperty("afterPath").GetString());
         Assert.True(arguments.RootElement.GetProperty("includeStructure").GetBoolean());
         Assert.True(arguments.RootElement.GetProperty("includeVbaProject").GetBoolean());
+        Assert.True(arguments.RootElement.GetProperty("includeCellChanges").GetBoolean());
         string[] expectedParts = ["xl/vbaProject.bin", "docProps/core.xml"];
         Assert.Equal(expectedParts,
             arguments.RootElement.GetProperty("allowedParts").EnumerateArray().Select(part => part.GetString()));

@@ -69,6 +69,7 @@ public sealed class WorkbookPackageVbaComparisonTests : IDisposable
         Assert.Equal("changed", vba.ProtectionMetadata);
         Assert.Empty(vba.Changes);
         string json = JsonSerializer.Serialize(vba);
+        Assert.Equal("serializedOnly", JsonSerializer.SerializeToElement(vba).GetProperty("ProtectionMetadataScope").GetString());
         Assert.DoesNotContain("different-reference-target", json);
         Assert.DoesNotContain("1234", json);
     }

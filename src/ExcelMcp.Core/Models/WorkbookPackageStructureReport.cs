@@ -67,9 +67,11 @@ public sealed class WorkbookPackageRelationship
     public required string Type { get; init; }
     /// <summary>Whether the relationship is external. External targets are never returned.</summary>
     public required bool External { get; init; }
-    /// <summary>Resolved package part for internal relationships, otherwise null.</summary>
+    /// <summary>True for an internal fragment-only hyperlink. Its destination is neither returned nor verified.</summary>
+    public bool LocalAnchor { get; init; }
+    /// <summary>Resolved package part for internal part relationships, otherwise null.</summary>
     public string? TargetPart { get; init; }
-    /// <summary>Whether the internal target exists, otherwise null for external relationships.</summary>
+    /// <summary>Whether the target part exists, or null for local anchors and external relationships.</summary>
     public bool? TargetExists { get; init; }
 }
 

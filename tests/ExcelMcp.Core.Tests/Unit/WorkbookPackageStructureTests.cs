@@ -272,6 +272,42 @@ public sealed class WorkbookPackageStructureTests : IDisposable
     }
 
     [Theory]
+    [InlineData("Demo", false)]
+    [InlineData("Demo (West)", true)]
+    public void CompareStructure_ClassifiesLocalHyperlinksWithoutExposingOrResolvingAnchors(string name, bool strict)
+    {
+        string Fixture(string address) => Workbook([new(name, 1, "xl/worksheets/sheet1.xml", null)], strict: strict,
+            extraParts: [
+                ("xl/worksheets/sheet1.xml", $"<worksheet xmlns=\"{(strict ? StrictSpreadsheetNamespace : SpreadsheetNamespace)}\" xmlns:r=\"{(strict ? StrictDocumentRelationships : DocumentRelationships).TrimEnd('/')}\"><sheetData/><hyperlinks><hyperlink ref=\"A2\" r:id=\"rId1\"/></hyperlinks></worksheet>"),
+                ("xl/worksheets/_rels/sheet1.xml.rels", Relationships(Relationship("rId1", "hyperlink", $"#'{name}'!{address}", strict)))
+            ]);
+        string workbook = Fixture("A1");
+        var result = WorkbookPackageComparison.Compare(workbook, workbook, null, default, includeStructure: true);
+        Assert.True(result.MatchesAllowlist);
+        var link = Assert.Single(result.Structure!.Before.Relationships, item => item.Id == "rId1");
+        Assert.False(link.External);
+        Assert.Null(link.TargetPart);
+        Assert.Null(link.TargetExists);
+        Assert.True(JsonSerializer.SerializeToElement(link).GetProperty("LocalAnchor").GetBoolean());
+        Assert.DoesNotContain("!A1", JsonSerializer.Serialize(result));
+
+        var changed = WorkbookPackageComparison.Compare(workbook, Fixture("A3"), null, default, includeStructure: true);
+        Assert.False(changed.MatchesAllowlist);
+    }
+
+    [Theory]
+    [InlineData("hyperlink", "../../outside.xml#A1")]
+    [InlineData("hyperlink", "sheet1.xml#A1")]
+    [InlineData("hyperlink", "#")]
+    [InlineData("customXml", "#A1")]
+    public void CompareStructure_RejectsInvalidOrNonHyperlinkFragments(string kind, string target)
+    {
+        string workbook = Workbook(additionalRelationships: Relationship("bad", kind, target));
+        Assert.Throws<InvalidDataException>(() =>
+            WorkbookPackageComparison.Compare(workbook, workbook, null, default, includeStructure: true));
+    }
+
+    [Theory]
     [InlineData("../../outside.xml")]
     [InlineData("worksheets/%2e%2e/outside.xml")]
     [InlineData("worksheets/a%2fb.xml")]
@@ -688,6 +724,158 @@ public sealed class WorkbookPackageStructureTests : IDisposable
         Assert.Equal(direct, Assert.Single(report.Cells).DirectSheetReference);
         Assert.Equal(direct.HasValue, report.Complete);
         Assert.Equal(direct.HasValue, result.Complete);
+    }
+
+    [Theory]
+    [InlineData("en-US")]
+    [InlineData("de-DE")]
+    public void CompareCells_ResolvesSharedStringsAndStylesWithoutChangingAllowlist(string culture)
+    {
+        var original = CultureInfo.CurrentCulture;
+        try
+        {
+            CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo(culture);
+            string Create(bool reorder, bool change)
+            {
+                string shared = "<si><t>PrivateMarker</t></si>", other = "<si><t>OtherMarker</t></si>";
+                string plain = "<xf/>", wrapped = "<xf><alignment wrapText=\"1\"/></xf>";
+                string styles = $"<styleSheet xmlns=\"{SpreadsheetNamespace}\"><cellXfs>{plain}{(reorder ? plain + wrapped : wrapped + plain)}</cellXfs></styleSheet>";
+                string data = $"""
+                    <row r="1">
+                      <c r="A1" t="s" s="{(reorder ? 2 : 1)}"><v>{(reorder ? 1 : 0)}</v></c>
+                      <c r="B1"><v>{(change ? "123.45" : "1")}</v></c>
+                      <c r="C1"><f>{(change ? "2+2" : "1+3")}</f><v>4</v></c>
+                      <c r="D1"><f>PrivateFormula()</f><v>{(change ? 4 : 3)}</v></c>
+                      <c r="E1" s="{(change ? 2 : 0)}"/>
+                    </row>
+                    """;
+                return Workbook(styles: styles, additionalRelationships: Relationship("sst", "sharedStrings", "strings.xml"),
+                    extraParts: [
+                        ("xl/strings.xml", $"<sst xmlns=\"{SpreadsheetNamespace}\">{(reorder ? other + shared : shared + other)}</sst>"),
+                        ("xl/worksheets/sheet1.xml", SheetXml(data))]);
+            }
+
+            var before = Create(false, false);
+            var reordered = Create(true, false);
+            Assert.Null(WorkbookPackageComparison.Compare(before, reordered, null, default).CellChanges);
+            var report = WorkbookPackageComparison.Compare(before, reordered, null, default, includeCellChanges: true);
+            Assert.False(report.MatchesAllowlist);
+            Assert.True(report.CellChanges!.Complete);
+            Assert.Empty(report.CellChanges.Samples);
+            var changed = WorkbookPackageComparison.Compare(before, Create(true, true), null, default,
+                includeStructure: true, includeCellChanges: true);
+            var cells = changed.CellChanges!;
+            Assert.True(cells.Complete);
+            Assert.Equal((1, 1, 1, 1), (cells.Constants, cells.Formulas, cells.Caches, cells.Styles));
+            Assert.Equal(["B1", "C1", "D1", "E1"], cells.Samples.Select(item => item.Address));
+            string json = JsonSerializer.Serialize(changed);
+            Assert.DoesNotContain("Private", json);
+            Assert.DoesNotContain("123.45", json);
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = original;
+        }
+    }
+
+    private static string SheetXml(string data) =>
+        $"<worksheet xmlns=\"{SpreadsheetNamespace}\"><sheetData>{data}</sheetData></worksheet>";
+
+    [Fact]
+    public void CompareCells_BoundsSamplesAndCountsPhysicalRowsAndSheets()
+    {
+        string Create(string extra, string data) => Workbook(
+            [new("Data", 1, "xl/worksheets/a.xml", null), new(extra, 2, "xl/worksheets/b.xml", null)],
+            extraParts: [("xl/worksheets/a.xml", SheetXml(data))]);
+        var rows = string.Concat(Enumerable.Range(2, 150).Select(i => $"<row r=\"{i}\"><c r=\"A{i}\"><v>1</v></c></row>"));
+        var result = WorkbookPackageComparison.Compare(Create("Old", "<row r=\"1\"/>"), Create("New", rows),
+            null, default, includeCellChanges: true).CellChanges!;
+        Assert.True(result.Complete);
+        Assert.True(result.Truncated);
+        Assert.Equal(128, result.Samples.Count);
+        Assert.Equal((150, 150, 1, 1, 1), (result.Constants, result.AddedRows, result.RemovedRows, result.AddedSheets, result.RemovedSheets));
+    }
+
+    [Theory]
+    [InlineData("<c r='A1' t='s'><v>999</v></c>")]
+    [InlineData("<c r='A1'><f t='shared' si='1'/></c>")]
+    [InlineData("<c r='A1'/><c r='A1'/>")]
+    [InlineData("<c r='A2'/>")]
+    [InlineData("<c r='A1'><mc:AlternateContent xmlns:mc='http://schemas.openxmlformats.org/markup-compatibility/2006'/></c>")]
+    [InlineData("<c r='A01'/>")]
+    public void CompareCells_UnsupportedDataKeepsStrictPackageResult(string cell)
+    {
+        var after = Workbook(extraParts: [("xl/worksheets/sheet1.xml", SheetXml($"<row r='1'>{cell}</row>"))]);
+        var result = WorkbookPackageComparison.Compare(Workbook(), after, null, default, includeCellChanges: true);
+        Assert.False(result.MatchesAllowlist);
+        Assert.False(result.CellChanges!.Complete);
+        Assert.True(result.CellChanges.Unsupported);
+        Assert.Empty(result.CellChanges.Samples);
+    }
+
+    [Fact]
+    public void CompareCells_OversizeOptionalMetadataDoesNotHidePackageResult()
+    {
+        var before = Workbook();
+        var after = Workbook(styles: Styles("", "", new string(' ', 2 * 1024 * 1024)));
+        var result = WorkbookPackageComparison.Compare(before, after, null, default, includeCellChanges: true);
+        Assert.False(result.MatchesAllowlist);
+        Assert.True(result.CellChanges!.Unsupported);
+        Assert.Throws<InvalidDataException>(() => WorkbookPackageComparison.Compare(before, after, null, default,
+            includeStructure: true, includeCellChanges: true));
+    }
+
+    [Fact]
+    public void CompareCells_EmptyNumericCacheMeansMissing()
+    {
+        string Create(string cache) => Workbook(extraParts: [("xl/worksheets/sheet1.xml",
+            SheetXml($"<row r='1'><c r='A1'><f>1</f>{cache}</c></row>"))]);
+        var result = WorkbookPackageComparison.Compare(Create(""), Create("<v/>"), null, default, includeCellChanges: true);
+        Assert.True(result.CellChanges!.Complete);
+        Assert.Empty(result.CellChanges.Samples);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void CompareCells_AlternateLookupRecordsCannotShiftIndexes(bool strings)
+    {
+        const string alternate = "<mc:AlternateContent xmlns:mc='http://schemas.openxmlformats.org/markup-compatibility/2006'><mc:Fallback>";
+        const string end = "</mc:Fallback></mc:AlternateContent>";
+        string Create(string marker)
+        {
+            string item = $"<si><t>{marker}</t></si>";
+            string table = $"<sst xmlns='{SpreadsheetNamespace}'>{(strings ? alternate + item + end : "")}<si><t>same</t></si></sst>";
+            string format = $"<xf><alignment horizontal='{marker}'/></xf>";
+            string styles = $"<styleSheet xmlns='{SpreadsheetNamespace}'><cellXfs>{(strings ? "" : alternate + format + end)}<xf/></cellXfs></styleSheet>";
+            return Workbook(styles: styles, additionalRelationships: Relationship("sst", "sharedStrings", "strings.xml"),
+                extraParts: [("xl/strings.xml", table),
+                    ("xl/worksheets/sheet1.xml", SheetXml("<row r='1'><c r='A1' t='s'><v>0</v></c></row>"))]);
+        }
+        var result = WorkbookPackageComparison.Compare(Create("left"), Create("right"), null, default, includeCellChanges: true);
+        Assert.False(result.MatchesAllowlist);
+        Assert.True(result.CellChanges!.Unsupported);
+    }
+
+    [Fact]
+    public void CompareCells_AlternateTabsCannotHideChangedWorksheets()
+    {
+        string Create(string value) => Workbook([new("One", 1, "xl/one.xml", null), new("Two", 2, "xl/two.xml", null)],
+            extraParts: [("xl/workbook.xml", $"""
+                <workbook xmlns="{SpreadsheetNamespace}" xmlns:r="{DocumentRelationships.TrimEnd('/')}"
+                  xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006">
+                  <sheets>
+                    <sheet name="One" sheetId="1" r:id="sheet1"/>
+                    <mc:AlternateContent>
+                      <mc:Choice Requires="r"><sheet name="Two" sheetId="2" r:id="sheet2"/></mc:Choice>
+                      <mc:Fallback><sheet name="Two" sheetId="2" r:id="sheet2"/></mc:Fallback>
+                    </mc:AlternateContent>
+                  </sheets>
+                </workbook>
+                """), ("xl/two.xml", SheetXml($"<row r='1'><c r='A1'><v>{value}</v></c></row>"))]);
+        var result = WorkbookPackageComparison.Compare(Create("1"), Create("2"), null, default, includeCellChanges: true);
+        Assert.False(result.MatchesAllowlist);
+        Assert.True(result.CellChanges!.Unsupported);
     }
 
     private sealed record SheetFixture(string Name, uint SheetId, string PartName, string? CodeName,
