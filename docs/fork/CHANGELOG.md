@@ -7,6 +7,7 @@ retains the original project's version numbers and contributor credits.
 
 | Version | Published | Summary |
 | --- | --- | --- |
+| [5.15.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.15.0) | 2026-12-15 | Saved cell changes and local hyperlinks |
 | [5.14.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.14.0) | 2026-12-12 | Print area checks and selective PDF export |
 | [5.13.3](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.13.3) | 2026-12-09 | Excel readiness and batch recovery |
 | [5.13.2](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.13.2) | 2026-12-08 | PivotTable field edits and worker reliability |
@@ -47,6 +48,15 @@ retains the original project's version numbers and contributor credits.
 | [3.0.1](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v3.0.1) | 2026-10-29 | Named-range and chart fixes, idle-resource repair, dependency updates |
 | [3.0.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v3.0.0) | 2026-10-29 | Audit sessions, bounded reads, guarded VBA and CLI migration |
 | [2.5.4](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v2.5.4) | 2026-10-25 | First stable fork: process lifetime and portable packages |
+
+## 5.15.0 — 2026-12-15
+
+- Compare saved XLSX or XLSM cells by address with MCP `include_cell_changes` or CLI `--include-cell-changes`. See counts for constants, formulas, cached results and direct styles, plus worksheet and physical row changes. Samples show up to 128 locations without cell contents. Check `complete` before using the counts. Shared and array formulas are unsupported.
+- Structural comparisons now accept local hyperlink anchors, including sheet names with spaces and parentheses. The exact ZIP allowlist still applies.
+- VBA protection reports clarify that changes to serialized records alone cannot establish whether the protection settings changed.
+- Updated the guides for read-only inspection, CLI launchers, session ownership, refresh verification and print workflows. Added a desktop Excel test for process exit after reading ActiveX captions and a shape action.
+
+See the [workbook comparison guide](https://github.com/Antrakt92/mcp-server-excel/blob/v5.15.0/docs/reference/workbook.md) and [release evidence](https://github.com/Antrakt92/mcp-server-excel/releases/download/v5.15.0/VERIFICATION-RESULTS.json).
 
 ## 5.14.0 — 2026-12-12
 
