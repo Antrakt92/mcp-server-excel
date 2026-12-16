@@ -7,6 +7,7 @@ retains the original project's version numbers and contributor credits.
 
 | Version | Published | Summary |
 | --- | --- | --- |
+| [5.16.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.16.0) | 2026-12-16 | Interactive CLI batches for Excel |
 | [5.15.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.15.0) | 2026-12-15 | Saved cell changes and local hyperlinks |
 | [5.14.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.14.0) | 2026-12-12 | Print area checks and selective PDF export |
 | [5.13.3](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.13.3) | 2026-12-09 | Excel readiness and batch recovery |
@@ -48,6 +49,14 @@ retains the original project's version numbers and contributor credits.
 | [3.0.1](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v3.0.1) | 2026-10-29 | Named-range and chart fixes, idle-resource repair, dependency updates |
 | [3.0.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v3.0.0) | 2026-10-29 | Audit sessions, bounded reads, guarded VBA and CLI migration |
 | [2.5.4](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v2.5.4) | 2026-10-25 | First stable fork: process lifetime and portable packages |
+
+## 5.16.0 — 2026-12-16
+
+- Start `excelcli -q batch --stream` to send one JSON command per line over stdin. Read each indexed result before deciding what to send next. Closing stdin ends the batch and leaves the workbook session open for an explicit save or close.
+- A malformed UTF-8 line does not block earlier valid commands in the same buffer. Cancellation before dispatch identifies the correct command. If the result of a write is unknown, the stream stops so you can check the workbook before retrying.
+- Updated 14 .NET dependencies, including OpenTelemetry and StreamJsonRpc, and refreshed issue triage and code scanning workflows.
+
+See the [CLI examples](https://github.com/Antrakt92/mcp-server-excel/blob/v5.16.0/src/ExcelMcp.CLI/README.md) and [release evidence](https://github.com/Antrakt92/mcp-server-excel/releases/download/v5.16.0/VERIFICATION-RESULTS.json).
 
 ## 5.15.0 — 2026-12-15
 
