@@ -21,7 +21,7 @@ on:
       with:
         ref: ${{ github.event.repository.default_branch }}
         persist-credentials: false
-    - uses: actions/setup-node@v7.1.0
+    - uses: actions/setup-node@v7.2.0
       with:
         node-version: '24'
     - name: Validate one issue and capture trusted input identity
@@ -98,7 +98,7 @@ safe-outputs:
           with:
             ref: ${{ github.event.repository.default_branch }}
             persist-credentials: false
-        - uses: actions/setup-node@v7.1.0
+        - uses: actions/setup-node@v7.2.0
           with:
             node-version: '24'
         - uses: actions/download-artifact@v8.0.2

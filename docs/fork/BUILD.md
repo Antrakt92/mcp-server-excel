@@ -99,6 +99,6 @@ Both video projects pin HyperFrames 0.9.87. Project checks and short preview
 renders passed for the tracked assets. The World Bank video uses the tracked
 substitute clips unless the original footage has been prepared locally.
 
-Issue Triage is compiled from its Markdown source with gh-aw 1.2.2. See the
+Issue Triage is compiled from its Markdown source with gh-aw 1.4.8. See the
 [setup instructions](../../.github/workflows/docs/issue-triage-setup.md) for
 the exact compiler ref and validation commands.

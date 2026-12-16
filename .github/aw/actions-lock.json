@@ -10,6 +10,11 @@
       "version": "v7.1.0",
       "sha": "949feb2413d6458794dcd2491c4babbbce0c15c1"
     },
+    "actions/setup-node@v7.2.0": {
+      "repo": "actions/setup-node",
+      "version": "v7.2.0",
+      "sha": "8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce"
+    },
     "actions/upload-artifact@v7.0.2": {
       "repo": "actions/upload-artifact",
       "version": "v7.0.2",
@@ -19,6 +24,11 @@
       "repo": "github/gh-aw/actions/setup",
       "version": "399a445fe2d8926c616b54b1b82a16b5b2be4445",
       "sha": "399a445fe2d8926c616b54b1b82a16b5b2be4445"
+    },
+    "github/gh-aw/actions/setup@8320375318b28229673a6b518c5208d774f7f30c": {
+      "repo": "github/gh-aw/actions/setup",
+      "version": "8320375318b28229673a6b518c5208d774f7f30c",
+      "sha": "8320375318b28229673a6b518c5208d774f7f30c"
     },
     "github/gh-aw/actions/setup@a68f5a9436d2a014dbd1d1d48ff86c4bdec7424a": {
       "repo": "github/gh-aw/actions/setup",
