@@ -272,16 +272,21 @@ public sealed class WorkbookPackageStructureTests : IDisposable
     }
 
     [Theory]
-    [InlineData("Demo", false)]
-    [InlineData("Demo (West)", true)]
-    public void CompareStructure_ClassifiesLocalHyperlinksWithoutExposingOrResolvingAnchors(string name, bool strict)
+    [InlineData("Sample", "Sample", false, false)]
+    [InlineData("Sample", "Sample", false, true)]
+    [InlineData("Demo", "'Demo'", false, false)]
+    [InlineData("Demo (West)", "'Demo (West)'", false, false)]
+    [InlineData("Demo (West)", "'Demo (West)'", true, false)]
+    public void CompareStructure_ClassifiesLocalHyperlinksWithoutExposingOrResolvingAnchors(
+        string name, string anchorSheet, bool strict, bool explicitInternal)
     {
+        const string part = "xl/worksheets/_rels/sheet1.xml.rels";
         string Fixture(string address) => Workbook([new(name, 1, "xl/worksheets/sheet1.xml", null)], strict: strict,
             extraParts: [
-                ("xl/worksheets/sheet1.xml", $"<worksheet xmlns=\"{(strict ? StrictSpreadsheetNamespace : SpreadsheetNamespace)}\" xmlns:r=\"{(strict ? StrictDocumentRelationships : DocumentRelationships).TrimEnd('/')}\"><sheetData/><hyperlinks><hyperlink ref=\"A2\" r:id=\"rId1\"/></hyperlinks></worksheet>"),
-                ("xl/worksheets/_rels/sheet1.xml.rels", Relationships(Relationship("rId1", "hyperlink", $"#'{name}'!{address}", strict)))
+                ("xl/worksheets/sheet1.xml", $"<worksheet xmlns=\"{(strict ? StrictSpreadsheetNamespace : SpreadsheetNamespace)}\" xmlns:r=\"{(strict ? StrictDocumentRelationships : DocumentRelationships).TrimEnd('/')}\"><sheetData/><hyperlinks><hyperlink ref=\"A1\" r:id=\"rId1\"/></hyperlinks></worksheet>"),
+                (part, Relationships(Relationship("rId1", "hyperlink", $"#{anchorSheet}!{address}", strict, explicitInternal)))
             ]);
-        string workbook = Fixture("A1");
+        string workbook = Fixture("A2");
         var result = WorkbookPackageComparison.Compare(workbook, workbook, null, default, includeStructure: true);
         Assert.True(result.MatchesAllowlist);
         var link = Assert.Single(result.Structure!.Before.Relationships, item => item.Id == "rId1");
@@ -289,10 +294,17 @@ public sealed class WorkbookPackageStructureTests : IDisposable
         Assert.Null(link.TargetPart);
         Assert.Null(link.TargetExists);
         Assert.True(JsonSerializer.SerializeToElement(link).GetProperty("LocalAnchor").GetBoolean());
-        Assert.DoesNotContain("!A1", JsonSerializer.Serialize(result));
+        Assert.DoesNotContain("!A2", JsonSerializer.Serialize(result));
 
-        var changed = WorkbookPackageComparison.Compare(workbook, Fixture("A3"), null, default, includeStructure: true);
+        string edited = Fixture("A3");
+        var changed = WorkbookPackageComparison.Compare(workbook, edited, null, default, includeStructure: true);
         Assert.False(changed.MatchesAllowlist);
+        Assert.Equal(part, Assert.Single(changed.Changes).PartName);
+        Assert.DoesNotContain("!A3", JsonSerializer.Serialize(changed));
+
+        var allowed = WorkbookPackageComparison.Compare(workbook, edited, [part], default, includeStructure: true);
+        Assert.True(allowed.MatchesAllowlist);
+        Assert.Equal(part, Assert.Single(allowed.Changes).PartName);
     }
 
     [Theory]
@@ -1002,8 +1014,8 @@ public sealed class WorkbookPackageStructureTests : IDisposable
     private static string Relationships(string entries) =>
         $"<Relationships xmlns=\"{PackageRelationships}\">{entries}</Relationships>";
 
-    private static string Relationship(string id, string kind, string target, bool strict = false) =>
-        $"<Relationship Id=\"{id}\" Type=\"{(strict ? StrictDocumentRelationships : DocumentRelationships)}{kind}\" Target=\"{target}\"/>";
+    private static string Relationship(string id, string kind, string target, bool strict = false, bool explicitInternal = false) =>
+        $"<Relationship Id=\"{id}\" Type=\"{(strict ? StrictDocumentRelationships : DocumentRelationships)}{kind}\" Target=\"{target}\"{(explicitInternal ? " TargetMode=\"Internal\"" : "")}/>";
 
     private static string Styles(string parents, string names, string fonts = "") =>
         $"<styleSheet xmlns=\"{SpreadsheetNamespace}\"><fonts>{fonts}</fonts><cellStyleXfs>{parents}</cellStyleXfs><cellStyles>{names}</cellStyles></styleSheet>";
