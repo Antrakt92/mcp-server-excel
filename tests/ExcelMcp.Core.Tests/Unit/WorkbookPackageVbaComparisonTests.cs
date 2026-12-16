@@ -48,11 +48,132 @@ public sealed class WorkbookPackageVbaComparisonTests : IDisposable
         Assert.Equal((ProjectPart, ProjectPart), (vba.BeforePart, vba.AfterPart));
         Assert.Equal(("unchanged", "unchanged", 0), (vba.References, vba.ProtectionMetadata, vba.OtherChangedStreams));
         Assert.Equal(new WorkbookVbaProjectItemChange(category, name, "changed"), Assert.Single(vba.Changes));
+        if (category != "module-source")
+            Assert.Empty(vba.SourceDifferences);
         string json = JsonSerializer.Serialize(vba);
         Assert.DoesNotContain("changed-source", json);
         Assert.DoesNotContain("changed-form", json);
         Assert.Equal(beforeBytes, ReadVbaPart(before));
         Assert.Equal(afterBytes, ReadVbaPart(after));
+    }
+
+    [Theory]
+    [InlineData("PrivateValue = 1", "privateValue = 1", "identifierCaseOnly")]
+    [InlineData("x = &HABCD", "x = &Habcd", "changed")]
+    [InlineData("Button1_Click", "button1_click", "identifierCaseOnly")]
+    [InlineData("x = 1E3", "x = 1e3", "changed")]
+    [InlineData("x = 1 ' note _\r\nHello", "x = 1 ' note _\r\nhello", "changed")]
+    [InlineData("PrivateValue = 1", "PrivateValue = 2", "changed")]
+    [InlineData("Dim PrivateValue As Long", "Dim PrivateValue As Double", "changed")]
+    [InlineData("PrivateValue = 1\r\nx = 2", "PrivateValue = 1\nx = 2", "changed")]
+    [InlineData("PrivateValue = 1\rx = 2", "privateValue = 1\rx = 2", "identifierCaseOnly")]
+    [InlineData("Debug.Print [PrivateName]", "Debug.Print [privateName]", "changed")]
+    [InlineData("Debug.Print \"PrivateText\"", "Debug.Print \"privateText\"", "changed")]
+    [InlineData("Debug.Print \"x\"\"PrivateText\"", "Debug.Print \"x\"\"privateText\"", "changed")]
+    [InlineData("x = 1 ' PrivateNote", "x = 1 ' privateNote", "changed")]
+    [InlineData("x = 1: Rem PrivateNote", "x = 1: Rem privateNote", "changed")]
+    public void CompareVbaProject_ClassifiesSourceWithoutRelaxingTheAllowlist(string original, string edited, string expected)
+    {
+        string Fixture(string statement) => Workbook(Project(
+            source: $"Private Sub Action_Click()\r\n    {statement}\r\nEnd Sub\r\n", streamName: "FormStorage"));
+
+        var result = WorkbookPackageComparison.Compare(Fixture(original), Fixture(edited), null, default, includeVbaProject: true);
+        Assert.False(result.MatchesAllowlist);
+        Assert.Equal(ProjectPart, Assert.Single(result.Changes).PartName);
+        var vba = Assert.IsType<WorkbookVbaProjectComparison>(result.VbaProject);
+        Assert.Equal(new WorkbookVbaProjectItemChange("module-source", "FixtureForm", "changed"), Assert.Single(vba.Changes));
+        var difference = Assert.Single(vba.SourceDifferences);
+        Assert.Equal("FixtureForm", difference.Name);
+        Assert.Equal(expected, difference.TextChange);
+        Assert.False(difference.AttributesChanged);
+        Assert.Empty(difference.ChangedAttributes);
+        Assert.DoesNotContain("Private", JsonSerializer.Serialize(vba), StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Theory]
+    [InlineData("PrivateButton", "Click", "unchanged")]
+    [InlineData("PrivateButton", "click", "identifierCaseOnly")]
+    [InlineData("PrivateButton", "Enter", "changed")]
+    [InlineData("PrivateRenamed", "Click", "changed")]
+    public void CompareVbaProject_ReportsFormAttributesIndependentlyOfEventChanges(string control, string eventName, string expected)
+    {
+        string Fixture(string button, string handler, int index, string guid) => Workbook(Project(
+            source: "Attribute VB_Name = \"FixtureForm\"\r\n" +
+                $"Attribute VB_Base = \"0{{{guid}}}\"\r\n" +
+                $"Attribute VB_Control = \"{button}, {index}, 0, MSForms, CommandButton\"\r\n" +
+                "Attribute VB_Control = \"PrivateLabel, 3, 0, MSForms, Label\"\r\n" +
+                $"Private Sub {button}_{handler}()\r\nEnd Sub\r\n"));
+
+        string before = Fixture("PrivateButton", "Click", 1, "11111111-1111-1111-1111-111111111111");
+        string after = Fixture(control, eventName, 2, "22222222-2222-2222-2222-222222222222");
+        var result = WorkbookPackageComparison.Compare(before, after, [ProjectPart], default, includeVbaProject: true);
+        Assert.True(result.MatchesAllowlist);
+        var vba = Assert.IsType<WorkbookVbaProjectComparison>(result.VbaProject);
+        Assert.Equal(new WorkbookVbaProjectItemChange("module-source", "FixtureForm", "changed"), Assert.Single(vba.Changes));
+        var difference = Assert.Single(vba.SourceDifferences);
+        Assert.Equal("FixtureForm", difference.Name);
+        Assert.Equal(expected, difference.TextChange);
+        Assert.True(difference.AttributesChanged);
+        Assert.Equal(["VB_Base", "VB_Control"], difference.ChangedAttributes);
+        Assert.Equal(control == "PrivateButton" ? "secondFieldOnly" : "changed", difference.ControlChange);
+        string json = JsonSerializer.Serialize(vba);
+        Assert.DoesNotContain("Private", json, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("11111111", json);
+        Assert.DoesNotContain("22222222", json);
+    }
+
+    [Theory]
+    [InlineData("VB_Control", "VB_Control")]
+    [InlineData("Caf\u00E9.VB_Description", "other")]
+    [InlineData("PrivateHandler.VB_Description", "other")]
+    public void CompareVbaProject_ExposesOnlyKnownAttributeKeys(string attribute, string key)
+    {
+        string Fixture(string value) => Workbook(Project(
+            source: attribute == "VB_Control"
+                ? $"Attribute VB_Control = \"{value}, 1, 0, MSForms, CommandButton\"\r\nOption Explicit\r\n"
+                : $"Private Sub PrivateHandler()\r\nAttribute {attribute} = \"{value}\"\r\nEnd Sub\r\n"));
+
+        var result = WorkbookPackageComparison.Compare(Fixture("PrivateOld"), Fixture("PrivateNew"), null, default, includeVbaProject: true);
+        Assert.False(result.MatchesAllowlist);
+        var vba = Assert.IsType<WorkbookVbaProjectComparison>(result.VbaProject);
+        var difference = Assert.Single(vba.SourceDifferences);
+        Assert.Equal("unchanged", difference.TextChange);
+        Assert.Equal("FixtureForm", difference.Name);
+        Assert.True(difference.AttributesChanged);
+        Assert.Equal(key, Assert.Single(difference.ChangedAttributes));
+        Assert.Equal(key == "VB_Control" ? "changed" : null, difference.ControlChange);
+        Assert.DoesNotContain("Private", JsonSerializer.Serialize(vba), StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Theory]
+    [InlineData("1, 0, MSForms, TextBox")]
+    [InlineData("2, 0, MSForms, TextBox")]
+    [InlineData("2, 1, MSForms, CommandButton")]
+    [InlineData("x, 0, MSForms, CommandButton")]
+    public void CompareVbaProject_ControlTypeAndOtherFieldsAreNeverIndexOnly(string fields)
+    {
+        string Fixture(string values) => Workbook(Project(
+            source: $"Attribute VB_Control = \"PrivateButton, {values}\"\r\nOption Explicit\r\n"));
+        var result = WorkbookPackageComparison.Compare(Fixture("1, 0, MSForms, CommandButton"),
+            Fixture(fields), null, default, includeVbaProject: true);
+        var difference = Assert.Single(result.VbaProject!.SourceDifferences);
+        Assert.Equal("changed", difference.ControlChange);
+        Assert.Equal("VB_Control", Assert.Single(difference.ChangedAttributes));
+    }
+
+    [Theory]
+    [InlineData("foo", "identifierCaseOnly")]
+    [InlineData("Bar", "changed")]
+    public void CompareVbaProject_PreservesAttributeOrderEvidenceDuringCodeEdits(string replacement, string expected)
+    {
+        const string first = "Attribute VB_Base = \"A\"\r\n";
+        const string second = "Attribute VB_Control = \"B\"\r\n";
+        var before = Workbook(Project(source: first + second + "Foo = 1"));
+        var after = Workbook(Project(source: second + first + replacement + " = 1"));
+        var comparison = WorkbookPackageComparison.Compare(before, after, null, default, includeVbaProject: true);
+        var difference = Assert.Single(comparison.VbaProject!.SourceDifferences);
+        Assert.Equal(expected, difference.TextChange);
+        Assert.Equal(["other"], difference.ChangedAttributes);
     }
 
     [Fact]
@@ -94,8 +215,10 @@ public sealed class WorkbookPackageVbaComparisonTests : IDisposable
         Assert.Null(added.BeforePart);
         Assert.Equal(ProjectPart, added.AfterPart);
         Assert.Contains(new WorkbookVbaProjectItemChange("module-source", "FixtureForm", "added"), added.Changes);
+        Assert.Empty(added.SourceDifferences);
         var removed = Compare(before, missing);
         Assert.Contains(new WorkbookVbaProjectItemChange("module-source", "FixtureForm", "removed"), removed.Changes);
+        Assert.Empty(removed.SourceDifferences);
         var parseFailure = WorkbookPackageComparison.Compare(before, unsupported, [ProjectPart], default, includeVbaProject: true);
         Assert.True(parseFailure.MatchesAllowlist);
         Assert.Equal("unavailable", parseFailure.VbaProject!.Status);
@@ -133,6 +256,7 @@ public sealed class WorkbookPackageVbaComparisonTests : IDisposable
         Assert.Equal("compared", sameText.Status);
         Assert.Contains(sameText.Changes, change => change.Category == "project-metadata");
         Assert.DoesNotContain(sameText.Changes, change => change.Category == "module-source");
+        Assert.Empty(sameText.SourceDifferences);
         var differentText = Compare(changed);
         Assert.Equal("compared", differentText.Status);
         Assert.Contains(new WorkbookVbaProjectItemChange("module-source", "FixtureForm", "changed"), differentText.Changes);

@@ -65,6 +65,19 @@ public sealed class WorkbookVbaProjectComparison
 
     /// <summary>Changed serialized items. Changes to a designer do not establish a visual or behavioral difference.</summary>
     public IReadOnlyList<WorkbookVbaProjectItemChange> Changes { get; init; } = [];
+
+    /// <summary>Textual evidence for changed module-source pairs. Does not establish semantic equivalence.</summary>
+    public IReadOnlyList<WorkbookVbaSourceDifference> SourceDifferences { get; init; } = [];
+}
+
+/// <summary>TextChange is unchanged, identifierCaseOnly or changed. Attribute labels never include values.</summary>
+public sealed record WorkbookVbaSourceDifference(string Name, string TextChange, IReadOnlyList<string> ChangedAttributes)
+{
+    /// <summary>Whether the serialized attributes differ.</summary>
+    public bool AttributesChanged => ChangedAttributes.Count != 0;
+
+    /// <summary>secondFieldOnly for a numeric second-field edit in matching VB_Control records, otherwise changed or null.</summary>
+    public string? ControlChange { get; init; }
 }
 
 /// <summary>A classified item whose serialized data or presence changed.</summary>

@@ -14,7 +14,10 @@ internal static class WorkbookVbaProjectInspector
     private const string Other = "other-stream";
 
     private sealed record Item(string Category, string Name);
-    private sealed record Project(Dictionary<Item, string> Hashes, string? References, int ReferenceCount, string? Protection);
+    private sealed record Project(Dictionary<Item, string> Hashes, string? References, int ReferenceCount, string? Protection)
+    {
+        internal Dictionary<string, string> Sources { get; } = new(StringComparer.Ordinal);
+    }
     private sealed record Properties(string Metadata, string? Protection, HashSet<string> Forms);
 
     internal static WorkbookVbaProjectComparison Compare(byte[]? before, string? beforePart, byte[]? after, string? afterPart,
@@ -25,6 +28,7 @@ internal static class WorkbookVbaProjectInspector
             var left = before is null ? new Project([], null, 0, null) : Inspect(before, cancellationToken);
             var right = after is null ? new Project([], null, 0, null) : Inspect(after, cancellationToken);
             var changes = new List<WorkbookVbaProjectItemChange>();
+            var differences = new List<WorkbookVbaSourceDifference>();
             int otherChanges = 0;
             foreach (var key in left.Hashes.Keys.Union(right.Hashes.Keys)
                 .OrderBy(item => item.Category, StringComparer.Ordinal).ThenBy(item => item.Name, StringComparer.Ordinal))
@@ -41,6 +45,8 @@ internal static class WorkbookVbaProjectInspector
                 }
                 if (changes.Count == MaxReportedChanges)
                     return Unavailable(beforePart, afterPart, "vba-project-report-limit");
+                if (key.Category == "module-source" && previous is not null && current is not null)
+                    differences.Add(VbaSourceDifference.Compare(key.Name, left.Sources[key.Name], right.Sources[key.Name], cancellationToken));
                 changes.Add(new(key.Category, key.Name, previous is null ? "added" : current is null ? "removed" : "changed"));
             }
 
@@ -55,6 +61,7 @@ internal static class WorkbookVbaProjectInspector
                 ProtectionMetadata = (before is not null && left.Protection is null) ||
                     (after is not null && right.Protection is null) ? "unknown" : CompareMetadata(left.Protection, right.Protection),
                 OtherChangedStreams = otherChanges,
+                SourceDifferences = differences,
                 Changes = changes
             };
         }
@@ -102,6 +109,7 @@ internal static class WorkbookVbaProjectInspector
             [new("project-metadata", "VBA/_VBA_PROJECT")] = VbaProjectDirectory.Hash(projectInfo.AsSpan(0, 7)),
             [new("performance-cache", "VBA/_VBA_PROJECT")] = VbaProjectDirectory.Hash(projectInfo.AsSpan(7))
         };
+        var project = new Project(hashes, directory.References, directory.ReferenceCount, properties.Protection);
         var consumed = new HashSet<string>(["PROJECT", "VBA/dir", "VBA/_VBA_PROJECT"], StringComparer.OrdinalIgnoreCase);
         var designerStorage = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         int remaining = MaxDecodedProjectBytes;
@@ -116,8 +124,9 @@ internal static class WorkbookVbaProjectInspector
             remaining -= source.Length;
             if (properties.Forms.Contains(module.Name))
                 designerStorage.Add(module.StreamName, module.Name);
-            hashes.Add(new("module-source", module.Name),
-                VbaProjectDirectory.Hash(Encoding.UTF8.GetBytes(directory.Encoding.GetString(source))));
+            string text = directory.Encoding.GetString(source);
+            project.Sources.Add(module.Name, text);
+            hashes.Add(new("module-source", module.Name), VbaProjectDirectory.Hash(Encoding.UTF8.GetBytes(text)));
             hashes.Add(new("module-metadata", module.Name), module.Metadata);
             hashes.Add(new("module-cache", module.Name), VbaProjectDirectory.Hash(stream.AsSpan(0, module.SourceOffset)));
         }
@@ -146,7 +155,7 @@ internal static class WorkbookVbaProjectInspector
         }
         if (!detectedForms.SetEquals(properties.Forms))
             throw new InvalidDataException("The VBA project designer storage could not be matched to its module.");
-        return new(hashes, directory.References, directory.ReferenceCount, properties.Protection);
+        return project;
     }
 
     private static bool IsPerformanceCache(string path)

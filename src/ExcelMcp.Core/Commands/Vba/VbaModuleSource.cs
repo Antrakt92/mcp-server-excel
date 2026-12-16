@@ -293,7 +293,7 @@ internal static class VbaModuleSource
     }
 
     // Shared by procedure parsing and read-back comparison. Rem starts after labels, Then, Else, or a colon.
-    internal static int CommentStart(string line)
+    internal static int CommentStart(ReadOnlySpan<char> line)
     {
         bool quoted = false;
         bool statementStart = true;
@@ -313,7 +313,7 @@ internal static class VbaModuleSource
             {
                 int end = index + 1;
                 while (end < line.Length && (char.IsLetterOrDigit(line[end]) || line[end] == '_')) end++;
-                string token = line[index..end];
+                var token = line[index..end];
                 if (statementStart && token.Equals("Rem", StringComparison.OrdinalIgnoreCase)
                     && (end == line.Length || char.IsWhiteSpace(line[end]))) return index;
                 statementStart = token.Equals("Then", StringComparison.OrdinalIgnoreCase) || token.Equals("Else", StringComparison.OrdinalIgnoreCase);
