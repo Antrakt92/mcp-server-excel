@@ -7,6 +7,7 @@ retains the original project's version numbers and contributor credits.
 
 | Version | Published | Summary |
 | --- | --- | --- |
+| [5.17.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.17.0) | 2026-12-16 | Clearer VBA comparisons for saved workbooks |
 | [5.16.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.16.0) | 2026-12-16 | Interactive CLI batches for Excel |
 | [5.15.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.15.0) | 2026-12-15 | Saved cell changes and local hyperlinks |
 | [5.14.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.14.0) | 2026-12-12 | Print area checks and selective PDF export |
@@ -49,6 +50,14 @@ retains the original project's version numbers and contributor credits.
 | [3.0.1](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v3.0.1) | 2026-10-29 | Named-range and chart fixes, idle-resource repair, dependency updates |
 | [3.0.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v3.0.0) | 2026-10-29 | Audit sessions, bounded reads, guarded VBA and CLI migration |
 | [2.5.4](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v2.5.4) | 2026-10-25 | First stable fork: process lifetime and portable packages |
+
+## 5.17.0 — 2026-12-16
+
+- Compare two saved VBA projects with MCP `include_vba_project` or CLI `--include-vba-project`. For each changed `module-source` pair, `vbaProject.sourceDifferences` separates text edits, identifier case changes and hidden attributes. A case change inside a quoted string still counts as a text edit.
+- Check `changedAttributes` for `VB_Base`, `VB_Control` and other attributes. For otherwise matching control records, `secondFieldOnly` identifies a numeric second-field edit. Changes to control names and types remain distinguishable from that case.
+- The strict change list and ZIP allowlist decisions stay intact. The comparison runs without launching Excel and omits source text and attribute values. These labels describe saved differences only.
+
+See the [workbook comparison guide](https://github.com/Antrakt92/mcp-server-excel/blob/v5.17.0/docs/reference/workbook.md) and [release evidence](https://github.com/Antrakt92/mcp-server-excel/releases/download/v5.17.0/VERIFICATION-RESULTS.json).
 
 ## 5.16.0 — 2026-12-16
 
