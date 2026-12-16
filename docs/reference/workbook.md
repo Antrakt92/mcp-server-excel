@@ -245,6 +245,24 @@ changed. Verify the intended protection on a fresh open in Excel. Designer strea
 changes show a change in stored bytes. Check the form in Excel to establish
 appearance or behavior.
 
+For each changed `module-source` pair, `vbaProject.sourceDifferences` adds a
+description alongside the strict `changes` list. Match entries by module
+`name`. Added and removed modules have no pair. The report omits source text,
+control names and attribute values.
+
+- `textChange` compares lines outside recognized VBA attributes. It reports
+  `unchanged`, `identifierCaseOnly` or `changed`. The case check is conservative.
+  String literals, comments and line endings are compared exactly. Ambiguous
+  lines such as bracket expressions can return `changed` even for case edits.
+- `attributesChanged` and `changedAttributes` flag `VB_Base`, `VB_Control` and
+  `other` independently of text edits. For matching `VB_Control` records,
+  `controlChange: secondFieldOnly` means only the numeric second field differs.
+  Other control record changes, including a different name or type, report
+  `changed`. Check designer streams separately.
+- Cache differences remain under `module-cache` and `performance-cache` in
+  `changes`. These labels describe saved representations. They cannot establish
+  who changed the workbook or whether its behavior stayed the same.
+
 The report distinguishes no linked project, identical project bytes, a completed
 comparison, and unavailable inspection. Inspection is capped at 8 MiB per
 VBA part and 512 changed items. Unsupported records and size limits
