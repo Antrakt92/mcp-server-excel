@@ -141,10 +141,10 @@ comments. Failure details remain in its run logs.
 
 ## Source changes and local verification
 
-Use the already pinned compiler release; compile only this workflow:
+Use gh-aw v1.4.8 to compile only this workflow.
 
 ```powershell
-gh aw compile issue-triage --gh-aw-ref 399a445fe2d8926c616b54b1b82a16b5b2be4445 --validate --no-check-update
+gh aw compile issue-triage --gh-aw-ref 8320375318b28229673a6b518c5208d774f7f30c --validate --no-check-update
 node --test tests\ExcelMcp.ScriptSafety.Tests\IssueTriage.test.mjs
 dotnet test tests\ExcelMcp.ScriptSafety.Tests\ExcelMcp.ScriptSafety.Tests.csproj `
     -c Release --filter "FullyQualifiedName~IssueTriage|FullyQualifiedName~ValidationAreaTests"

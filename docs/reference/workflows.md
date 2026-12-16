@@ -140,6 +140,16 @@ This PowerShell check needs no workbook:
 '@ | excelcli.exe batch --stop-on-error
 ```
 
+For dependent commands chosen from earlier results, use
+`excelcli -q batch --stream` with a caller that keeps the process running.
+Incremental mode accepts stdin only (`--input -` is also allowed), consumes one
+complete NDJSON object per line, and flushes each result before reading the next
+command. JSON arrays and multiline objects are not stream entries. Closing stdin
+ends the client but does not save or close workbook sessions. A failed initial connection
+produces an indexed error result. A later line retries unless
+`--stop-on-error` was selected. If a dispatched command has an unknown
+outcome, the stream stops. Check the operation before retrying a write.
+
 An unrecognized space-separated command such as `diag ping` is rejected, with
 the verified dotted spelling suggested when available. It is not automatically
 corrected or executed. Invalid argument errors retain the accepted names and

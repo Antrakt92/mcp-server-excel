@@ -58,12 +58,20 @@ internal sealed class BatchCommand : AsyncCommand<BatchCommand.Settings>
         [CommandOption("--stop-on-error")]
         [Description("Stop execution on first error (default: continue all commands).")]
         public bool StopOnError { get; init; }
+
+        [CommandOption("--stream")]
+        [Description("Process stdin incrementally: one JSON command per line, one flushed result per command. Waits for more commands until EOF. Cannot be combined with an input file.")]
+        public bool Stream { get; init; }
     }
 
     [System.Diagnostics.CodeAnalysis.SuppressMessage("ErrorHandling", "EXL002",
         Justification = "CLI batch boundary reports input and execution failures and exits nonzero. JSON parse diagnostics retain type and numeric positions without exposing token-bearing parser messages.")]
     public override async Task<int> ExecuteAsync(CommandContext context, Settings settings, CancellationToken cancellationToken)
     {
+        using var connection = new BatchConnection(CliCommandRuntime.Current, settings.SessionId);
+        if (settings.Stream)
+            return await ExecuteStreamingAsync(settings, connection, cancellationToken);
+
         // Read commands from file or stdin
         List<BatchEntry> commands;
         try
@@ -110,6 +118,109 @@ internal sealed class BatchCommand : AsyncCommand<BatchCommand.Settings>
             }
         }
 
+        return await ExecuteCommandsAsync(settings, connection, commands, 0, cancellationToken);
+    }
+
+    private static async Task<int> ExecuteStreamingAsync(Settings settings, BatchConnection connection,
+        CancellationToken cancellationToken)
+    {
+        if (settings.InputFile is not (null or "" or "-"))
+        {
+            WriteError("--stream reads NDJSON from stdin. Omit --input or use --input -.");
+            return 1;
+        }
+
+        var runtime = CliCommandRuntime.Current;
+        // Frame redirected input before decoding. Latin1 maps each byte to one character,
+        // so malformed UTF-8 later in the pipe cannot invalidate an earlier command.
+        using var frames = Console.IsInputRedirected && ReferenceEquals(runtime.Input, Console.In)
+            ? new StreamReader(Console.OpenStandardInput(), Encoding.Latin1, detectEncodingFromByteOrderMarks: false)
+            : null;
+        var utf8 = new UTF8Encoding(false, true);
+        bool firstLine = true;
+        int index = 0;
+        bool failed = false;
+        while (true)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            string? line;
+            try
+            {
+                line = await ReadStreamingLineAsync(frames ?? runtime.Input, cancellationToken);
+                if (frames is not null && line is not null)
+                {
+                    line = utf8.GetString(Encoding.Latin1.GetBytes(line));
+                    if (firstLine && line.StartsWith('\uFEFF'))
+                        line = line[1..];
+                    firstLine = false;
+                }
+            }
+            catch (DecoderFallbackException)
+            {
+                WriteValidationError(index, new BatchEntry(), new ArgumentException("Batch input must be UTF-8."), 0);
+                await runtime.Output.FlushAsync(CancellationToken.None);
+                return 1;
+            }
+
+            if (line is null)
+                break;
+            if (string.IsNullOrWhiteSpace(line))
+                continue;
+
+            BatchEntry? entry;
+            try
+            {
+                entry = JsonSerializer.Deserialize<BatchEntry>(line, BatchJsonOptions);
+            }
+            catch (JsonException)
+            {
+                // Parser messages can contain credentials. Report only the item index.
+                entry = null;
+            }
+
+            if (string.IsNullOrWhiteSpace(entry?.Command))
+            {
+                WriteValidationError(index, new BatchEntry(),
+                    new ArgumentException("Each line must be a JSON command object with a nonempty command field."), 0);
+                await runtime.Output.FlushAsync(CancellationToken.None);
+                failed = true;
+                if (settings.StopOnError)
+                    return 1;
+            }
+            else if (await ExecuteCommandsAsync(settings, connection, [entry], index, cancellationToken) != 0)
+            {
+                failed = true;
+                if (settings.StopOnError || connection.StopRequired || cancellationToken.IsCancellationRequested)
+                    return 1;
+            }
+            index++;
+        }
+
+        if (index == 0)
+        {
+            WriteError($"No commands provided. {BatchHelp.InputHint}");
+            return 1;
+        }
+        return failed ? 1 : 0;
+    }
+
+    private static Task<string?> ReadStreamingLineAsync(TextReader input, CancellationToken cancellationToken)
+    {
+        // Console.In performs its asynchronous reads synchronously, so its cancellation token
+        // cannot interrupt an idle redirected stdin. Keep the blocking read off the command path
+        // and let cancellation dispose the connected client without waiting for another line/EOF.
+        return Task.Run(input.ReadLine, CancellationToken.None).WaitAsync(cancellationToken);
+    }
+
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("ErrorHandling", "EXL002",
+        Justification = "Batch records startup failures as not dispatched and in-flight communication failures as unknown outcomes.")]
+    private static async Task<int> ExecuteCommandsAsync(Settings settings, BatchConnection connection,
+        List<BatchEntry> commands, int offset, CancellationToken cancellationToken)
+    {
+        int ReportBeforeDispatch(int position) => settings.Stream
+            ? ReportCancellation(offset + position + 1)
+            : ReportCancellation(position + 1, commands.Count);
+
         // Service routing and its policy checks use canonical names. Keep the
         // supplied spelling for the item's output, like MCP batch.
         var canonicalCommands = commands.Select(entry => entry.Command.ToLowerInvariant()).ToArray();
@@ -131,7 +242,7 @@ internal sealed class BatchCommand : AsyncCommand<BatchCommand.Settings>
         for (int i = 0; i < commands.Count; i++)
         {
             if (cancellationToken.IsCancellationRequested)
-                return ReportCancellation();
+                return settings.Stream ? ReportBeforeDispatch(0) : ReportCancellation();
 
             var cmd = commands[i];
             var command = canonicalCommands[i];
@@ -168,15 +279,17 @@ internal sealed class BatchCommand : AsyncCommand<BatchCommand.Settings>
         }
 
         if (cancellationToken.IsCancellationRequested)
-            return ReportCancellation();
+            return settings.Stream ? ReportBeforeDispatch(0) : ReportCancellation();
 
         if (validationErrors.Count == commands.Count ||
             (settings.StopOnError && validationErrors.ContainsKey(0)))
         {
             foreach (var validationError in validationErrors.OrderBy(error => error.Key))
             {
-                WriteValidationError(validationError.Key, commands[validationError.Key],
+                WriteValidationError(offset + validationError.Key, commands[validationError.Key],
                     validationError.Value.Cause, validationError.Value.DurationMs);
+                if (settings.Stream)
+                    await CliCommandRuntime.Current.Output.FlushAsync(CancellationToken.None);
                 if (settings.StopOnError)
                 {
                     break;
@@ -185,26 +298,25 @@ internal sealed class BatchCommand : AsyncCommand<BatchCommand.Settings>
             return 1;
         }
 
-        using var connection = new BatchConnection(CliCommandRuntime.Current);
-
-        string? activeSession = settings.SessionId;
         Exception? connectionFailure = null;
         bool hasErrors = false;
 
         for (int i = 0; i < commands.Count; i++)
         {
             if (cancellationToken.IsCancellationRequested)
-                return ReportCancellation(i + 1, commands.Count);
+                return ReportBeforeDispatch(i);
 
             var cmd = commands[i];
             var command = canonicalCommands[i];
+            int index = offset + i;
+            string progress = settings.Stream ? $"Batch stream {index + 1}" : $"Batch {i + 1}/{commands.Count}";
             var itemTimer = Stopwatch.StartNew();
             var sessionId = command == "session.list" || ExcelController.IsPackageInspection(command)
                 || ExcelController.SelectsWorkbookWithoutSession(command)
-                ? null : cmd.SessionId ?? activeSession;
+                ? null : cmd.SessionId ?? connection.ActiveSession;
             if (validationErrors.TryGetValue(i, out var validationError))
             {
-                WriteValidationError(i, cmd, validationError.Cause, validationError.DurationMs);
+                WriteValidationError(index, cmd, validationError.Cause, validationError.DurationMs);
 
                 hasErrors = true;
                 if (settings.StopOnError)
@@ -216,7 +328,9 @@ internal sealed class BatchCommand : AsyncCommand<BatchCommand.Settings>
             var diagnostic = IsDiagnosticRead(command);
             if (diagnostic && command != "session.list" && string.IsNullOrWhiteSpace(sessionId))
             {
-                WriteValidationError(i, cmd, new ArgumentException("Session ID is required."), validationDurations[i]);
+                WriteValidationError(index, cmd, new ArgumentException("Session ID is required."), validationDurations[i]);
+                if (settings.Stream)
+                    await CliCommandRuntime.Current.Output.FlushAsync(CancellationToken.None);
                 hasErrors = true;
                 if (settings.StopOnError)
                     break;
@@ -236,7 +350,8 @@ internal sealed class BatchCommand : AsyncCommand<BatchCommand.Settings>
                     }
                     catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
                     {
-                        return ReportCancellation(i + 1, commands.Count);
+                        if (settings.Stream) throw;
+                        return ReportBeforeDispatch(i);
                     }
                     catch (Exception ex)
                     {
@@ -248,7 +363,7 @@ internal sealed class BatchCommand : AsyncCommand<BatchCommand.Settings>
                 if (connectionFailure is not null)
                 {
                     if (cancellationToken.IsCancellationRequested)
-                        return ReportCancellation(i + 1, commands.Count);
+                        return ReportBeforeDispatch(i);
 
                     var durationMs = itemTimer.ElapsedMilliseconds + validationDurations[i];
                     var category = OperationFailureClassifier.Classify(connectionFailure) ?? "ServiceStartup";
@@ -264,9 +379,9 @@ internal sealed class BatchCommand : AsyncCommand<BatchCommand.Settings>
                         PartialState = JsonSerializer.Serialize(new { outcome = "not-dispatched" }, ServiceProtocol.JsonOptions)
                     };
                     CliTelemetry.TrackLocalFailure(command, durationMs, category);
-                    CliResultOutput.Write(failure, cmd.Command, durationMs, i);
+                    CliResultOutput.Write(failure, cmd.Command, durationMs, index);
                     await CliCommandRuntime.Current.Output.FlushAsync(CancellationToken.None);
-                    CliCommandRuntime.Current.Error.WriteLine($"Batch {i + 1}/{commands.Count}: {cmd.Command} failed.");
+                    CliCommandRuntime.Current.Error.WriteLine($"{progress}: {cmd.Command} failed.");
                     hasErrors = true;
                     if (settings.StopOnError)
                         break;
@@ -285,7 +400,7 @@ internal sealed class BatchCommand : AsyncCommand<BatchCommand.Settings>
             };
 
             ServiceResponse response;
-            CliCommandRuntime.Current.Error.WriteLine($"Batch {i + 1}/{commands.Count}: {cmd.Command} started.");
+            CliCommandRuntime.Current.Error.WriteLine($"{progress}: {cmd.Command} started.");
             try
             {
                 await CliCommandRuntime.Current.Error.FlushAsync(cancellationToken);
@@ -293,7 +408,7 @@ internal sealed class BatchCommand : AsyncCommand<BatchCommand.Settings>
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
-                return ReportCancellation(i + 1, commands.Count);
+                return ReportBeforeDispatch(i);
             }
 
             try
@@ -336,33 +451,34 @@ internal sealed class BatchCommand : AsyncCommand<BatchCommand.Settings>
                 outcome = response.ReadMalformedBatchResult(command, request.SessionId, ex, message, readOnly);
             }
             // Auto-capture sessionId from session.open/create/attach results
-            if (outcome.Success && activeSession == null &&
+            if (outcome.Success && connection.ActiveSession == null &&
                 command is "session.open" or "session.attach" or "session.create")
             {
-                activeSession = outcome.Data?["sessionId"]?.GetValue<string>();
+                connection.ActiveSession = outcome.Data?["sessionId"]?.GetValue<string>();
             }
 
             // Auto-clear session on session.close
             if (outcome.Success &&
                 command == "session.close" &&
-                string.Equals(sessionId, activeSession, StringComparison.OrdinalIgnoreCase))
+                string.Equals(sessionId, connection.ActiveSession, StringComparison.OrdinalIgnoreCase))
             {
-                activeSession = null;
+                connection.ActiveSession = null;
             }
 
             // Output result as NDJSON line. A delivered result reporting success:false
             // is a failed item, matching single-command exit codes and MCP isError.
             var itemSucceeded = outcome.Success;
-            CliResultOutput.Write(outcome, cmd.Command, itemTimer.ElapsedMilliseconds + validationDurations[i], i);
+            CliResultOutput.Write(outcome, cmd.Command, itemTimer.ElapsedMilliseconds + validationDurations[i], index);
             await CliCommandRuntime.Current.Output.FlushAsync(CancellationToken.None);
             CliCommandRuntime.Current.Error.WriteLine(
-                $"Batch {i + 1}/{commands.Count}: {cmd.Command} {(itemSucceeded ? "completed" : "failed")}.");
+                $"{progress}: {cmd.Command} {(itemSucceeded ? "completed" : "failed")}.");
 
             if (!itemSucceeded)
             {
                 hasErrors = true;
-                if (settings.StopOnError || cancellationToken.IsCancellationRequested ||
-                    (outcome.CompletionUnconfirmed && !readOnlyServiceControl)) break;
+                connection.StopRequired = outcome.CompletionUnconfirmed && !readOnlyServiceControl;
+                if (settings.StopOnError || cancellationToken.IsCancellationRequested || connection.StopRequired)
+                    break;
             }
         }
 
@@ -381,8 +497,11 @@ internal sealed class BatchCommand : AsyncCommand<BatchCommand.Settings>
             ? value.GetString() : null);
     }
 
-    private sealed class BatchConnection(CliCommandRuntime runtime) : IDisposable
+    private sealed class BatchConnection(CliCommandRuntime runtime, string? initialSession) : IDisposable
     {
+        internal string? ActiveSession { get; set; } = initialSession;
+        internal bool StopRequired { get; set; }
+
         private readonly string _pipeName = DaemonAutoStart.GetPipeName();
         private ICliRequestClient? _client;
 
@@ -525,6 +644,7 @@ internal sealed class BatchCommand : AsyncCommand<BatchCommand.Settings>
     {
         CliCommandRuntime.Current.Error.WriteLine(nextCommand == 0
             ? "Batch canceled before any commands were sent."
+            : commandCount == 0 ? $"Batch stream canceled before command {nextCommand} was sent."
             : $"Batch canceled before command {nextCommand}/{commandCount} was sent.");
         return 1;
     }
