@@ -57,7 +57,7 @@ public partial class VbaCommands
         var owner = batch is AttachedWorkbookBatch attached ? attached.Owner : batch as ExcelBatch;
         if (owner?.RequiresVbaApproval(workbook) == true)
             throw new InvalidOperationException(batch is AttachedWorkbookBatch
-                ? "VBA macros were disabled when this workbook opened. Review macro permissions in Excel; an attached workbook cannot be reopened by this session. No procedure was run."
+                ? "VBA macros were disabled when this workbook opened. Use Excel to review macro permissions. This session cannot reopen a workbook that was already open in Excel. No procedure was run."
                 : "VBA macros were disabled when this workbook opened. Obtain approval for file enable-macros with approved:true and allow_reopen:true (CLI: session enable-macros --approved --allow-reopen) before running a procedure. Unsaved changes are not discarded.");
     }
 }

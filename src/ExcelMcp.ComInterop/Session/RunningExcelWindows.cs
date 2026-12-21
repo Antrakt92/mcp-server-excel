@@ -13,13 +13,12 @@ internal static class RunningExcelWindows
     internal sealed record Discovery(IReadOnlyList<ApplicationWindow> Windows, IReadOnlyList<WorkbookDiscoveryError> Errors);
     internal static Func<Discovery>? FindHookForTests { get; set; }
 
+    internal static Discovery Find() => FindHookForTests is { } hook ? hook() : FindNative();
+
     [System.Diagnostics.CodeAnalysis.SuppressMessage("ErrorHandling", "EXL002",
         Justification = "Exceptions are contained at the native callback boundary and returned as explicit discovery errors alongside any successfully located Excel applications.")]
-    internal static Discovery Find()
+    internal static Discovery FindNative()
     {
-        if (FindHookForTests is { } hook)
-            return hook();
-
         var windows = new Dictionary<int, ApplicationWindow>();
         var errors = new List<WorkbookDiscoveryError>();
         int? currentProcessId = null;

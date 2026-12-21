@@ -3,6 +3,7 @@ using System.Text.RegularExpressions;
 using Sbroenne.ExcelMcp.CLI.Commands;
 using Sbroenne.ExcelMcp.CLI.Infrastructure;
 using Sbroenne.ExcelMcp.Core.Commands.Chart;
+using Sbroenne.ExcelMcp.Core.Models.Actions;
 using Sbroenne.ExcelMcp.Generated;
 using Sbroenne.ExcelMcp.Service;
 using Xunit;
@@ -1198,10 +1199,10 @@ public sealed class InProcessCliCommandTests
         Assert.True(result.RootElement.GetProperty("success").GetBoolean());
         var data = result.RootElement.GetProperty("data");
         var actions = allCommands ? data.GetProperty("commands").GetProperty("session") : data.GetProperty("actions");
-        Assert.Equal(
-            ["attach", "close", "create", "discover", "enable-connections", "enable-editing",
-                "enable-macros", "list", "notices", "open", "save", "test"],
-            actions.EnumerateArray().Select(value => value.GetString()));
+        var expected = Enum.GetValues<FileAction>()
+            .Select(action => JsonSerializer.SerializeToElement(action).GetString())
+            .Order(StringComparer.Ordinal);
+        Assert.Equal(expected, actions.EnumerateArray().Select(value => value.GetString()));
     }
 
     [Fact]
@@ -1794,6 +1795,10 @@ public sealed class InProcessCliCommandTests
     [InlineData("session", "open", "--show")]
     [InlineData("session", "attach", "--workbook-id")]
     [InlineData("session", "close", "--save")]
+    [InlineData("session", "operation-result", "--operation-id")]
+    [InlineData("session", "process-diagnostics", "--include-windows")]
+    [InlineData("session", "audit-print", "--summary-only")]
+    [InlineData("session", "compare-packages", "--include-cell-changes")]
     [InlineData("service", null, "stop")]
     [InlineData("range", null, "--sheet-name")]
     [InlineData("range", null, "--range-address")]

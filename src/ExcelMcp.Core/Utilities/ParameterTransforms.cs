@@ -60,10 +60,11 @@ public static class ParameterTransforms
     /// </summary>
     /// <param name="csvData">Multi-line CSV text</param>
     /// <param name="parameterName">Public input name used in validation errors</param>
+    /// <param name="literalText">Keep whitespace in unquoted CSV fields.</param>
     /// <returns>2D list of values, or null</returns>
-    public static List<List<object?>>? ParseCsvToRows(string? csvData, string parameterName = "csvData")
+    public static List<List<object?>>? ParseCsvToRows(string? csvData, string parameterName = "csvData", bool literalText = false)
     {
-        if (string.IsNullOrWhiteSpace(csvData))
+        if (string.IsNullOrEmpty(csvData) || (!literalText && string.IsNullOrWhiteSpace(csvData)))
             return null;
 
         var rows = new List<List<object?>>();
@@ -81,7 +82,7 @@ public static class ParameterTransforms
             var row = new List<object?>();
             do
             {
-                var value = ReadCsvField(csvData, ref position, ref line, parameterName);
+                var value = ReadCsvField(csvData, ref position, ref line, parameterName, literalText);
                 row.Add(value.Length == 0 ? null : value);
                 if (position == csvData.Length || csvData[position] != ',')
                     break;
@@ -92,17 +93,18 @@ public static class ParameterTransforms
         return rows;
     }
 
-    private static string ReadCsvField(string csv, ref int position, ref int line, string parameterName)
+    private static string ReadCsvField(string csv, ref int position, ref int line, string parameterName, bool literalText)
     {
+        int start = position;
         while (position < csv.Length && !IsCsvFieldBoundary(csv[position]) && char.IsWhiteSpace(csv[position]))
             position++;
 
         if (position == csv.Length || csv[position] != '"')
         {
-            int start = position;
             while (position < csv.Length && !IsCsvFieldBoundary(csv[position]))
                 position++;
-            return csv.AsSpan(start, position - start).TrimEnd().ToString();
+            var fieldText = csv.AsSpan(start, position - start);
+            return (literalText ? fieldText : fieldText.Trim()).ToString();
         }
 
         int startLine = line;
@@ -157,10 +159,11 @@ public static class ParameterTransforms
     /// <param name="values">Inline 2D array of values (may be null if file is provided)</param>
     /// <param name="valuesFile">Path to JSON or CSV file containing values</param>
     /// <param name="parameterName">Parameter name for error messages</param>
+    /// <param name="literalText">Keep whitespace in unquoted CSV fields.</param>
     /// <returns>Resolved 2D array of values</returns>
     /// <exception cref="ArgumentException">Conflicting sources, missing input, or invalid rows</exception>
     /// <exception cref="FileNotFoundException">File not found</exception>
-    public static List<List<object?>> ResolveValuesOrFile(List<List<object?>>? values, string? valuesFile, string parameterName = "values")
+    public static List<List<object?>> ResolveValuesOrFile(List<List<object?>>? values, string? valuesFile, string parameterName = "values", bool literalText = false)
     {
         if (values is { Count: > 0 })
         {
@@ -169,7 +172,7 @@ public static class ParameterTransforms
         }
 
         if (string.IsNullOrWhiteSpace(valuesFile))
-            throw new ArgumentException($"Either {parameterName} or {parameterName}File must be provided for set-values action", parameterName);
+            throw new ArgumentException($"Either {parameterName} or {parameterName}File must be provided", parameterName);
 
         if (!File.Exists(valuesFile))
             throw new FileNotFoundException($"Values file not found: {valuesFile}", valuesFile);
@@ -194,7 +197,7 @@ public static class ParameterTransforms
         }
 
         // Default: treat as CSV
-        var csvRows = ParseCsvToRows(content, parameterName);
+        var csvRows = ParseCsvToRows(content, parameterName, literalText);
         if (csvRows == null || csvRows.Count == 0)
             throw new ArgumentException($"Values file '{valuesFile}' is empty or contains no parseable data");
 

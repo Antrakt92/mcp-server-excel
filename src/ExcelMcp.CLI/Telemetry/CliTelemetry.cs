@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Text.Json;
 using Sbroenne.ExcelMcp.CLI.Infrastructure;
 using Sbroenne.ExcelMcp.Core.Models;
+using Sbroenne.ExcelMcp.Core.Models.Actions;
 using Sbroenne.ExcelMcp.Core.Utilities;
 using Sbroenne.ExcelMcp.Generated;
 using Sbroenne.ExcelMcp.Service;
@@ -20,8 +21,7 @@ internal static class CliTelemetry
     private static readonly Dictionary<string, string[]> BuiltInActions = new(StringComparer.OrdinalIgnoreCase)
     {
         ["service"] = ["start", "stop", "status", "shutdown", "ping"],
-        ["session"] = ["create", "open", "save", "close", "list", "test", "discover", "attach",
-            "notices", "operation-result", "process-diagnostics", "compare-packages", "audit-print", "enable-editing", "enable-connections", "enable-macros"],
+        ["session"] = Enum.GetValues<FileAction>().Select(action => action.ToActionString()).ToArray(),
         ["batch"] = ["run"],
         ["list-actions"] = ["run"]
     };

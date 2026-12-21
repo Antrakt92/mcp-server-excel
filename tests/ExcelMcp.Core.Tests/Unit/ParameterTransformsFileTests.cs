@@ -62,6 +62,15 @@ public sealed class ParameterTransformsFileTests : IDisposable
         Assert.Contains("rowsFile, not both", error.Message);
     }
 
+    [Fact]
+    public void ResolveValuesOrFile_MissingTableInputDoesNotRecommendRangeCommand()
+    {
+        var error = Assert.Throws<ArgumentException>(() => ParameterTransforms.ResolveValuesOrFile(null, null, "rows"));
+        Assert.Equal("rows", error.ParamName);
+        Assert.Contains("rowsFile", error.Message);
+        Assert.DoesNotContain("set-values", error.Message);
+    }
+
     // === ResolveValuesOrFile: Neither provided ===
 
     [Fact]
@@ -219,6 +228,28 @@ public sealed class ParameterTransformsFileTests : IDisposable
         Assert.Equal(3, result.Count);
         Assert.Equal(new object?[] { "Doe, Jane", " Said \"hello\"\r\n\r\nnext line ", null }, result[1]);
         Assert.Equal(new object?[] { "Smith", "plain", "2" }, result[2]);
+    }
+
+    [Fact]
+    public void ResolveValuesOrFile_LiteralCsvPreservesUnquotedWhitespace()
+    {
+        var path = CreateTempFile("literal.csv", " 007 ,   ,\tx\t, \" a,b \" ,,\r\n");
+
+        var literal = ParameterTransforms.ResolveValuesOrFile(null, path, literalText: true);
+        var standard = ParameterTransforms.ResolveValuesOrFile(null, path);
+
+        Assert.Equal(new object?[] { " 007 ", "   ", "\tx\t", " a,b ", null, null }, Assert.Single(literal));
+        Assert.Equal(new object?[] { "007", null, "x", " a,b ", null, null }, Assert.Single(standard));
+    }
+
+    [Fact]
+    public void ResolveValuesOrFile_LiteralCsvPreservesWhitespaceOnlyFile()
+    {
+        var path = CreateTempFile("spaces.csv", " \t ");
+
+        var rows = ParameterTransforms.ResolveValuesOrFile(null, path, "rows", literalText: true);
+
+        Assert.Equal(" \t ", Assert.Single(Assert.Single(rows)));
     }
 
     [Fact]

@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Text.Json;
 using Sbroenne.ExcelMcp.CLI.Infrastructure;
+using Sbroenne.ExcelMcp.Core.Models.Actions;
 using Sbroenne.ExcelMcp.Service;
 using Sbroenne.ExcelMcp.Generated;
 using Spectre.Console.Cli;
@@ -14,15 +15,13 @@ internal sealed class ListActionsCommand : Command<ListActionsCommand.Settings>
 {
     public override int Execute(CommandContext context, Settings settings, CancellationToken cancellationToken)
     {
-        // Session actions are hand-maintained (bootstrap operations, not generated)
-        // All other commands use the generated ValidActionsByCommand mapping
+        // Session commands use the shared file action contract instead of generated metadata.
         var actionsByCommand = new Dictionary<string, IEnumerable<string>>(
             _CliCategoryMetadata.ValidActionsByCommand.Select(kv =>
                 new KeyValuePair<string, IEnumerable<string>>(kv.Key, kv.Value)),
             StringComparer.OrdinalIgnoreCase)
         {
-            ["session"] = new[] { "create", "open", "close", "list", "save", "discover", "attach",
-                "test", "notices", "enable-editing", "enable-connections", "enable-macros" }
+            ["session"] = Enum.GetValues<FileAction>().Select(action => action.ToActionString())
         };
 
         if (!string.IsNullOrWhiteSpace(settings.CommandName))

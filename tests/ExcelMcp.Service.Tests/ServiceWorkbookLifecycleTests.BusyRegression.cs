@@ -26,8 +26,9 @@ public sealed partial class ServiceWorkbookLifecycleTests
             var session = owner;
             if (attached)
             {
+                var identity = Assert.IsType<ExcelProcessIdentity>(ownerBatch.ProcessIdentity);
                 var name = ownerBatch.Execute((context, _) => AddReviewWorkbook(context.App));
-                session = await AttachReviewWorkbookAsync(service, await DiscoverReviewWorkbookAsync(service, name));
+                session = await AttachReviewWorkbookAsync(service, await DiscoverReviewWorkbookAsync(service, name, identity));
                 sessions[session] = 0;
             }
             var batch = Assert.IsAssignableFrom<IExcelBatch>(service.SessionManager.GetSession(session));

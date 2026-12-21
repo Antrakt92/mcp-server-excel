@@ -38,7 +38,7 @@ internal static class WorkbookPackageStructure
 
     internal static WorkbookPackageStructureSnapshot ReadSnapshot(
         IReadOnlyDictionary<string, byte[]> metadata, IReadOnlyCollection<string> partNames,
-        IReadOnlyDictionary<string, string?> codeNames, CancellationToken cancellationToken, bool forCellComparison = false)
+        IReadOnlyDictionary<string, string?> codeNames, CancellationToken cancellationToken, bool requireExplicitTabs = false)
     {
         long total = 0;
         foreach (var bytes in metadata.Values)
@@ -62,7 +62,7 @@ internal static class WorkbookPackageStructure
         RequireSpreadsheetNamespace(sheetNamespace);
         var workbookRelationships = relationships.Where(item => item.OwnerPart == workbookPart)
             .ToDictionary(item => item.Id, StringComparer.Ordinal);
-        if (forCellComparison && workbook.Elements(sheetNamespace + "sheets").Elements()
+        if (requireExplicitTabs && workbook.Elements(sheetNamespace + "sheets").Elements()
             .Any(item => item.Name != sheetNamespace + "sheet"))
             throw new InvalidDataException("Unsupported worksheet collection markup.");
         var sheets = ReadSheets(workbook, workbookRelationships, codeNames, cancellationToken);

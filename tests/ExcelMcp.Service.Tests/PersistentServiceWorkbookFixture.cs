@@ -104,28 +104,9 @@ public class PersistentServiceWorkbookFixture : IAsyncLifetime, IDisposable
 
         SessionManager.ExcelProcessIdentityTracked += OnExcelProcessTracked;
         _service = new ExcelMcpService();
-        ServiceResponse response;
-        if (_createWorkbook is null)
-        {
-            response = await SendAsync(
-                "session.create",
-                new { filePath = workbookPath, show = _show },
-                sessionId: null);
-        }
-        else
-        {
-            response = await SendAsync(
-                "session.open",
-                new { filePath = workbookPath, show = _show },
-                sessionId: null);
-        }
-
-        using var document = ParseResult(response);
-        _sessionId = document.RootElement.GetProperty("sessionId").GetString();
-        if (string.IsNullOrWhiteSpace(_sessionId))
-        {
-            throw new InvalidOperationException("session.create returned no session ID.");
-        }
+        await StartFixtureSessionAsync(
+            _createWorkbook is null ? "session.create" : "session.open",
+            new { filePath = workbookPath, show = _show });
 
         if (_service.SessionCount != 1 || _launchedIdentities.Count != 1)
         {
@@ -270,22 +251,22 @@ public class PersistentServiceWorkbookFixture : IAsyncLifetime, IDisposable
         await SendAsync("session.close", new { save }, sessionId);
         _sessionId = null;
 
-        var response = await SendAsync(
-            "session.open",
-            new { filePath = WorkbookPath, show = false, readOnly },
-            sessionId: null);
-        using var document = ParseResult(response);
-        _sessionId = document.RootElement.GetProperty("sessionId").GetString();
-        if (string.IsNullOrWhiteSpace(_sessionId))
-        {
-            throw new InvalidOperationException("session.open returned no session ID.");
-        }
+        await StartFixtureSessionAsync("session.open", new { filePath = WorkbookPath, show = false, readOnly });
 
         if (_service.SessionCount != 1)
         {
             throw new InvalidOperationException(
                 $"Fixture reopen expected one session, but found {_service.SessionCount}.");
         }
+    }
+
+    private async Task StartFixtureSessionAsync(string command, object args)
+    {
+        var response = await SendAsync(command, args, sessionId: null, initializing: true);
+        using var document = ParseResult(response);
+        _sessionId = document.RootElement.GetProperty("sessionId").GetString();
+        if (string.IsNullOrWhiteSpace(_sessionId))
+            throw new InvalidOperationException($"{command} returned no session ID.");
     }
 
     private void OnExcelProcessTracked(ExcelProcessIdentity identity) =>
@@ -396,7 +377,8 @@ public class PersistentServiceWorkbookFixture : IAsyncLifetime, IDisposable
     private async Task<ServiceResponse> SendAsync(
         string command,
         object args,
-        string? sessionId)
+        string? sessionId,
+        bool initializing = false)
     {
         if (_service is null)
         {
@@ -413,6 +395,8 @@ public class PersistentServiceWorkbookFixture : IAsyncLifetime, IDisposable
 
         if (!response.Success || !string.IsNullOrEmpty(response.ErrorMessage))
         {
+            if (initializing && sessionId is null && _sessionId is null)
+                throw CreateStartupException(command, response, _service.SessionManager, out _sessionId);
             throw CreateServiceException(command, response);
         }
         if (response.Command is not null
@@ -425,13 +409,31 @@ public class PersistentServiceWorkbookFixture : IAsyncLifetime, IDisposable
         return response;
     }
 
+    internal static Exception CreateStartupException(
+        string command, ServiceResponse response, SessionManager manager, out string? cleanupId)
+    {
+        cleanupId = null;
+        if (response.Success || command is not ("session.create" or "session.open") ||
+            response.Command != command || response.ExceptionType != nameof(SessionRetainedException) ||
+            string.IsNullOrWhiteSpace(response.SessionId))
+            return CreateServiceException(command, response);
+
+        // DisposeAsync still needs the exact session even though startup never returned a result.
+        cleanupId = response.SessionId;
+        var owner = manager.GetSessionForDiagnostics(cleanupId) as ExcelBatch;
+        string process = owner?.ProcessIdentity?.ToString() ?? "unknown";
+        return CreateServiceException(command, response,
+            $"; retainedSession={cleanupId}; process={process}; hresult={response.HResult ?? "unknown"}");
+    }
+
     private static Exception CreateServiceException(
         string command,
-        ServiceResponse response)
+        ServiceResponse response,
+        string diagnostics = "")
     {
         var message =
             $"{command} failed [{response.ErrorCategory}/{response.ExceptionType}]: " +
-            $"{response.ErrorMessage}; inner={response.InnerError}";
+            $"{response.ErrorMessage}; inner={response.InnerError}{diagnostics}";
         return response.ExceptionType switch
         {
             nameof(ArgumentException) => new ArgumentException(message),
