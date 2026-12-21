@@ -13,7 +13,7 @@ public static partial class WorkbookPackageComparison
 {
     /// <summary>Inspect a saved workbook without opening Excel or evaluating any formulas.</summary>
     public static WorkbookPrintAuditResult AuditPrint(
-        string filePath, string? sheetName, string? rangeAddress, CancellationToken cancellationToken)
+        string filePath, string? sheetName, string? rangeAddress, CancellationToken cancellationToken, bool summaryOnly = false)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (sheetName is not null && string.IsNullOrWhiteSpace(sheetName))
@@ -57,7 +57,10 @@ public static partial class WorkbookPackageComparison
             var report = new WorkbookPrintSheetAudit { SheetName = sheet.Name, Scope = scope };
             reports.Add(report);
             if (hidden || areas.Length == 0)
+            {
+                report.MarkIncomplete(scope, scanIncomplete: true);
                 continue;
+            }
             var entry = inventory.Entries[sheet.PartName];
             using var payload = new ZipPayloadStream(file, entry.DataOffset, entry.CompressedLength,
                 entry.Method == Deflated, cancellationToken);
@@ -72,7 +75,7 @@ public static partial class WorkbookPackageComparison
             });
             try
             {
-                InspectWorksheet(reader, areas, report, remaining, cancellationToken);
+                InspectWorksheet(reader, areas, report, remaining, summaryOnly, cancellationToken);
             }
             catch (XmlException)
             {
@@ -87,6 +90,7 @@ public static partial class WorkbookPackageComparison
         {
             Success = true,
             Complete = reports.Count > 0 && reports.All(sheet => sheet.Complete),
+            SummaryOnly = summaryOnly,
             Sheets = reports
         };
         using var output = new StructureOutputLimit(cancellationToken);
@@ -146,7 +150,7 @@ public static partial class WorkbookPackageComparison
     }
 
     private static void InspectWorksheet(XmlReader reader, PrintRectangle[] areas, WorkbookPrintSheetAudit report,
-        int remaining, CancellationToken token)
+        int remaining, bool summaryOnly, CancellationToken token)
     {
         reader.MoveToContent();
         if (reader.LocalName != "worksheet")
@@ -159,14 +163,17 @@ public static partial class WorkbookPackageComparison
         var shared = new List<(int Index, uint Group, int Column, int Row)>();
         bool inSheetData = false, inColumns = false, foundData = false, hiddenRow = false;
         int row = 0, lastColumn = 0, lastColumnDefinition = 0;
-        report.Complete = true;
+        // A shared master can follow its members. One bounding box per group keeps
+        // validation independent of the detail budget, including in summary mode.
+        var extents = new Dictionary<uint, PrintRectangle>();
         while (reader.Read())
         {
             token.ThrowIfCancellationRequested();
             if (reader.NodeType != XmlNodeType.Element)
                 continue;
-            if (reader.NamespaceURI != ns && (reader.Depth == 1 || inSheetData || inColumns))
-                report.Complete &= !HasAlternatePrintData(reader, ns, token);
+            if (reader.NamespaceURI != ns && (reader.Depth == 1 || inSheetData || inColumns) &&
+                HasAlternatePrintData(reader, ns, token))
+                report.MarkIncomplete("alternateMarkup", scanIncomplete: true);
             if (reader.Depth == 1)
             {
                 inSheetData = reader.NamespaceURI == ns && reader.LocalName == "sheetData";
@@ -175,7 +182,7 @@ public static partial class WorkbookPackageComparison
                     throw new InvalidDataException("Unexpected worksheet layout order.");
                 foundData |= inSheetData;
                 if (reader.LocalName == "sheetFormatPr" && Flag(reader, "zeroHeight"))
-                    report.Complete = false;
+                    report.MarkIncomplete("defaultHiddenRows", scanIncomplete: true);
                 continue;
             }
             if (reader.NamespaceURI != ns)
@@ -215,7 +222,7 @@ public static partial class WorkbookPackageComparison
             string? address = reader.GetAttribute("r");
             if (address is null)
             {
-                report.Complete = false;
+                report.MarkIncomplete("missingCellAddress", scanIncomplete: true);
                 continue;
             }
             if (address.Length > 10 || address.Contains('$') || address.Any(char.IsWhiteSpace) ||
@@ -235,7 +242,8 @@ public static partial class WorkbookPackageComparison
                     continue;
                 if (subtree.NamespaceURI != ns)
                 {
-                    report.Complete &= !HasAlternatePrintData(subtree, ns, token);
+                    if (HasAlternatePrintData(subtree, ns, token))
+                        report.MarkIncomplete("alternateMarkup", scanIncomplete: true);
                     continue;
                 }
                 if (subtree.LocalName == "f")
@@ -292,7 +300,10 @@ public static partial class WorkbookPackageComparison
             {
                 report.FormulaCount++;
                 if (!cached)
+                {
                     report.MissingCaches++;
+                    report.MissingVisibleCache |= !hiddenRow && !hiddenColumns[column];
+                }
             }
             if (error)
             {
@@ -301,18 +312,30 @@ public static partial class WorkbookPackageComparison
                 else
                     report.VisibleErrors++;
                 if (!cached)
-                    report.Complete = false;
+                    report.MarkIncomplete("missingErrorCache");
             }
+            if (grouped)
+            {
+                if (extents.TryGetValue(groupId, out var box))
+                    extents[groupId] = new PrintRectangle(Math.Min(box.Left, column), Math.Min(box.Top, row),
+                        Math.Max(box.Right, column), Math.Max(box.Bottom, row));
+                else if (extents.Count < 65_536)
+                    extents.Add(groupId, new PrintRectangle(column, row, column, row));
+                else
+                    report.MarkIncomplete("sharedGroupLimit");
+            }
+            else if (kind == "shared" || kind is not null && direct is null)
+                report.MarkIncomplete("unresolvedReference");
+            if (summaryOnly)
+                continue;
             if (cells.Count == remaining)
             {
                 report.Truncated = true;
-                report.Complete = false;
+                report.MarkIncomplete("detailsTruncated");
                 continue;
             }
             if (grouped)
                 shared.Add((cells.Count, groupId, column, row));
-            else if (kind == "shared" || kind is not null && direct is null)
-                report.Complete = false;
             string formulaKind = kind switch
             {
                 null => "none",
@@ -322,15 +345,21 @@ public static partial class WorkbookPackageComparison
             cells.Add(new WorkbookPrintCell(address, formulaKind, error ? "error" : cached ? "present" : "missing",
                 direct, hiddenRow, hiddenColumns[column]));
         }
+        foreach (var (group, box) in extents)
+        {
+            token.ThrowIfCancellationRequested();
+            if (!masters.TryGetValue(group, out var master) || master.Direct is null ||
+                !master.Area.Contains(box.Left, box.Top) || !master.Area.Contains(box.Right, box.Bottom))
+                report.MarkIncomplete("unresolvedReference");
+        }
         foreach (var member in shared)
         {
             bool? direct = masters.TryGetValue(member.Group, out var master) &&
                 master.Area.Contains(member.Column, member.Row) ? master.Direct : null;
-            if (direct is null)
-                report.Complete = false;
             cells[member.Index] = cells[member.Index] with { DirectSheetReference = direct };
         }
-        report.Complete &= foundData;
+        if (!foundData)
+            report.MarkIncomplete("missingSheetData", scanIncomplete: true);
         report.Cells = cells;
     }
 

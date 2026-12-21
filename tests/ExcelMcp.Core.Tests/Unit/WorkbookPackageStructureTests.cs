@@ -586,6 +586,82 @@ public sealed class WorkbookPackageStructureTests : IDisposable
     }
 
     [Theory]
+    [InlineData("", 0, 0, 0, "noVisibleErrors")]
+    [InlineData("hidden", 0, 1, 0, "noVisibleErrors")]
+    [InlineData("visible", 1, 0, 0, "visibleErrors")]
+    [InlineData("missing", 0, 0, 1, "unknown")]
+    [InlineData("hiddenMissing", 0, 0, 1, "noVisibleErrors")]
+    public void AuditPrint_SeparatesSavedVisibleErrorsFromScanAndOutsideErrors(
+        string scenario, int visible, int hidden, int missing, string expectedStatus)
+    {
+        const string names = """<definedName name="_xlnm.Print_Area" localSheetId="0">Data!$A$1:$B$5</definedName>""";
+        string row = scenario switch
+        {
+            "hidden" => """<row r="2" hidden="1"><c r="B2" t="e"><f>1/0</f><v>#DIV/0!</v></c></row>""",
+            "visible" => """<row r="2"><c r="B2" t="e"><f>1/0</f><v>#DIV/0!</v></c></row>""",
+            "hiddenMissing" => """<row r="2" hidden="1"><c r="B2"><f>1+1</f></c></row>""",
+            "missing" => """<row r="2"><c r="B2"><f>1+1</f></c></row>""",
+            _ => ""
+        };
+        string sheet = $"""
+            <worksheet xmlns="{SpreadsheetNamespace}"><sheetData>
+              {row}
+              <row r="100"><c r="Z100" t="e"><f>1/0</f><v>#DIV/0!</v></c></row>
+            </sheetData></worksheet>
+            """;
+        string path = Workbook(names: names, extraParts: [("xl/worksheets/sheet1.xml", sheet)], macro: true);
+        foreach (bool summaryOnly in new[] { false, true })
+        {
+            var result = WorkbookPackageComparison.AuditPrint(path, "Data", null, default, summaryOnly: summaryOnly);
+            Assert.True(result.Complete);
+            Assert.True(result.ScanComplete);
+            Assert.Empty(result.ReasonCodes);
+            Assert.Equal(summaryOnly, result.SummaryOnly);
+            Assert.Equal(expectedStatus, result.PrintAreaStatus);
+            var report = Assert.Single(result.Sheets);
+            Assert.True(report.ScanComplete);
+            Assert.Empty(report.ReasonCodes);
+            Assert.Equal(expectedStatus, report.PrintAreaStatus);
+            Assert.Equal(1, report.OutsideErrors);
+            Assert.Equal(visible, report.VisibleErrors);
+            Assert.Equal(hidden, report.HiddenErrors);
+            Assert.Equal(missing, report.MissingCaches);
+            Assert.False(report.Truncated);
+            if (summaryOnly || scenario.Length == 0)
+                Assert.Empty(report.Cells);
+            else
+                Assert.Equal("B2", Assert.Single(report.Cells).Address);
+        }
+    }
+
+    [Theory]
+    [InlineData("e", "#N/A", "visibleErrors", "visibleErrors")]
+    [InlineData("n", "42", "noVisibleErrors", "unknown")]
+    public void AuditPrint_SummaryAggregatesUnresolvedSharedReferenceAndUnavailableSheet(
+        string type, string cache, string sheetStatus, string overallStatus)
+    {
+        const string names = """<definedName name="_xlnm.Print_Area" localSheetId="0">Data!$A$1</definedName>""";
+        string sheet = $"""
+            <worksheet xmlns="{SpreadsheetNamespace}"><sheetData>
+              <row r="1"><c r="A1" t="{type}"><f t="shared" si="9"/><v>{cache}</v></c></row>
+            </sheetData></worksheet>
+            """;
+        string path = Workbook([new("Data", 1, "xl/worksheets/r.xml", null),
+            new("Other", 2, "xl/worksheets/b.xml", null)], names,
+            extraParts: [("xl/worksheets/r.xml", sheet)]);
+        var summary = WorkbookPackageComparison.AuditPrint(path, null, null, default, summaryOnly: true);
+        Assert.False(summary.ScanComplete);
+        Assert.Equal(overallStatus, summary.PrintAreaStatus);
+        Assert.Contains("noPrintArea", summary.ReasonCodes);
+        Assert.Contains("unresolvedReference", summary.ReasonCodes);
+        var selected = WorkbookPackageComparison.AuditPrint(path, "Data", null, default, summaryOnly: true);
+        Assert.True(selected.ScanComplete);
+        Assert.False(selected.Complete);
+        Assert.Equal(sheetStatus, selected.PrintAreaStatus);
+        Assert.Equal("unresolvedReference", Assert.Single(selected.ReasonCodes));
+    }
+
+    [Theory]
     [InlineData("", "noPrintArea")]
     [InlineData("OFFSET(Data!$A$1,0,0,5,5)", "unsupportedPrintArea")]
     [InlineData("Other!$A$1", "unsupportedPrintArea")]
@@ -597,7 +673,11 @@ public sealed class WorkbookPackageStructureTests : IDisposable
             $"""<definedName name="_xlnm.Print_Area" localSheetId="0">{formula}</definedName>""");
         var result = WorkbookPackageComparison.AuditPrint(path, null, null, default);
         Assert.False(result.Complete);
+        Assert.False(result.ScanComplete);
+        Assert.Equal("unknown", result.PrintAreaStatus);
+        Assert.Contains(scope, result.ReasonCodes);
         Assert.Equal(scope, Assert.Single(result.Sheets).Scope);
+        Assert.Contains(scope, result.Sheets[0].ReasonCodes);
         Assert.Empty(result.Sheets[0].Cells);
         var explicitRange = WorkbookPackageComparison.AuditPrint(path, "Data", "$A$1:$B$3", default);
         Assert.True(explicitRange.Complete);
@@ -629,6 +709,15 @@ public sealed class WorkbookPackageStructureTests : IDisposable
         var report = Assert.Single(result.Sheets);
         Assert.False(report.Complete);
         Assert.False(report.Truncated);
+        Assert.True(result.ScanComplete);
+        Assert.True(report.ScanComplete);
+        Assert.Contains("unresolvedReference", report.ReasonCodes);
+        Assert.Equal("unknown", report.PrintAreaStatus);
+        var summary = WorkbookPackageComparison.AuditPrint(path, "data", "A7:D7", default, summaryOnly: true);
+        Assert.False(summary.Complete);
+        Assert.True(summary.ScanComplete);
+        Assert.Contains("unresolvedReference", summary.ReasonCodes);
+        Assert.Empty(Assert.Single(summary.Sheets).Cells);
         Assert.Equal(4, report.FormulaCount);
         Assert.Equal(1, report.MissingCaches);
         Assert.Equal("present", report.Cells[1].CacheState);
@@ -659,6 +748,20 @@ public sealed class WorkbookPackageStructureTests : IDisposable
         Assert.Equal(1024, report.Cells.Count);
         Assert.Equal(1025, report.FormulaCount);
         Assert.Equal(1, report.VisibleErrors);
+        Assert.True(report.ScanComplete);
+        Assert.Equal("visibleErrors", report.PrintAreaStatus);
+        Assert.Equal("detailsTruncated", Assert.Single(report.ReasonCodes));
+
+        var summary = WorkbookPackageComparison.AuditPrint(path, null, null, default, summaryOnly: true);
+        Assert.True(summary.Complete);
+        Assert.True(summary.ScanComplete);
+        Assert.Empty(summary.ReasonCodes);
+        Assert.Equal("visibleErrors", summary.PrintAreaStatus);
+        var compact = Assert.Single(summary.Sheets);
+        Assert.Empty(compact.Cells);
+        Assert.False(compact.Truncated);
+        Assert.Equal(report.FormulaCount, compact.FormulaCount);
+        Assert.Equal(report.VisibleErrors, compact.VisibleErrors);
     }
 
     [Theory]

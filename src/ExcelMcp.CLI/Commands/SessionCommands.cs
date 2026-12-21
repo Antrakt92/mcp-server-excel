@@ -439,7 +439,8 @@ internal sealed class SessionAuditPrintCommand : AsyncCommand<SessionAuditPrintC
             {
                 filePath = settings.FilePath,
                 sheetName = settings.SheetName,
-                rangeAddress = settings.RangeAddress
+                rangeAddress = settings.RangeAddress,
+                summaryOnly = settings.SummaryOnly
             }, ServiceProtocol.JsonOptions)
         };
         using var client = await CliCommandRuntime.Current.ClientFactory.ConnectAsync(cancellationToken);
@@ -460,6 +461,10 @@ internal sealed class SessionAuditPrintCommand : AsyncCommand<SessionAuditPrintC
         [CommandOption("--range-address <RANGE>")]
         [Description("A1 range instead of the saved print area. Requires --sheet-name.")]
         public string? RangeAddress { get; init; }
+
+        [CommandOption("--summary-only")]
+        [Description("Return sheet counts and diagnostics without individual cell details.")]
+        public bool SummaryOnly { get; init; }
     }
 }
 

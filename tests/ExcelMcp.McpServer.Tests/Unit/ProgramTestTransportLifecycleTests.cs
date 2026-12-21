@@ -287,6 +287,29 @@ public sealed class ProgramTestTransportLifecycleTests(ITestOutputHelper output)
             Assert.DoesNotContain("12345", report.GetRawText());
             Assert.DoesNotContain("12346", report.GetRawText());
 
+            arguments["summary_only"] = true;
+            var summary = await host.Client.CallToolAsync("file_read", arguments, cancellationToken: cancellation.Token);
+            Assert.False(summary.IsError, summary.StructuredContent?.GetRawText());
+            var summaryReport = summary.StructuredContent!.Value;
+            Assert.True(summaryReport.GetProperty("summaryOnly").GetBoolean());
+            Assert.True(summaryReport.GetProperty("scanComplete").GetBoolean());
+            Assert.Equal("noVisibleErrors", summaryReport.GetProperty("printAreaStatus").GetString());
+            Assert.Empty(summaryReport.GetProperty("reasonCodes").EnumerateArray());
+            var summarySheets = summaryReport.GetProperty("sheets");
+            var summarySheet = Assert.Single(summarySheets.EnumerateArray());
+            Assert.Equal(1, summarySheet.GetProperty("formulaCount").GetInt32());
+            Assert.True(summarySheet.GetProperty("complete").GetBoolean());
+            Assert.False(summarySheet.GetProperty("truncated").GetBoolean());
+            Assert.Empty(summarySheet.GetProperty("cells").EnumerateArray());
+            arguments.Remove("summary_only");
+
+            var invalidScope = await host.Client.CallToolAsync("file_read", new Dictionary<string, object?>
+            {
+                ["action"] = "list",
+                ["summary_only"] = true
+            }, cancellationToken: cancellation.Token);
+            Assert.True(invalidScope.IsError);
+
             var batch = await host.Client.CallToolAsync("batch", new Dictionary<string, object?>
             {
                 ["action"] = "run",
@@ -294,6 +317,7 @@ public sealed class ProgramTestTransportLifecycleTests(ITestOutputHelper output)
                 ["commands"] = new object[]
                 {
                     new { command = "session.audit-print", args = new { filePath = path, sheetName = "Sales West", rangeAddress = "A1:B4" } },
+                    new { command = "session.audit-print", args = new { filePath = path, sheetName = "Sales West", rangeAddress = "A1:B4", summaryOnly = true } },
                     new { command = "session.list" }
                 }
             }, cancellationToken: cancellation.Token);
@@ -301,7 +325,9 @@ public sealed class ProgramTestTransportLifecycleTests(ITestOutputHelper output)
             var results = batch.StructuredContent!.Value.GetProperty("results");
             Assert.Equal("session.audit-print", results[0].GetProperty("command").GetString());
             Assert.True(JsonElement.DeepEquals(report.GetProperty("sheets"), results[0].GetProperty("sheets")));
-            Assert.Empty(results[1].GetProperty("sessions").EnumerateArray());
+            Assert.True(results[1].GetProperty("summaryOnly").GetBoolean());
+            Assert.True(JsonElement.DeepEquals(summarySheets, results[1].GetProperty("sheets")));
+            Assert.Empty(results[2].GetProperty("sessions").EnumerateArray());
 
             arguments["range_address"] = "C2";
             var unknown = await host.Client.CallToolAsync("file_read", arguments, cancellationToken: cancellation.Token);

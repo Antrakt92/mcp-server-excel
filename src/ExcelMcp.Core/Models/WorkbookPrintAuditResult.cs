@@ -5,6 +5,16 @@ public sealed class WorkbookPrintAuditResult : ResultBase
 {
     /// <summary>Whether every requested worksheet, area and formula was resolved and reported.</summary>
     public required bool Complete { get; init; }
+    /// <summary>True when cell coverage and visibility were fully determined on every selected sheet.</summary>
+    public bool ScanComplete => Sheets.Count > 0 && Sheets.All(sheet => sheet.ScanComplete);
+    /// <summary>Distinct reasons for incomplete diagnostics across the selection.</summary>
+    public IReadOnlyList<string> ReasonCodes => Sheets.Count == 0 ? ["noVisibleWorksheets"] :
+        Sheets.SelectMany(sheet => sheet.ReasonCodes).Distinct(StringComparer.Ordinal).ToArray();
+    /// <summary>Visible errors take priority over unknown results.</summary>
+    public string PrintAreaStatus => Sheets.Any(sheet => sheet.VisibleErrors > 0) ? "visibleErrors" :
+        Sheets.Count == 0 || Sheets.Any(sheet => sheet.PrintAreaStatus == "unknown") ? "unknown" : "noVisibleErrors";
+    /// <summary>True when cell details were intentionally omitted.</summary>
+    public bool SummaryOnly { get; init; }
     /// <summary>Requested worksheet, or visible worksheets in tab order.</summary>
     public required IReadOnlyList<WorkbookPrintSheetAudit> Sheets { get; init; }
 }
@@ -17,7 +27,25 @@ public sealed class WorkbookPrintSheetAudit
     /// <summary>printArea, range, hiddenSheet, noPrintArea or unsupportedPrintArea.</summary>
     public required string Scope { get; init; }
     /// <summary>False for unavailable scope, unresolved references, or truncated detail.</summary>
-    public bool Complete { get; internal set; }
+    public bool Complete => ReasonCodes.Count == 0;
+    /// <summary>Whether the requested cells and visibility could be scanned, independent of detail limits.</summary>
+    public bool ScanComplete { get; internal set; } = true;
+    /// <summary>Unique machine-readable causes of incomplete diagnostics.</summary>
+    public IReadOnlyList<string> ReasonCodes => _reasons;
+    /// <summary>Visible saved errors, unknown visibility or cache coverage, or no visible saved errors.</summary>
+    public string PrintAreaStatus => VisibleErrors > 0 ? "visibleErrors" :
+        !ScanComplete || MissingVisibleCache ? "unknown" : "noVisibleErrors";
+
+    private readonly List<string> _reasons = [];
+    internal bool MissingVisibleCache { get; set; }
+    internal void MarkIncomplete(string reason, bool scanIncomplete = false)
+    {
+        if (!_reasons.Contains(reason))
+            _reasons.Add(reason);
+        if (scanIncomplete)
+            ScanComplete = false;
+    }
+
     /// <summary>Distinct saved hidden rows in scope.</summary>
     public int HiddenRows { get; internal set; }
     /// <summary>Distinct saved hidden columns in scope.</summary>
