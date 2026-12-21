@@ -7,6 +7,7 @@ retains the original project's version numbers and contributor credits.
 
 | Version | Published | Summary |
 | --- | --- | --- |
+| [5.18.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.18.0) | 2026-12-21 | Print audit summaries and literal-text CSV imports |
 | [5.17.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.17.0) | 2026-12-16 | Clearer VBA comparisons for saved workbooks |
 | [5.16.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.16.0) | 2026-12-16 | Interactive CLI batches for Excel |
 | [5.15.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.15.0) | 2026-12-15 | Saved cell changes and local hyperlinks |
@@ -50,6 +51,14 @@ retains the original project's version numbers and contributor credits.
 | [3.0.1](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v3.0.1) | 2026-10-29 | Named-range and chart fixes, idle-resource repair, dependency updates |
 | [3.0.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v3.0.0) | 2026-10-29 | Audit sessions, bounded reads, guarded VBA and CLI migration |
 | [2.5.4](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v2.5.4) | 2026-10-25 | First stable fork: process lifetime and portable packages |
+
+## 5.18.0 — 2026-12-21
+
+- Check saved print areas without opening Excel. Use MCP `summary_only` or CLI `--summary-only` for per-sheet counts without individual cell records. The audit reads cached results and does not recalculate formulas.
+- Use `scanComplete` to check coverage and `printAreaStatus` to check for visible errors. Hidden errors and errors outside the print area have separate counts. Check `reasonCodes` for incomplete diagnostics.
+- Literal-text CSV imports into ranges and tables preserve surrounding spaces and fields made entirely of spaces. CLI action discovery now lists all 16 session commands, and MCP help explains how to export print areas or a whole workbook to PDF.
+
+See the [print audit guide](https://github.com/Antrakt92/mcp-server-excel/blob/v5.18.0/docs/reference/workbook.md) and [release evidence](https://github.com/Antrakt92/mcp-server-excel/releases/download/v5.18.0/VERIFICATION-RESULTS.json).
 
 ## 5.17.0 — 2026-12-16
 
