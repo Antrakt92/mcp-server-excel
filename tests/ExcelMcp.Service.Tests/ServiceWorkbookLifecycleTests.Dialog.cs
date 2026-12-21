@@ -25,8 +25,9 @@ public sealed partial class ServiceWorkbookLifecycleTests
             var session = ownerSession;
             if (attached)
             {
+                var identity = Assert.IsType<ExcelProcessIdentity>(ownerBatch.ProcessIdentity);
                 var name = ownerBatch.Execute((context, _) => AddReviewWorkbook(context.App, "Unchanged attached marker"));
-                session = await AttachReviewWorkbookAsync(service, await DiscoverReviewWorkbookAsync(service, name));
+                session = await AttachReviewWorkbookAsync(service, await DiscoverReviewWorkbookAsync(service, name, identity));
                 sessions[session] = 0;
             }
             var batch = Assert.IsAssignableFrom<IExcelBatch>(service.SessionManager.GetSession(session));
@@ -202,8 +203,9 @@ public sealed partial class ServiceWorkbookLifecycleTests
             if (throughAttachment)
             {
                 marker = "Unsaved attached prompt marker";
+                var fixtureIdentity = Assert.IsType<ExcelProcessIdentity>(batch.ProcessIdentity);
                 var name = batch.Execute((context, _) => AddReviewWorkbook(context.App, marker));
-                session = await AttachReviewWorkbookAsync(service, await DiscoverReviewWorkbookAsync(service, name));
+                session = await AttachReviewWorkbookAsync(service, await DiscoverReviewWorkbookAsync(service, name, fixtureIdentity));
                 sessions[session] = 0;
             }
             var selectedBatch = Assert.IsAssignableFrom<IExcelBatch>(service.SessionManager.GetSession(session));

@@ -9,6 +9,8 @@ This guide explains choices that affect the workbook, not the command catalogue.
 For identifiers, date-like strings, or formula results you want to keep as
 text, set `literal_text: true` on MCP `range set-values`, use
 `--literal-text true` in the CLI, or pass `literalText: true` in batch JSON.
+In CSV files, literal mode preserves whitespace around unquoted fields, including
+fields made entirely of spaces. Empty fields remain blank.
 Nonempty strings keep their leading zeros, apostrophes, and any initial
 `=`. Numbers and Booleans keep their types. Empty strings and null write
 blank cells. Literal text supports up to 32,766 UTF-16 code units and cannot

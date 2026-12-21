@@ -139,12 +139,17 @@ public sealed class ShutdownHandoverTests(Xunit.Abstractions.ITestOutputHelper o
             var empty = await RunAsync(["session", "list"]);
             Assert.Empty(empty.GetProperty("sessions").EnumerateArray());
             var discovery = await RunAsync(["session", "discover"]);
-            Assert.True(discovery.GetProperty("complete").GetBoolean());
-            Assert.Empty(discovery.GetProperty("errors").EnumerateArray());
+            // Keep the global discovery failure, but finish the handover for our verified process.
+            failure = Record.Exception(() =>
+            {
+                Assert.True(discovery.GetProperty("complete").GetBoolean());
+                Assert.Empty(discovery.GetProperty("errors").EnumerateArray());
+            });
             var book = Assert.Single(discovery.GetProperty("workbooks").EnumerateArray(),
                 book => book.GetProperty("location").GetString() == path);
             Assert.False(book.GetProperty("saved").GetBoolean());
             Assert.Equal(ownedIdentity.Value.ProcessId, book.GetProperty("processId").GetInt32());
+            Assert.False(ownedProcess.HasExited);
             var attached = await RunAsync(["session", "attach", "--workbook-id", book.GetProperty("workbookId").GetString()!]);
             sessionId = attached.GetProperty("sessionId").GetString()!;
             if (blockedWorker || crashedController)
@@ -187,7 +192,7 @@ public sealed class ShutdownHandoverTests(Xunit.Abstractions.ITestOutputHelper o
         }
         catch (Exception ex)
         {
-            failure = ex;
+            failure = failure is null ? ex : new AggregateException(failure, ex);
         }
         finally
         {
@@ -197,7 +202,9 @@ public sealed class ShutdownHandoverTests(Xunit.Abstractions.ITestOutputHelper o
                     await RunAsync(["session", "close", "--session", sessionId, "--save", "false"]);
                 var discovery = await RunAsync(["session", "discover"]);
                 foreach (var book in discovery.GetProperty("workbooks").EnumerateArray()
-                    .Where(book => book.GetProperty("location").GetString() == path))
+                    .Where(book => book.GetProperty("location").GetString() == path
+                        && ownedIdentity is not null && book.GetProperty("processId").GetInt32() == ownedIdentity.Value.ProcessId
+                        && ownedProcess is { HasExited: false }))
                 {
                     var attached = await RunAsync(["session", "attach", "--workbook-id", book.GetProperty("workbookId").GetString()!]);
                     await RunAsync(["session", "close", "--session", attached.GetProperty("sessionId").GetString()!, "--save", "false"]);

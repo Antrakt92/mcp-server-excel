@@ -61,7 +61,7 @@ public partial class RangeCommands
     {
         ValidateOverwritePolicy(overwritePolicy);
         // Resolve values from inline parameter or file
-        var resolvedValues = ParameterTransforms.ResolveValuesOrFile(values, valuesFile);
+        var resolvedValues = ParameterTransforms.ResolveValuesOrFile(values, valuesFile, literalText: literalText);
 
         var setResult = new OperationResult { FilePath = batch.WorkbookPath, Action = "set-values" };
 

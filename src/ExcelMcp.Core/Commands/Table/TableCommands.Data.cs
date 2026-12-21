@@ -17,7 +17,7 @@ public partial class TableCommands
     public OperationResult Append(IExcelBatch batch, string tableName, List<List<object?>>? rows = null, string? rowsFile = null, bool literalText = false)
     {
         ValidateRequiredTableName(tableName);
-        var resolvedRows = ParameterTransforms.ResolveValuesOrFile(rows, rowsFile, "rows");
+        var resolvedRows = ParameterTransforms.ResolveValuesOrFile(rows, rowsFile, "rows", literalText);
         if (resolvedRows.Count == 0)
             throw new ArgumentException("No data to append", nameof(rows));
 

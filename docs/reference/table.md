@@ -5,6 +5,10 @@ dataset. Reuse suitable existing Tables instead of recreating them.
 
 Current Table commands and inputs come from CLI help or MCP tool descriptions.
 
+For CSV imports with `table append`, use `--literal-text true` in the CLI or
+`literal_text: true` in MCP to keep spaces in unquoted fields and preserve
+formula-like text. Empty fields still produce blank cells.
+
 ## Conversion and preservation
 
 Check headers, merged cells, effective boundaries, and sorting risks before

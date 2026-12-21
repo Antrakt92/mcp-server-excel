@@ -972,10 +972,8 @@ public sealed class WorkbookPackageStructureTests : IDisposable
         Assert.True(result.CellChanges!.Unsupported);
     }
 
-    [Fact]
-    public void CompareCells_AlternateTabsCannotHideChangedWorksheets()
-    {
-        string Create(string value) => Workbook([new("One", 1, "xl/one.xml", null), new("Two", 2, "xl/two.xml", null)],
+    private string WorkbookWithAlternateTab(string value) =>
+        Workbook([new("One", 1, "xl/one.xml", null), new("Two", 2, "xl/two.xml", null)],
             extraParts: [("xl/workbook.xml", $"""
                 <workbook xmlns="{SpreadsheetNamespace}" xmlns:r="{DocumentRelationships.TrimEnd('/')}"
                   xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006">
@@ -986,9 +984,27 @@ public sealed class WorkbookPackageStructureTests : IDisposable
                       <mc:Fallback><sheet name="Two" sheetId="2" r:id="sheet2"/></mc:Fallback>
                     </mc:AlternateContent>
                   </sheets>
+                  <definedNames><definedName name="_xlnm.Print_Area" localSheetId="0">One!$A$1</definedName></definedNames>
                 </workbook>
                 """), ("xl/two.xml", SheetXml($"<row r='1'><c r='A1'><v>{value}</v></c></row>"))]);
-        var result = WorkbookPackageComparison.Compare(Create("1"), Create("2"), null, default, includeCellChanges: true);
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AuditPrint_AlternateTabsCannotHideUnscannedWorksheets(bool summaryOnly)
+    {
+        // Only One has a print area. Omitting Two would incorrectly certify the entire workbook.
+        string path = WorkbookWithAlternateTab("1");
+        var error = Assert.Throws<InvalidDataException>(() =>
+            WorkbookPackageComparison.AuditPrint(path, null, null, default, summaryOnly));
+        Assert.Contains("worksheet collection", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void CompareCells_AlternateTabsCannotHideChangedWorksheets()
+    {
+        var result = WorkbookPackageComparison.Compare(WorkbookWithAlternateTab("1"), WorkbookWithAlternateTab("2"),
+            null, default, includeCellChanges: true);
         Assert.False(result.MatchesAllowlist);
         Assert.True(result.CellChanges!.Unsupported);
     }

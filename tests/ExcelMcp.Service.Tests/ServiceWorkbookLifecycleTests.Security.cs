@@ -203,7 +203,7 @@ public sealed partial class ServiceWorkbookLifecycleTests
                 var id = await CreateSessionAsync(service, Path.Join(directory, "neighbor.xlsx"));
                 sessions[id] = 0;
                 await WriteMarkerAsync(service, id, "preserve neighbor");
-                var batch = service.SessionManager.GetSession(id)!;
+                var batch = Assert.IsType<ExcelBatch>(service.SessionManager.GetSession(id));
                 batch.Execute((ctx, _) =>
                 {
                     Excel.ProtectedViewWindows? windows = null;
@@ -219,7 +219,8 @@ public sealed partial class ServiceWorkbookLifecycleTests
                         ComUtilities.Release(ref windows);
                     }
                 });
-                var discovery = await service.ProcessAsync(new ServiceRequest { Command = "session.discover" });
+                var identity = Assert.IsType<ExcelProcessIdentity>(batch.ProcessIdentity);
+                var discovery = await DiscoverFixtureExcelAsync(identity, service.ProcessAsync);
                 RequireSuccess(discovery);
                 using var discoveryJson = JsonDocument.Parse(discovery.Result!);
                 Assert.True(discoveryJson.RootElement.GetProperty("complete").GetBoolean(), discovery.Result);
@@ -480,7 +481,7 @@ public sealed partial class ServiceWorkbookLifecycleTests
             var id = await CreateSessionAsync(service, Path.Join(directory, "macro-owner.xlsm"));
             sessions[id] = 0;
             await WriteMarkerAsync(service, id, "saved original");
-            var owner = service.SessionManager.GetSession(id)!;
+            var owner = Assert.IsType<ExcelBatch>(service.SessionManager.GetSession(id));
             owner.Execute((ctx, _) => InstallSecurityProbeMacros(ctx));
             RequireSuccess(await service.ProcessAsync(new ServiceRequest { Command = "session.save", SessionId = id }));
             var neighborPath = Path.Join(directory, "macro-neighbor.xlsx");
@@ -512,12 +513,14 @@ public sealed partial class ServiceWorkbookLifecycleTests
                     ComUtilities.Release(ref books);
                 }
             });
-            var discovery = await service.ProcessAsync(new ServiceRequest { Command = "session.discover" });
+            var identity = Assert.IsType<ExcelProcessIdentity>(owner.ProcessIdentity);
+            var discovery = await DiscoverFixtureExcelAsync(identity, service.ProcessAsync);
             RequireSuccess(discovery);
             using var json = JsonDocument.Parse(discovery.Result!);
             Assert.True(json.RootElement.GetProperty("complete").GetBoolean(), discovery.Result);
             var selection = Assert.Single(json.RootElement.GetProperty("workbooks").EnumerateArray(),
                 item => item.GetProperty("name").GetString() == Path.GetFileName(neighborPath)).Clone();
+            Assert.Equal(neighborPath, selection.GetProperty("location").GetString(), StringComparer.OrdinalIgnoreCase);
             var neighborId = await AttachReviewWorkbookAsync(service, selection);
             sessions[neighborId] = 0;
             var settings = owner.Execute((ctx, _) => (ctx.App.AutomationSecurity, ctx.App.DisplayAlerts));

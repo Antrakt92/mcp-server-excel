@@ -546,15 +546,17 @@ public sealed partial class ServiceWorkbookLifecycleTests
             var ownedId = await CreateSessionAsync(service, Path.Join(directory, "timeout-neighbors.xlsx"));
             sessions[ownedId] = 0;
             var owned = Assert.IsType<ExcelBatch>(service.SessionManager.GetSession(ownedId));
+            var identity = Assert.IsType<ExcelProcessIdentity>(owned.ProcessIdentity);
             var nameA = owned.Execute((context, _) => AddReviewWorkbook(context.App, "refreshing edits"));
             var nameB = owned.Execute((context, _) => AddReviewWorkbook(context.App, "healthy edits"));
-            var idA = await AttachReviewWorkbookAsync(service, await DiscoverReviewWorkbookAsync(service, nameA));
+            var idA = await AttachReviewWorkbookAsync(service, await DiscoverReviewWorkbookAsync(service, nameA, identity));
             sessions[idA] = 0;
-            var idB = await AttachReviewWorkbookAsync(service, await DiscoverReviewWorkbookAsync(service, nameB));
+            var idB = await AttachReviewWorkbookAsync(service, await DiscoverReviewWorkbookAsync(service, nameB, identity));
             sessions[idB] = 0;
             var a = Assert.IsType<AttachedWorkbookBatch>(service.SessionManager.GetSession(idA));
             var b = Assert.IsType<AttachedWorkbookBatch>(service.SessionManager.GetSession(idB));
             Assert.Same(a.Owner, b.Owner);
+            Assert.Equal(identity, a.Owner.ProcessIdentity);
             RequireSuccess(await service.ProcessAsync(new ServiceRequest
             {
                 Command = "powerquery.create",
@@ -1571,7 +1573,19 @@ public sealed partial class ServiceWorkbookLifecycleTests
             Assert.True(SpinWait.SpinUntil(
                 () => ((IExcelBatchTeardownState)owned).TryConfirmOwnedProcessTeardown(),
                 TimeSpan.FromSeconds(5)));
-            await CloseSessionAsync(service, ownedId, save: false);
+            // Observing a clean exit releases the lease but cannot confirm the earlier failed close.
+            var retry = await service.ProcessAsync(new ServiceRequest
+            {
+                Command = "session.close",
+                SessionId = ownedId,
+                Args = """{"save":false}"""
+            });
+            Assert.False(retry.Success);
+            Assert.Equal("SessionUnavailable", retry.ErrorCategory);
+            using var state = JsonDocument.Parse(retry.PartialState!);
+            Assert.Equal("unknown", state.RootElement.GetProperty("outcome").GetString());
+            Assert.True(state.RootElement.GetProperty("reconciledFailedClose").GetBoolean());
+            Assert.Null(service.SessionManager.GetSessionForDiagnostics(ownedId));
             sessions.TryRemove(ownedId, out _);
             Assert.Equal(!retainOtherConnection, await CanOtherHostAcquireReviewLeaseAsync(identity));
             otherLease?.Dispose();

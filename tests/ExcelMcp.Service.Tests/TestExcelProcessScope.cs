@@ -12,8 +12,29 @@ internal sealed class TestExcelProcessScope : IDisposable
     private static readonly TimeSpan ExitWait = TimeSpan.FromSeconds(15);
     private readonly ConcurrentDictionary<ExcelProcessIdentity, byte> _identities = new();
 
-    internal TestExcelProcessScope() =>
+    private readonly bool _isolateDiscovery;
+
+    internal TestExcelProcessScope(bool isolateDiscovery = false)
+    {
         SessionManager.ExcelProcessIdentityTracked += OnTracked;
+        // A nested observer must see the outer fixture. The outer scope also tracks
+        // launches in nested scopes and remains responsible for the discovery hook.
+        _isolateDiscovery = isolateDiscovery && RunningExcelWindows.FindHookForTests is null;
+        if (_isolateDiscovery)
+        {
+            RunningExcelWindows.FindHookForTests = FindFixtureWindows;
+        }
+    }
+
+    private RunningExcelWindows.Discovery FindFixtureWindows()
+    {
+        // Re-enumerate on each call so opens, closes and Save As remain observable.
+        var snapshot = RunningExcelWindows.FindNative();
+        return new(
+            snapshot.Windows.Where(window => _identities.ContainsKey(window.Process)).ToArray(),
+            snapshot.Errors.Where(error => error.ProcessId is null ||
+                _identities.Keys.Any(identity => identity.ProcessId == error.ProcessId)).ToArray());
+    }
 
     internal Exception? FindLeftovers() => FindLeftovers(_identities.Keys.ToArray());
 
@@ -34,8 +55,12 @@ internal sealed class TestExcelProcessScope : IDisposable
                 $"Excel is still running after shutdown: [{string.Join(", ", remaining)}]. Tests do not stop it.");
     }
 
-    public void Dispose() =>
+    public void Dispose()
+    {
+        if (_isolateDiscovery)
+            RunningExcelWindows.FindHookForTests = null;
         SessionManager.ExcelProcessIdentityTracked -= OnTracked;
+    }
 
     private void OnTracked(ExcelProcessIdentity identity) => _identities.TryAdd(identity, 0);
 }

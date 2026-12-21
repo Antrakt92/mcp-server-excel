@@ -29,8 +29,9 @@ public static partial class WorkbookPackageComparison
         string path = NormalizePackagePath(filePath);
         using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
         var inventory = ReadInventory(file, Path.GetExtension(path), cancellationToken, includeStructure: true, includeVbaProject: false);
+        // As in cell comparison, skipping alternate tabs would invalidate coverage and localSheetId positions.
         var snapshot = WorkbookPackageStructure.ReadSnapshot(
-            inventory.Metadata, inventory.Hashes.Keys, inventory.CodeNames, cancellationToken);
+            inventory.Metadata, inventory.Hashes.Keys, inventory.CodeNames, cancellationToken, requireExplicitTabs: true);
         var book = WorkbookPackageStructure.ReadXml(inventory.Metadata, snapshot.WorkbookPart, "workbook", cancellationToken);
         XNamespace ns = book.Name.Namespace;
         var tabs = book.Element(ns + "sheets")!.Elements(ns + "sheet").ToArray();

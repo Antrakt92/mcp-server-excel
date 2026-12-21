@@ -13,6 +13,19 @@ namespace Sbroenne.ExcelMcp.McpServer.Tests.Integration.Tools;
 public sealed class WorkbookCopyPackageProtocolTests(RecordingProgramTransportFixture fixture)
 {
     [Fact]
+    public async Task WorkbookDescription_DistinguishesAuditPdfFromWholeWorkbookExport()
+    {
+        var tools = await fixture.ListToolsAsync();
+        var workbook = Assert.Single(tools, tool => tool.Name == "workbook");
+        foreach (var term in new[] { "PDF", "export-print-areas", "export-fixed-format", "read-only", "macros disabled" })
+            Assert.Contains(term, workbook.Description, StringComparison.Ordinal);
+
+        var properties = workbook.JsonSchema.GetProperty("properties");
+        foreach (var field in new[] { "sheet_name", "target_path", "format_type", "area_indices" })
+            Assert.True(properties.TryGetProperty(field, out _), field);
+    }
+
+    [Fact]
     public async Task SaveCopyAs_ForwardsPackageCheckAndRetainsRefusalDetails()
     {
         var response = new ServiceResponse

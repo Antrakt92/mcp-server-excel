@@ -1,3 +1,4 @@
+using Sbroenne.ExcelMcp.ComInterop.Session;
 using Xunit;
 
 namespace Sbroenne.ExcelMcp.Service.Tests;
@@ -6,6 +7,41 @@ namespace Sbroenne.ExcelMcp.Service.Tests;
 [Trait("RequiresExcel", "false")]
 public sealed class PersistentServiceCleanupFailureTests
 {
+    [Theory]
+    [InlineData("session.create", "session.create", nameof(SessionRetainedException), "owned", "owned")]
+    [InlineData("session.open", "session.open", nameof(SessionRetainedException), "owned", "owned")]
+    [InlineData("session.create", "session.open", nameof(SessionRetainedException), "other", null)]
+    [InlineData("session.open", "session.open", nameof(SessionStartupPendingException), "pending", null)]
+    [InlineData("session.create", "session.create", nameof(SessionRetainedException), " ", null)]
+    [InlineData("session.create", "session.create", nameof(SessionRetainedException), null, null)]
+    public void StartupFailure_RetainsOnlyMatchingCleanupIdAndPreservesBothErrors(
+        string command, string responseCommand, string exceptionType, string? id, string? expectedId)
+    {
+        using var manager = new SessionManager();
+        var response = new ServiceResponse
+        {
+            Success = false,
+            Command = responseCommand,
+            SessionId = id,
+            ExceptionType = exceptionType,
+            ErrorMessage = "Startup failed",
+            InnerError = "Close failed",
+            HResult = "0x800706BE"
+        };
+
+        var error = PersistentServiceWorkbookFixture.CreateStartupException(command, response, manager, out var cleanupId);
+
+        Assert.Equal(expectedId, cleanupId);
+        Assert.Contains("Startup failed", error.Message);
+        Assert.Contains("Close failed", error.Message);
+        if (expectedId is not null)
+        {
+            Assert.Contains(expectedId, error.Message);
+            Assert.Contains("0x800706BE", error.Message);
+            Assert.Contains("process=unknown", error.Message);
+        }
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

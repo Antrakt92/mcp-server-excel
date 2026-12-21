@@ -302,7 +302,16 @@ public sealed partial class ServiceWorkbookLifecycleTests
             Assert.True(service.SessionManager.GetOperationStatus(retained)!.WaitExpired);
             Assert.NotNull(temporary);
             using (var excel = Process.GetProcessById(temporary.ExcelProcessId!.Value))
-                Assert.NotEqual(IntPtr.Zero, excel.MainWindowHandle);
+            {
+                var identity = Assert.IsType<ExcelProcessIdentity>(temporary.ProcessIdentity);
+                Assert.Equal(identity.StartedAtUtcFileTime, excel.StartTime.ToUniversalTime().ToFileTimeUtc());
+                // Reveal posts ShowWindowAsync. The window may still be hidden when the wait expires.
+                Assert.True(SpinWait.SpinUntil(() =>
+                {
+                    excel.Refresh();
+                    return !excel.HasExited && excel.MainWindowHandle != IntPtr.Zero;
+                }, TimeSpan.FromSeconds(3)), $"Excel window did not appear for {identity}.");
+            }
             var record = Assert.Single(new WorkerRegistry().Read(), record => record.PipeName == registration.PipeName);
             Assert.Equal(temporary.ProcessIdentity, record.Excel);
             Assert.False(running.IsCompleted);

@@ -1186,7 +1186,7 @@ public sealed partial class ServiceWorkbookLifecycleTests
             $"ServiceWorkbookLifecycleTests_{Guid.NewGuid():N}");
         Directory.CreateDirectory(directory);
         var sessions = new ConcurrentDictionary<string, byte>();
-        using var excelProcesses = new TestExcelProcessScope();
+        using var excelProcesses = new TestExcelProcessScope(isolateDiscovery: true);
         var service = new ExcelMcpService();
         Exception? failure = null;
 
