@@ -500,7 +500,7 @@ public sealed class InProcessCliCommandTests
         using var output = new StringWriter();
         int exit = await Program.RunAsync(
             ["--quiet", "session", "audit-print", "--file-path", @"C:\saved.xlsm",
-                "--sheet-name", "Sales West", "--range-address", "A1:B4"],
+                "--sheet-name", "Sales West", "--range-address", "A1:B4", "--summary-only"],
             CreateRuntime(factory, output, new StringWriter()));
 
         Assert.Equal(0, exit);
@@ -511,6 +511,7 @@ public sealed class InProcessCliCommandTests
         Assert.Equal(@"C:\saved.xlsm", args.RootElement.GetProperty("filePath").GetString());
         Assert.Equal("Sales West", args.RootElement.GetProperty("sheetName").GetString());
         Assert.Equal("A1:B4", args.RootElement.GetProperty("rangeAddress").GetString());
+        Assert.True(args.RootElement.GetProperty("summaryOnly").GetBoolean());
         using var result = JsonDocument.Parse(output.ToString());
         Assert.False(result.RootElement.GetProperty("data").GetProperty("complete").GetBoolean());
     }

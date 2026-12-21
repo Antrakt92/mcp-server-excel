@@ -116,6 +116,7 @@ public static partial class ExcelFileTool
     /// <param name="file_path">Required for test (full Windows path or URL) and audit-print (absolute Windows path to a saved XLSX/XLSM). Batch args key: filePath.</param>
     /// <param name="sheet_name">Worksheet for audit-print. Omit to inspect visible worksheets. Batch args key: sheetName.</param>
     /// <param name="range_address">A1 range for audit-print instead of the saved print area. Requires sheet_name. Batch args key: rangeAddress.</param>
+    /// <param name="summary_only">Return audit-print sheet counts and diagnostics without individual cell details. Batch args key: summaryOnly.</param>
     /// <param name="timeout_seconds">Timeout for test, in seconds (10-3600). Batch args key: timeoutSeconds.</param>
     /// <param name="workbook_session_id">Session for notices, operation-result, or process-diagnostics. Attach a discovered Protected View workbook before inspecting notices. Batch entry key: sessionId (outside args).</param>
     /// <param name="operation_id">UUID supplied with the tracked command. Required for operation-result. Batch args key: operationId.</param>
@@ -151,6 +152,7 @@ public static partial class ExcelFileTool
         [McpActionParameter("compare-packages"), DefaultValue(false)] bool include_cell_changes = false,
         [McpActionParameter("audit-print"), DefaultValue(null)] string? sheet_name = null,
         [McpActionParameter("audit-print"), DefaultValue(null)] string? range_address = null,
+        [McpActionParameter("audit-print"), DefaultValue(false)] bool summary_only = false,
         CancellationToken cancellationToken = default) =>
         action switch
         {
@@ -166,7 +168,7 @@ public static partial class ExcelFileTool
                     }, cancellationToken), cancellationToken),
             FileReadAction.AuditPrint => ExcelToolsBase.ExecuteToolActionAsync("file_read", "audit-print",
                 () => ExcelToolsBase.ForwardToServiceAsync(bridge, ExcelController.PrintAuditCommand, null,
-                    new { filePath = file_path, sheetName = sheet_name, rangeAddress = range_address },
+                    new { filePath = file_path, sheetName = sheet_name, rangeAddress = range_address, summaryOnly = summary_only },
                     cancellationToken), cancellationToken),
             FileReadAction.ComparePackages => ExcelToolsBase.ExecuteToolActionAsync("file_read", "compare-packages",
                 () => ExcelToolsBase.ForwardToServiceAsync(bridge, ExcelController.PackageComparisonCommand, null,

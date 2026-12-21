@@ -215,7 +215,7 @@ internal sealed partial class ExcelController : IDisposable
             var audit = ServiceRegistry.DeserializeArgs<PrintAuditArguments>(request.Args);
             string filePath = FilePathValidation.NormalizeAbsoluteWindowsPath(audit.FilePath ?? "");
             var result = WorkbookPackageComparison.AuditPrint(
-                filePath, audit.SheetName, audit.RangeAddress, request.CallerCancellation);
+                filePath, audit.SheetName, audit.RangeAddress, request.CallerCancellation, audit.SummaryOnly);
             return JsonSerializer.Serialize(result, ServiceProtocol.JsonOptions);
         }
 
@@ -233,6 +233,7 @@ internal sealed partial class ExcelController : IDisposable
         public string? FilePath { get; init; }
         public string? SheetName { get; init; }
         public string? RangeAddress { get; init; }
+        public bool SummaryOnly { get; init; }
     }
 
     private sealed class PackageComparisonArguments

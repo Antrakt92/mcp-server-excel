@@ -502,6 +502,7 @@ public sealed class ExcelMcpService : IDisposable
         ["filePath"] = "absolute path to the workbook",
         ["sheetName"] = "saved worksheet name",
         ["rangeAddress"] = "A1 range on the selected worksheet; requires sheetName",
+        ["summaryOnly"] = "return sheet counts and diagnostics without individual cell details",
         ["show"] = "true to show the Excel window",
         ["readOnly"] = "true for a persistent audit session that rejects workbook mutations and saving",
         ["timeoutSeconds"] = "whole seconds from 10 through 3600 (default 120)",
@@ -529,7 +530,7 @@ public sealed class ExcelMcpService : IDisposable
             "operation-result" => ["operationId"],
             "process-diagnostics" => ["includeCrashEvent", "includeWindows"],
             "compare-packages" => ["beforePath", "afterPath", "allowedParts", "includeStructure", "includeVbaProject", "includeCellChanges"],
-            "audit-print" => ["filePath", "sheetName", "rangeAddress"],
+            "audit-print" => ["filePath", "sheetName", "rangeAddress", "summaryOnly"],
             _ => []
         };
         var unknownParameters = ServiceRegistry.GetJsonPropertyNames(argsJson, includeNullValues: true)

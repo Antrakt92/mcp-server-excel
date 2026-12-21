@@ -590,7 +590,29 @@ In MCP use `file_read` with `action: "audit-print"`, `file_path` and optional
 print area with an A1 rectangle, supply both the sheet and `range_address`
 (CLI `--range-address A1:H50`).
 
-Check `complete` and each sheet's `scope` first. A missing or unsupported print
+Use `--summary-only` (MCP `summary_only: true`, batch `summaryOnly: true`) to scan
+the same scope with empty `cells` arrays. Intentional omission does not set
+`truncated`. Omit the option for the original detail mode.
+
+Read these fields at both workbook and sheet level.
+
+- `scanComplete` indicates coverage of the selected cells and their visibility.
+  Unresolved formula references and the detail limit do not reduce coverage.
+- `printAreaStatus` is `visibleErrors` if a visible saved error was found,
+  `unknown` if coverage is incomplete or a visible formula lacks a cached result,
+  otherwise `noVisibleErrors`. Hidden and outside errors have separate counts.
+  The workbook uses the same priority across sheets.
+- `complete` retains the diagnostic completeness check for the requested mode.
+  A visible error can be fully reported. Conversely, an unresolved reference
+  can leave the scan complete but the diagnostics incomplete.
+- `reasonCodes` lists distinct causes of incomplete diagnostics. Scope and
+  coverage codes are `noVisibleWorksheets`, `hiddenSheet`, `noPrintArea`,
+  `unsupportedPrintArea`, `defaultHiddenRows`, `alternateMarkup`,
+  `missingCellAddress` and `missingSheetData`. Further codes are
+  `unresolvedReference`, `sharedGroupLimit`, `missingErrorCache` and
+  `detailsTruncated`. The latter means the detail limit was reached.
+
+Check each sheet's `scope`. A missing or unsupported print
 area cannot certify a clean report. Saved areas must use absolute A1 references. Inspect `visibleErrors`, `hiddenErrors`
 and `outsideErrors` separately. `missingCaches` counts formulas without a
 stored result. A stored result can be stale. This command never recalculates
