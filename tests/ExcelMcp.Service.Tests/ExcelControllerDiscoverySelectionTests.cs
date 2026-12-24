@@ -11,6 +11,32 @@ namespace Sbroenne.ExcelMcp.Service.Tests;
 public sealed partial class ExcelControllerTests
 {
     [Fact(Timeout = 15000)]
+    public Task Controller_InventoryIdentifiesOneControllerAcrossListAndIncompleteDiscovery() =>
+        WithDiscoveryWorkerAsync(retained: true, async (controller, worker) =>
+        {
+            static async Task<Guid> ReadIdAsync(ExcelController source)
+            {
+                var response = await source.ProcessAsync(new ServiceRequest { Command = "session.list" });
+                Assert.True(response.Success, response.ErrorMessage);
+                using var result = JsonDocument.Parse(response.Result!);
+                return result.RootElement.GetProperty("controllerId").GetGuid();
+            }
+
+            var id = await ReadIdAsync(controller);
+            Assert.NotEqual(Guid.Empty, id);
+            var discovery = await ReadDiscoveryAsync(controller);
+            Assert.Equal(id, discovery.GetProperty("controllerId").GetGuid());
+            worker.Complete = false;
+            var partial = await ReadDiscoveryAsync(controller);
+            Assert.False(partial.GetProperty("complete").GetBoolean());
+            Assert.Equal(id, partial.GetProperty("controllerId").GetGuid());
+            Assert.Equal(id, await ReadIdAsync(controller));
+
+            using var other = new ExcelController(launcher: Launcher);
+            Assert.NotEqual(id, await ReadIdAsync(other));
+        });
+
+    [Fact(Timeout = 15000)]
     public Task Controller_DiscoveryExposesRetainedSessionOnlyAfterAttaching() =>
         WithDiscoveryWorkerAsync(retained: true, async (controller, worker) =>
         {

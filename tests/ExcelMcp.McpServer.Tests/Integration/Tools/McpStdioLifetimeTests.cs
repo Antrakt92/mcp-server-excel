@@ -27,6 +27,7 @@ public sealed class McpStdioLifetimeTests(ITestOutputHelper output)
         await RunServerAsync(useDotnet, "idle", async (server, measurements) =>
         {
             await InitializeAsync(server.StandardInput, server.StandardOutput);
+            var controllerId = await ReadEmptyListAsync(server, 3);
             measurements.Phase = "warmup";
             await Task.Delay(TimeSpan.FromSeconds(30));
             measurements.Phase = "idle";
@@ -43,6 +44,7 @@ public sealed class McpStdioLifetimeTests(ITestOutputHelper output)
             using var pong = await ReadResponseAsync(server.StandardOutput, 2);
             Assert.Equal(JsonValueKind.Object, pong.RootElement.GetProperty("result").ValueKind);
             Assert.Empty(pong.RootElement.GetProperty("result").EnumerateObject());
+            Assert.Equal(controllerId, await ReadEmptyListAsync(server, 4));
             measurements.Phase = "disconnect";
             server.StandardInput.Close();
             await AssertCleanExitAsync(server);
@@ -314,6 +316,25 @@ public sealed class McpStdioLifetimeTests(ITestOutputHelper output)
             candidate.Dispose();
             throw;
         }
+    }
+
+    private static async Task<Guid> ReadEmptyListAsync(Process server, int id)
+    {
+        await server.StandardInput.WriteLineAsync(JsonSerializer.Serialize(new
+        {
+            jsonrpc = "2.0",
+            id,
+            method = "tools/call",
+            @params = new { name = "file_read", arguments = new { action = "list" } }
+        }));
+        using var response = await ReadResponseAsync(server.StandardOutput, id);
+        var result = response.RootElement.GetProperty("result");
+        Assert.False(result.TryGetProperty("isError", out var error) && error.GetBoolean());
+        var list = result.GetProperty("structuredContent");
+        Assert.True(list.GetProperty("success").GetBoolean());
+        Assert.Empty(list.GetProperty("sessions").EnumerateArray());
+        Assert.Equal(0, list.GetProperty("count").GetInt32());
+        return list.GetProperty("controllerId").GetGuid();
     }
 
     private static async Task InitializeAsync(StreamWriter input, StreamReader outputStream)

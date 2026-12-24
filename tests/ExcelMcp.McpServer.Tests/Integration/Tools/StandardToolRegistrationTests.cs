@@ -30,6 +30,8 @@ public sealed class StandardToolRegistrationTests(ITestOutputHelper output)
         Assert.Contains("continue after errors by default; set stop_on_error:true for dependent steps", Client.ServerInstructions, StringComparison.Ordinal);
         Assert.Contains("reported unknown completion always stop a batch", Client.ServerInstructions, StringComparison.Ordinal);
         Assert.Contains("Outside a batch, await each dependent call", Client.ServerInstructions, StringComparison.Ordinal);
+        Assert.Contains("controllerId", Client.ServerInstructions, StringComparison.Ordinal);
+        Assert.Contains("controllerId", Assert.Single(tools, t => t.Name == "file_read").Description, StringComparison.Ordinal);
         Assert.All(tools, tool => Assert.False(string.IsNullOrWhiteSpace(tool.Description)));
         Assert.Null(Client.ServerCapabilities.Prompts);
         Assert.Null(Client.ServerCapabilities.Resources);

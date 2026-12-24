@@ -144,6 +144,7 @@ public sealed partial class ExcelControllerTests
         };
         var workers = Assert.IsType<ConcurrentDictionary<string, ExcelWorkerClient>>(
             typeof(ExcelController).GetField("_workers", NativeObservationHidden)!.GetValue(controller));
+        using var baseline = NativeObservationSessionList(controller);
         if (partial)
             Assert.True(workers.TryAdd(registration.PipeName, worker));
         try
@@ -154,6 +155,7 @@ public sealed partial class ExcelControllerTests
                 Assert.Equal("ServiceUnavailable", response.ErrorCategory);
             using var document = JsonDocument.Parse(partial ? response.PartialState! : response.Result!);
             var root = document.RootElement;
+            Assert.Equal(baseline.RootElement.GetProperty("controllerId").GetGuid(), root.GetProperty("controllerId").GetGuid());
             Assert.Equal(!partial, root.GetProperty(partial ? "complete" : "success").GetBoolean());
             Assert.Empty(root.GetProperty("sessions").EnumerateArray());
             Assert.Equal(0, root.GetProperty("count").GetInt32());

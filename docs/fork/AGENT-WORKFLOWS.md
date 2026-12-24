@@ -54,6 +54,12 @@ Available in portable fork releases from 3.5.0.
 
 ## Interrupted work
 
+After a long pause or chat handoff, check the existing connection with
+MCP `file_read` action `list`. Compare `controllerId` when available. A closed
+transport gives no session result. Reconnect before checking again. If the
+controller changed, use [connection recovery](RECOVERY.md#when-an-mcp-connection-closes)
+before using an old session or repeating work.
+
 Cancellation and timeout stop the caller's wait. Inspect the selected session's
 pending operation and late outcome before issuing another request. Do not retry
 a mutation merely because its response was interrupted. Recovery and attachment

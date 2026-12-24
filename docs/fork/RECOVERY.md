@@ -11,7 +11,7 @@ Extract into a new version-specific directory. Do not overwrite a running execut
 ## Switch versions
 
 1. Inspect active work and the intended Excel windows. Decide whether to save changes explicitly; shutdown is not permission to save or discard them.
-2. Stop the relevant MCP connection using its client, or use the CLI's documented service controls. Do not kill all Excel or MCP processes.
+2. Check for other clients before retiring an old host. Even an empty session list can belong to a connected chat. Finish or hand over its work, then disconnect through that client. CLI service controls affect a separate controller.
 3. Point the client configuration or command to the new extracted executable. Restart or reconnect that connection.
 4. Check the new executable's version/help and MCP initialization through the intended client. A changed path or hash alone does not prove the client activated the new process.
 5. Discover/list the intended workbook and inspect its state before continuing. Avoid opening another copy of a workbook already available to attach.
@@ -63,6 +63,14 @@ with the configured server. Verify that `file_read list` answers on the new
 connection. A successful response confirms that connection, and its session
 list describes only the current controller.
 
+Compare `controllerId` from `list` or `discover` with the last result from the
+same client. It identifies one controller lifetime. A change means the old
+session list and operation history belong to a different controller. If
+either ID is absent, continuity is unknown. A matching ID alone cannot
+confirm ownership, completion or a saved workbook. Never use it as a
+session ID. An empty list in another chat or CLI says nothing about the
+outcome of a previous command.
+
 If the server exits before initialization, check its exit code and stderr in
 the MCP client. The server reports a short failure marker on stderr when it
 can, without putting configuration values in the marker. To record ordinary
@@ -94,6 +102,23 @@ request. A fresh MCP connection or the CLI cannot recover a receipt from a
 different controller. If the original receipt is unavailable, inspect the
 book's current state and any pending work before retrying a write, save,
 or macro. Follow the recovery checks below while the operation is uncertain.
+
+### Isolate a suspected idle disconnect
+
+From the repository root on Windows with Python 3.11 or later, pass a verified
+MCP executable as `$mcpExe` to the protocol smoke test. For an 80-minute idle check, run
+
+```powershell
+$env:EXCELMCP_STDIO_DIAGNOSTICS = '1'
+python -B scripts/tests/fork_protocol_smoke.py --exe $mcpExe --idle-seconds 4800
+```
+
+The test uses disposable hosts. It checks a real `file_read list` after idle
+on the same connection, then initializes another host and checks its list.
+`controllerContinuity` is `unavailable` on older builds without IDs. Check the
+case phase, exception type and optional `cleanup.stdioStopReason` on failure.
+A successful test cannot establish whether a specific chat retained its pipe
+during a context change. The test does not discover or open desktop workbooks.
 
 ## When a CLI subprocess returns no JSON
 

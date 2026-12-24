@@ -212,7 +212,7 @@ internal sealed class Program
             {
                 branch.SetDescription("Session management. Use discover to find an already-open workbook, then attach --workbook-id without reopening it. WORKFLOW: open or attach -> use sessionId -> close (--save to persist). Use --show for IRM/auth prompts.");
                 branch.AddCommand<SessionDiscoverCommand>("discover")
-                    .WithDescription("Find already-open workbooks without reopening them. Results include saved state and AutoSave setting.");
+                    .WithDescription("Find already-open workbooks without reopening them. Results include controllerId, saved state and AutoSave setting.");
                 branch.AddCommand<SessionAttachCommand>("attach")
                     .WithDescription("Attach to a workbook returned by session discover. Does not reopen the workbook; existing AutoSave remains unchanged.");
                 branch.AddCommand<SessionCreateCommand>("create")
@@ -232,7 +232,7 @@ internal sealed class Program
                 branch.AddCommand<SessionSaveCommand>("save")
                     .WithDescription("Save the current workbook without closing its session. Excel must be ready.");
                 branch.AddCommand<SessionListCommand>("list")
-                    .WithDescription("List sessions with canClose, closeReadiness, blocker details and recentCloseAttempts. A pending operation is not a completed or failed operation. activeOperations:0 does not prove Excel has finished. After a timeout, check the operation's outcome and inspect the workbook before repeating a change. Confirmed blocking dialogs automatically reveal Excel and include readable dialog text in blockingMessage; partial or unavailable reads are reported. Ask the user to respond in Excel. Dialog types are not identified and input values are not read.");
+                    .WithDescription("List sessions with canClose, closeReadiness, blocker details and recentCloseAttempts. A running daemon returns controllerId. If it changes, rediscover the workbook and check its state before continuing. A pending operation is not a completed or failed operation. activeOperations:0 does not prove Excel has finished. After a timeout, check the operation's outcome and inspect the workbook before repeating a change. Confirmed blocking dialogs automatically reveal Excel and include readable dialog text in blockingMessage; partial or unavailable reads are reported. Ask the user to respond in Excel. Dialog types are not identified and input values are not read.");
                 branch.AddCommand<SessionProcessDiagnosticsCommand>("process-diagnostics")
                     .WithDescription("Inspect resources or recorded process exit for a workbook session");
                 branch.AddCommand<SessionOperationResultCommand>("operation-result")

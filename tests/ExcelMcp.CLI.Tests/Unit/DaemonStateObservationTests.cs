@@ -45,6 +45,24 @@ public sealed class DaemonStateObservationTests
     }
 
     [Fact]
+    public async Task ObservedControl_PartialSessionListIsNotReplacedByANewDaemon()
+    {
+        var observations = 0;
+        var sends = 0;
+        var failure = new ServiceResponse
+        {
+            ErrorCategory = "ServiceUnavailable",
+            PartialState = """{"complete":false,"controllerId":"prior","sessions":[]}"""
+        };
+        var response = await DaemonConnectionPolicy.SendObservedControlRequestAsync(
+            "session.list", DaemonConnectionPolicy.ControlTimeout,
+            () => new DaemonConnectionPolicy.DaemonObservation(observations++ != 0, false),
+            (_, _) => Task.FromResult(++sends == 1 ? failure : new ServiceResponse { Success = true }));
+        Assert.Same(failure, response);
+        Assert.Equal(1, sends);
+    }
+
+    [Fact]
     public async Task IsDaemonMutexHeld_LegacyDaemonMutexIsHeld_ReturnsTrue()
     {
         var pipeName = $"legacy-daemon-{Guid.NewGuid():N}";
