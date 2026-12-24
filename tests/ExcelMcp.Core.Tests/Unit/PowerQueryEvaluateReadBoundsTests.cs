@@ -102,7 +102,7 @@ public sealed class PowerQueryEvaluateReadBoundsTests
             _ => throw new NotSupportedException(method.Name)
         });
 
-        var commands = new PowerQueryCommands(new DataModelCommands());
+        var commands = new PowerQueryCommands();
         var code = "let Source = #table({\"Value\"}, {{1}}) in Source // " + new string('x', extraSourceLength);
         if (limit is null)
         {

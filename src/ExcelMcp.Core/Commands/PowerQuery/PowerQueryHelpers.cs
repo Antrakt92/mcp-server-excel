@@ -130,33 +130,6 @@ public static class PowerQueryHelpers
     }
 
     /// <summary>
-    /// Replaces the exact Location property of a mashup connection string.
-    /// </summary>
-    public static bool TryReplaceMashupLocation(
-        string connectionString,
-        string expectedLocation,
-        string newLocation,
-        out string updatedConnectionString)
-    {
-        var parsed = ParseConnectionProperties(connectionString);
-        if (!parsed.TryGetValue("Provider", out var provider) ||
-            !string.Equals(provider.Value, MashupProvider, StringComparison.OrdinalIgnoreCase) ||
-            !parsed.TryGetValue("Location", out var location) ||
-            !string.Equals(location.Value, expectedLocation, StringComparison.OrdinalIgnoreCase))
-        {
-            updatedConnectionString = connectionString;
-            return false;
-        }
-
-        var encodedLocation = EncodePropertyValue(newLocation);
-        updatedConnectionString =
-            connectionString[..location.ValueStart] +
-            encodedLocation +
-            connectionString[location.ValueEnd..];
-        return true;
-    }
-
-    /// <summary>
     /// Removes QueryTables owned by the exact workbook connection.
     /// </summary>
     public static void RemoveQueryTables(
@@ -211,27 +184,6 @@ public static class PowerQueryHelpers
         finally
         {
             ComUtilities.Release(ref worksheets);
-        }
-    }
-
-    /// <summary>
-    /// Compatibility overload that resolves an exact workbook connection name.
-    /// </summary>
-    public static void RemoveQueryTables(object workbook, string connectionName)
-    {
-        var typedWorkbook = (Excel.Workbook)workbook;
-        Excel.WorkbookConnection? connection = null;
-        try
-        {
-            connection = FindConnectionByExactName(typedWorkbook, connectionName);
-            if (connection != null)
-            {
-                RemoveQueryTables(typedWorkbook, connection);
-            }
-        }
-        finally
-        {
-            ComUtilities.Release(ref connection);
         }
     }
 
@@ -399,24 +351,8 @@ public static class PowerQueryHelpers
             return false;
         }
 
-        var properties = ParseConnectionProperties(connectionString);
-        if (!properties.TryGetValue("Provider", out var provider) ||
-            !string.Equals(provider.Value, MashupProvider, StringComparison.OrdinalIgnoreCase))
-        {
-            identity = default;
-            return false;
-        }
-
-        properties.TryGetValue("Location", out var location);
-        identity = new MashupIdentity(location.Value ?? string.Empty);
-        return true;
-    }
-
-    private static Dictionary<string, ConnectionProperty> ParseConnectionProperties(
-        string connectionString)
-    {
-        var properties = new Dictionary<string, ConnectionProperty>(
-            StringComparer.OrdinalIgnoreCase);
+        string? provider = null;
+        string? location = null;
         var segmentStart = 0;
         var quote = '\0';
         var seenEquals = false;
@@ -471,85 +407,55 @@ public static class PowerQueryHelpers
                 continue;
             }
 
-            AddConnectionProperty(connectionString, segmentStart, index, properties);
+            // Only Provider and Location determine ownership. Other properties can contain
+            // quoted semicolons and must still participate in the segment scan.
+            var segment = connectionString.AsSpan(segmentStart, index - segmentStart);
+            int separator = segment.IndexOf('=');
+            if (separator > 0)
+            {
+                var key = segment[..separator].Trim();
+                if (key.Equals("Provider", StringComparison.OrdinalIgnoreCase))
+                    provider = DecodePropertyValue(segment[(separator + 1)..]);
+                else if (key.Equals("Location", StringComparison.OrdinalIgnoreCase))
+                    location = DecodePropertyValue(segment[(separator + 1)..]);
+            }
+
             segmentStart = index + 1;
             seenEquals = false;
             valueStarted = false;
         }
 
-        return properties;
+        if (!string.Equals(provider, MashupProvider, StringComparison.OrdinalIgnoreCase))
+        {
+            identity = default;
+            return false;
+        }
+
+        identity = new MashupIdentity(location ?? string.Empty);
+        return true;
     }
 
-    private static void AddConnectionProperty(
-        string connectionString,
-        int segmentStart,
-        int segmentEnd,
-        IDictionary<string, ConnectionProperty> properties)
+    private static string DecodePropertyValue(ReadOnlySpan<char> rawValue)
     {
-        var equalsIndex = connectionString.IndexOf('=', segmentStart, segmentEnd - segmentStart);
-        if (equalsIndex < 0)
-        {
-            return;
-        }
+        rawValue = rawValue.TrimStart();
+        while (!rawValue.IsEmpty && (char.IsWhiteSpace(rawValue[^1]) || rawValue[^1] == '\0'))
+            rawValue = rawValue[..^1];
 
-        var key = connectionString[segmentStart..equalsIndex].Trim();
-        if (key.Length == 0)
-        {
-            return;
-        }
-
-        var valueStart = equalsIndex + 1;
-        while (valueStart < segmentEnd && char.IsWhiteSpace(connectionString[valueStart]))
-        {
-            valueStart++;
-        }
-
-        var valueEnd = segmentEnd;
-        while (valueEnd > valueStart &&
-            (char.IsWhiteSpace(connectionString[valueEnd - 1]) ||
-             connectionString[valueEnd - 1] == '\0'))
-        {
-            valueEnd--;
-        }
-
-        var rawValue = connectionString[valueStart..valueEnd];
-        var value = DecodePropertyValue(rawValue);
-        properties[key] = new ConnectionProperty(value, valueStart, valueEnd);
-    }
-
-    private static string DecodePropertyValue(string rawValue)
-    {
         if (rawValue.Length >= 2 &&
             rawValue[0] == rawValue[^1] &&
             rawValue[0] is '"' or '\'')
         {
             var quote = rawValue[0];
-            return rawValue[1..^1].Replace(
+            return rawValue[1..^1].ToString().Replace(
                 new string(quote, 2),
                 quote.ToString(),
                 StringComparison.Ordinal);
         }
 
-        return rawValue;
-    }
-
-    private static string EncodePropertyValue(string value)
-    {
-        if (value.IndexOfAny([';', '"', '\'']) < 0 &&
-            value.Length == value.Trim().Length)
-        {
-            return value;
-        }
-
-        return $"\"{value.Replace("\"", "\"\"", StringComparison.Ordinal)}\"";
+        return rawValue.ToString();
     }
 
     private readonly record struct MashupIdentity(string Location);
-
-    private readonly record struct ConnectionProperty(
-        string? Value,
-        int ValueStart,
-        int ValueEnd);
 
     /// <summary>
     /// Options for creating QueryTable connections

@@ -39,7 +39,7 @@ public sealed class PowerQueryOrphanIdentityTests(
         var testFile = fixture.CreateTestFile();
         using var batch = ExcelSession.BeginBatch(testFile);
         var queryName = $"Valid_{Guid.NewGuid():N}"[..24];
-        var created = new PowerQueryCommands(new DataModelCommands()).Create(
+        var created = new PowerQueryCommands().Create(
             batch,
             queryName,
             "let Source = #table({\"Value\"}, {{1}}) in Source",

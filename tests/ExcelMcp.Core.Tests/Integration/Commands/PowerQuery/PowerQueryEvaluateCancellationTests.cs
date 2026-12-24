@@ -38,7 +38,7 @@ public sealed class PowerQueryEvaluateCancellationTests(
             """;
         var testFile = fixture.CreateTestFile();
         using var innerBatch = ExcelSession.BeginBatch(testFile);
-        var commands = new PowerQueryCommands(new DataModelCommands());
+        var commands = new PowerQueryCommands();
         var seeded = commands.Create(innerBatch, "RetainedQuery",
             "#table(type table [Value = number], {{17}, {29}})", PowerQueryLoadMode.LoadToTable);
         Assert.True(seeded.Success, seeded.ErrorMessage);
