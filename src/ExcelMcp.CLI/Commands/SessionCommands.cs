@@ -302,7 +302,8 @@ internal sealed class SessionListCommand : AsyncCommand
         }
 
         var failureState = connection.ResolveFailureState(pipeName, response);
-        if (failureState.Name == DaemonConnectionPolicy.StoppedState)
+        // A later stop cannot turn a partial inventory or lost reply into an empty success.
+        if (failureState.Name == DaemonConnectionPolicy.StoppedState && response.PartialState is null)
         {
             return ResultJson.Read(JsonSerializer.Serialize(new
             {

@@ -7,11 +7,13 @@ import json
 import os
 from pathlib import Path
 import queue
+import re
 import subprocess
 import sys
 import tempfile
 import threading
 import time
+from uuid import UUID
 
 
 def require(condition, message):
@@ -26,6 +28,7 @@ class Reader:
         self.stop_id = stop_id
         self.items = queue.Queue(maxsize=128)
         self.failure = None
+        self.stop_reason = None
         self.thread = threading.Thread(target=self.read, daemon=True)
         self.thread.start()
 
@@ -38,7 +41,13 @@ class Reader:
                     self.items.put_nowait(value)
                     if self.stop_id is not None and value.get("id") == self.stop_id:
                         return
-                # Stderr is drained but never copied into the public report.
+                else:
+                    # Only admit the server's fixed reason codes, never raw stderr.
+                    marker = re.fullmatch(
+                        r"ExcelMCP stdio stopped: reason=(stdin_eof|stdin_failure|stdout_failure|parent_exit|"
+                        r"canceled|host_failure|host_shutdown) exit=[01]", line.rstrip("\r\n"))
+                    if marker:
+                        self.stop_reason = marker[1]
         except BaseException as error:
             self.failure = error
 
@@ -47,11 +56,14 @@ class Reader:
         while time.monotonic() < deadline:
             if self.failure:
                 raise RuntimeError("Protocol reader failed") from self.failure
+            # A final response may already be buffered when the writer exits.
+            if not self.thread.is_alive() and self.items.empty():
+                raise EOFError("MCP stdout closed before the requested response")
             try:
                 item = self.items.get(timeout=min(0.1, max(0.01, deadline - time.monotonic())))
             except queue.Empty:
                 continue
-            if item.get("id") == request_id:
+            if type(item.get("id")) is type(request_id) and item["id"] == request_id:
                 require("error" not in item, "Unexpected JSON-RPC error")
                 return item["result"]
         raise TimeoutError("MCP response deadline expired")
@@ -101,6 +113,21 @@ def tool(process, reader, request_id, arguments, *, expected_error=False, timeou
     return structured
 
 
+def empty_list(process, reader, request_id):
+    sessions = tool(process, reader, request_id, {"action": "list"})
+    require(sessions.get("success") is True and sessions.get("sessions") == []
+            and type(sessions.get("count")) is int and sessions["count"] == 0,
+            "Expected a confirmed empty list on the isolated host")
+    # Older packages do not advertise controller identity.
+    if "controllerId" not in sessions:
+        return None
+    marker = sessions["controllerId"]
+    require(isinstance(marker, str), "Missing controller identity")
+    identity = UUID(marker)
+    require(identity.int != 0, "Empty controller identity")
+    return str(identity)
+
+
 def cleanup(process, readers, receipt=None):
     primary = sys.exception()
     receipt = receipt if receipt is not None else {}
@@ -133,6 +160,8 @@ def cleanup(process, readers, receipt=None):
                 record("join_owned_reader", RuntimeError("Owned pipe reader did not stop"))
             if reader.failure:
                 record("owned_reader", reader.failure)
+            if getattr(reader, "stop_reason", None):
+                receipt["stdioStopReason"] = reader.stop_reason
         except BaseException as error:
             record("join_owned_reader", error)
     for stream in (process.stdin, process.stdout, process.stderr):
@@ -197,9 +226,11 @@ def protocol_case(exe, idle_seconds, receipt=None):
     receipt = receipt if receipt is not None else {"case": "initialize-list-negative-parity-eof", "passed": False}
     process, out, err = start(exe)
     try:
+        receipt["phase"] = "initialize"
         count = initialize(process, out)
-        sessions = tool(process, out, 3, {"action": "list"})
-        require(sessions.get("success") is True and sessions.get("sessions") == [], "Fresh host sessions are not empty")
+        receipt["phase"] = "initial-list"
+        controller = empty_list(process, out, 3)
+        receipt["phase"] = "missing-file"
         with tempfile.TemporaryDirectory(prefix="excelmcp-negative-") as folder:
             # Missing files fail before the Service's temporary native workbook-open path.
             # The private worker permits 15s startup, plus snapshot and release waits.
@@ -207,13 +238,19 @@ def protocol_case(exe, idle_seconds, receipt=None):
                             expected_error=True, timeout_seconds=30)
             require(negative.get("success") is False and negative.get("exists") is False,
                     "Missing-file diagnostic unexpectedly succeeded")
+        receipt["phase"] = "idle"
         samples = [process_metrics(process)]
         if idle_seconds:
             deadline = time.monotonic() + idle_seconds
+            # Keep long runs bounded to about 480 process samples without sending keepalives.
+            interval = max(0.25, idle_seconds / 480)
             while time.monotonic() < deadline:
                 require(process.poll() is None, "Host exited during idle")
-                time.sleep(min(0.25, max(0, deadline - time.monotonic())))
+                time.sleep(min(interval, max(0, deadline - time.monotonic())))
                 samples.append(process_metrics(process))
+        receipt["phase"] = "post-idle-list"
+        require(empty_list(process, out, 5) == controller, "Controller identity changed on the same connection")
+        receipt.update(postIdleList=True, controllerId=controller, phase="stdin-eof")
         process.stdin.close()
         require(process.wait(timeout=8) == 0, "EOF shutdown returned a failure")
         receipt.update({"case": "initialize-list-negative-parity-eof", "passed": True, "toolCount": count, "idleSeconds": idle_seconds,
@@ -229,13 +266,17 @@ def protocol_case(exe, idle_seconds, receipt=None):
 
 def stdout_case(exe, receipt=None):
     receipt = receipt if receipt is not None else {"case": "broken-stdout-stdin-held-open", "passed": False}
-    process, out, err = start(exe, stop_id=2)
+    process, out, err = start(exe, stop_id=3)
     try:
+        receipt["phase"] = "fresh-initialize"
         initialize(process, out)
+        receipt["phase"] = "fresh-list"
+        receipt["controllerId"] = empty_list(process, out, 3)
+        receipt.update(freshList=True, phase="broken-stdout")
         out.thread.join(timeout=2)
         require(not out.thread.is_alive(), "Reader did not release stdout before close")
         process.stdout.close()
-        send(process, 3, "tools/list", {})
+        send(process, 4, "tools/list", {})
         # The stdin writer remains open throughout this exit check.
         code = process.wait(timeout=8)
         require(code == 0, "Broken-stdout shutdown returned a failure")
@@ -362,7 +403,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--exe", required=True, type=Path)
     parser.add_argument("--report", type=Path)
-    parser.add_argument("--idle-seconds", type=int, default=0, choices=range(61), metavar="0..60")
+    parser.add_argument("--idle-seconds", type=int, default=0, choices=range(7201), metavar="0..7200")
     args = parser.parse_args()
     require(sys.version_info >= (3, 11), "Python 3.11 or later is required")
     require(os.name == "nt", "This smoke requires Windows")
@@ -378,6 +419,15 @@ def main():
             report["cases"].append(case)
             try:
                 run(exe, *extra, receipt=case)
+                if run is stdout_case:
+                    previous = report["cases"][0]["controllerId"]
+                    current = case["controllerId"]
+                    if previous is None and current is None:
+                        report["controllerContinuity"] = "unavailable"
+                    else:
+                        require(previous and current and previous != current,
+                                "Expected a distinct controller after launching a new MCP host")
+                        report["controllerContinuity"] = "verified"
             except BaseException as error:
                 case["passed"] = False
                 case.setdefault("error", {"exception_type": type(error).__name__})

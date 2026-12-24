@@ -62,6 +62,8 @@ internal static class DaemonConnectionPolicy
         if (!string.Equals(command, "service.shutdown", StringComparison.OrdinalIgnoreCase)
             && observation.IsStopped
             && IsTransportFailure(response)
+            // A partial reply belongs to the original request, even if a new daemon is ready.
+            && response.PartialState is null
             && !observe().IsStopped)
         {
             var remaining = deadline.Remaining;

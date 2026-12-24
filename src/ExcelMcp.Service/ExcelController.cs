@@ -19,6 +19,8 @@ internal sealed partial class ExcelController : IDisposable
     private readonly WorkerRegistry _registry;
     private readonly Func<ExcelWorkerClient, Task> _initializeWorker;
     private readonly WorkerProcess _identity = WorkerProcess.Current;
+    // Public continuity marker only. Keep the worker authorization generation private.
+    private readonly Guid _controllerId = Guid.NewGuid();
     private readonly string _generation = Guid.NewGuid().ToString("N");
     private readonly DateTime _startTime = DateTime.UtcNow;
     private readonly ConcurrentDictionary<string, ExcelWorkerClient> _workers = new(StringComparer.Ordinal);
@@ -1096,13 +1098,13 @@ internal sealed partial class ExcelController : IDisposable
                 Success = false,
                 ErrorCategory = "ServiceUnavailable",
                 ErrorMessage = string.Join(Environment.NewLine, unavailableWorkers),
-                PartialState = JsonSerializer.Serialize(new { complete = false, sessions, count = sessions.Count, recentExcelExits, recentCloseAttempts },
+                PartialState = JsonSerializer.Serialize(new { complete = false, controllerId = _controllerId, sessions, count = sessions.Count, recentExcelExits, recentCloseAttempts },
                     ServiceProtocol.JsonOptions)
             };
         return new ServiceResponse
         {
             Success = true,
-            Result = JsonSerializer.Serialize(new { success = true, sessions, count = sessions.Count, recentExcelExits, recentCloseAttempts }, ServiceProtocol.JsonOptions)
+            Result = JsonSerializer.Serialize(new { success = true, controllerId = _controllerId, sessions, count = sessions.Count, recentExcelExits, recentCloseAttempts }, ServiceProtocol.JsonOptions)
         };
     }
 
@@ -1204,7 +1206,7 @@ internal sealed partial class ExcelController : IDisposable
             return new ServiceResponse
             {
                 Success = true,
-                Result = JsonSerializer.Serialize(new { success = true, workbooks, errors, complete = allWorkersComplete && errors.Count == 0 },
+                Result = JsonSerializer.Serialize(new { success = true, controllerId = _controllerId, workbooks, errors, complete = allWorkersComplete && errors.Count == 0 },
                     ServiceProtocol.JsonOptions)
             };
         }

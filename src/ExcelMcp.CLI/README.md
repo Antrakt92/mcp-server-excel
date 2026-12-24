@@ -202,7 +202,11 @@ error and leave the session open with any unsaved changes available for inspecti
 
 `excelcli -q session list` returns an empty `sessions` array only when the daemon
 is confirmed stopped or a responsive daemon confirms it has no sessions.
-Transport failures exit nonzero without a `sessions` property. Status and list
+Compare `data.controllerId` across `session list` and `session discover` responses
+to detect a daemon change. A stopped daemon has no ID. When a list call
+returns partial state, inspect `partialState` and the error before continuing,
+even if the daemon has since stopped. Transport failures with an unresponsive
+daemon exit nonzero without a `data.sessions` property. Status and list
 allow up to 10 seconds for daemon transport readiness, while daemon startup
 allows up to 30 seconds.
 

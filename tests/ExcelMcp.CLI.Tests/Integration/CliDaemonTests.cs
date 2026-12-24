@@ -340,6 +340,28 @@ public sealed class CliDaemonStartTests(ITestOutputHelper output) : CliDaemonTes
 [Trait("Speed", "Medium")]
 public sealed class CliDaemonObservationTests(ITestOutputHelper output) : CliDaemonTestBase(output)
 {
+    [Fact]
+    public async Task SessionList_LostReplyWithoutMutex_ReportsUnknownInsteadOfEmptySuccess()
+    {
+        using var server = ServiceSecurity.CreateSecureServer(ServiceClient.GetControlPipeName(_testPipeName));
+        Assert.True(DaemonConnectionPolicy.Observe(_testPipeName).IsStopped);
+        var command = CliProcessHelper.RunAsync("session list", timeoutMs: 15000, environmentVariables: TestEnv);
+        using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        await server.WaitForConnectionAsync(cancellation.Token);
+        // Wait for the request before disconnecting. A connect failure has different semantics.
+        Assert.Equal(1, await server.ReadAsync(new byte[1], cancellation.Token));
+        server.Disconnect();
+
+        var result = await command;
+        Assert.Equal(1, result.ExitCode);
+        using var json = JsonDocument.Parse(result.Stdout);
+        var root = json.RootElement;
+        Assert.False(root.GetProperty("success").GetBoolean());
+        Assert.Equal("ServiceUnavailable", root.GetProperty("error").GetProperty("category").GetString());
+        Assert.Equal("unknown", root.GetProperty("partialState").GetProperty("outcome").GetString());
+        Assert.False(root.GetProperty("data").TryGetProperty("sessions", out _));
+    }
+
     [Theory]
     [InlineData("service status")]
     [InlineData("session list")]
@@ -757,6 +779,11 @@ public sealed class CliDaemonLifecycleTests(ITestOutputHelper output) : CliDaemo
         Assert.Equal(0, json.RootElement.GetProperty("data").GetProperty("count").GetInt32());
         Assert.Empty(json.RootElement.GetProperty("data").GetProperty("sessions").EnumerateArray());
         Assert.False(json.RootElement.TryGetProperty("error", out _));
+        var controllerId = json.RootElement.GetProperty("data").GetProperty("controllerId").GetGuid();
+        Assert.NotEqual(Guid.Empty, controllerId);
+        var (nextResult, next) = await CliProcessHelper.RunJsonAsync("session list", environmentVariables: TestEnv);
+        Assert.Equal(0, nextResult.ExitCode);
+        Assert.Equal(controllerId, next.RootElement.GetProperty("data").GetProperty("controllerId").GetGuid());
     }
 
     [Fact]

@@ -465,6 +465,13 @@ Excel left behind. Both stop and `excelcli service status` report
 describes the current service, not every open workbook. Process identity alone
 does not establish that a workbook is empty, saved, or safe to close.
 
+MCP `file_read` actions `list` and `discover` and CLI `session list` and
+`session discover` report the current `controllerId` (under `data` in the CLI).
+Compare it across calls to detect a controller change even when both lists
+are empty. A stopped CLI daemon has no controller ID. If the ID changed or
+is unavailable, verify the intended workbook and pending work before
+continuing. A controller ID grants no access to a workbook.
+
 A new service can start while these older Excel copies remain open. Their
 records survive repeated service restarts, but the new service does not attach
 to their workbooks automatically. Run `excelcli session discover`, check

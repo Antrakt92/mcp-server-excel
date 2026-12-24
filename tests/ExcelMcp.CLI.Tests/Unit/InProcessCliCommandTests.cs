@@ -1039,7 +1039,7 @@ public sealed class InProcessCliCommandTests
         var daemonConnection = new RecordingDaemonConnection(new ServiceResponse
         {
             Success = true,
-            Result = $$"""{"success":true,"sessions":[{"sessionId":"busy-session","activeOperations":0,"operationPending":false,"canClose":false,"excelState":"{{excelState}}","blockingReason":"Check Excel before retrying."}]}"""
+            Result = $$"""{"success":true,"controllerId":"controller-a","sessions":[{"sessionId":"busy-session","activeOperations":0,"operationPending":false,"canClose":false,"excelState":"{{excelState}}","blockingReason":"Check Excel before retrying."}]}"""
         }, new DaemonConnectionPolicy.DaemonFailureState(DaemonConnectionPolicy.RunningState, true));
         var output = new StringWriter();
         var error = new StringWriter();
@@ -1053,6 +1053,7 @@ public sealed class InProcessCliCommandTests
         Assert.Equal(0, session.GetProperty("activeOperations").GetInt32());
         Assert.False(session.GetProperty("operationPending").GetBoolean());
         Assert.False(session.GetProperty("canClose").GetBoolean());
+        Assert.Equal("controller-a", result.RootElement.GetProperty("data").GetProperty("controllerId").GetString());
         Assert.Equal(excelState, session.GetProperty("excelState").GetString());
         Assert.Equal("Check Excel before retrying.", session.GetProperty("blockingReason").GetString());
         Assert.Empty(error.ToString());
@@ -2389,6 +2390,7 @@ public sealed class InProcessCliCommandTests
         using var envelope = JsonDocument.Parse(output.ToString());
         var data = envelope.RootElement.GetProperty("data");
         Assert.Equal(expectedState, data.GetProperty("daemonState").GetString());
+        Assert.False(data.TryGetProperty("controllerId", out _));
         if (running)
         {
             Assert.True(data.GetProperty("running").GetBoolean());
@@ -2402,6 +2404,38 @@ public sealed class InProcessCliCommandTests
             Assert.Empty(data.GetProperty("sessions").EnumerateArray());
             Assert.False(data.TryGetProperty("running", out _));
         }
+    }
+
+    [Theory]
+    [InlineData(false, """{"outcome":"unknown"}""")]
+    [InlineData(true, """{"outcome":"unknown"}""")]
+    [InlineData(false, """{"complete":false,"controllerId":"prior","sessions":[]}""")]
+    [InlineData(true, """{"complete":false,"controllerId":"prior","sessions":[]}""")]
+    public async Task SessionList_StoppedAfterFailure_PreservesPartialState(bool batch, string partial)
+    {
+        var daemon = new RecordingDaemonConnection(new ServiceResponse
+        {
+            ErrorCategory = "ServiceUnavailable",
+            ErrorMessage = "Original list failure.",
+            PartialState = partial
+        }, new(DaemonConnectionPolicy.StoppedState, Running: false));
+        var output = new StringWriter();
+        var factory = new RecordingClientFactory();
+        var exit = await Program.RunAsync(
+            batch ? ["--quiet", "batch"] : ["--quiet", "session", "list"],
+            CreateRuntime(factory, output, new StringWriter(), """{"command":"session.list"}""", daemonConnection: daemon));
+
+        Assert.Equal(1, exit);
+        Assert.Equal(0, factory.ConnectionCount);
+        Assert.Equal("session.list", Assert.Single(daemon.Requests).Command);
+        using var result = JsonDocument.Parse(output.ToString());
+        var root = result.RootElement;
+        Assert.False(root.GetProperty("success").GetBoolean());
+        Assert.Equal("Original list failure.", root.GetProperty("error").GetProperty("message").GetString());
+        Assert.Equal("stopped", root.GetProperty("data").GetProperty("daemonState").GetString());
+        Assert.False(root.GetProperty("data").TryGetProperty("sessions", out _));
+        using var expected = JsonDocument.Parse(partial);
+        Assert.True(JsonElement.DeepEquals(expected.RootElement, root.GetProperty("partialState")));
     }
 
     [Fact]

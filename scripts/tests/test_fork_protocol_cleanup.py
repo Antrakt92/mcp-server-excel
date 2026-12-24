@@ -59,6 +59,41 @@ class ReaderDeadlineTests(unittest.TestCase):
                 self.assertLessEqual(now[0], options.get("timeout_seconds", 8) + 0.02)
                 raise
 
+    def test_terminal_eof_is_not_a_timeout_or_a_session_result(self):
+        for text in ("", '{"jsonrpc":"2.0","id":9,"result":{}}\n'):
+            with self.subTest(text=text):
+                reader = protocol.Reader(io.StringIO(text), protocol=True)
+                reader.thread.join(timeout=1)
+                with self.assertRaises(EOFError):
+                    reader.response(4, timeout_seconds=0.25)
+
+    def test_boolean_id_cannot_confirm_a_numeric_request(self):
+        reader = protocol.Reader(io.StringIO('{"jsonrpc":"2.0","id":true,"result":{}}\n'), protocol=True)
+        reader.thread.join(timeout=1)
+        with self.assertRaises(EOFError):
+            reader.response(1, timeout_seconds=0.25)
+
+    def test_final_reply_before_eof_is_delivered_once(self):
+        reader = protocol.Reader(io.StringIO('{"jsonrpc":"2.0","id":4,"result":{"ok":true}}\n'), protocol=True)
+        reader.thread.join(timeout=1)
+        self.assertEqual({"ok": True}, reader.response(4))
+        with self.assertRaises(EOFError):
+            reader.response(5, timeout_seconds=0.25)
+
+    def test_malformed_stdout_is_distinct_from_clean_eof(self):
+        reader = protocol.Reader(io.StringIO('{"jsonrpc":"2.0","id":1,"result":{}}\ninvalid\n'), protocol=True)
+        reader.thread.join(timeout=1)
+        with self.assertRaisesRegex(RuntimeError, "Protocol reader failed"):
+            reader.response(1)
+
+    def test_stderr_only_records_known_shutdown_reason(self):
+        for reason, expected in (("stdin_eof", "stdin_eof"), ("private", None)):
+            stream = io.StringIO(f"private\nExcelMCP stdio stopped: reason={reason} exit=0\n")
+            reader = protocol.Reader(stream)
+            reader.thread.join(timeout=1)
+            self.assertEqual(expected, reader.stop_reason)
+            self.assertTrue(reader.items.empty())
+
     def test_default_deadline_still_rejects_nine_second_response(self):
         with self.assertRaises(TimeoutError):
             self.response_after(9)
@@ -92,13 +127,57 @@ class ReaderDeadlineTests(unittest.TestCase):
         with patch.object(protocol, "start", return_value=(process, out, err)), \
                 patch.object(protocol, "initialize", return_value=33), \
                 patch.object(protocol, "tool", side_effect=[
-                    {"success": True, "sessions": []}, {"success": False, "exists": False}]) as tool, \
+                    {"success": True, "sessions": [], "count": 0}, {"success": False, "exists": False},
+                    {"success": True, "sessions": [], "count": 0}]) as tool, \
                 patch.object(protocol, "process_metrics", return_value={}), \
                 patch.object(protocol, "cleanup_case"):
             self.assertTrue(protocol.protocol_case(None, 0)["passed"])
         self.assertEqual({}, tool.call_args_list[0].kwargs)
         self.assertEqual({"expected_error": True, "timeout_seconds": 30}, tool.call_args_list[1].kwargs)
         self.assertEqual("test", tool.call_args_list[1].args[3]["action"])
+        self.assertEqual({}, tool.call_args_list[2].kwargs)
+        self.assertEqual((process, out, 5, {"action": "list"}), tool.call_args_list[2].args)
+
+    def test_idle_checks_the_same_controller_without_replaying_work(self):
+        first = {"success": True, "count": 0, "sessions": [],
+                 "controllerId": "295dcc2d-2700-43c6-bc66-54d52fdff050"}
+        negative = {"success": False, "exists": False}
+        for last in (first, dict(first, controllerId="7d4b8db9-6dca-41d1-ae8a-6c0b27e521f8"),
+                     dict(first, count=1), dict(first, success=False), EOFError()):
+            with self.subTest(last=last):
+                process = SimpleNamespace(stdin=io.StringIO(), wait=lambda timeout: 0, poll=lambda: None)
+                out, err = object(), object()
+                now = [0.0]
+                calls = []
+                receipt = {}
+
+                def advance(delay):
+                    now[0] += delay
+
+                def respond(host, reader, request_id, args, **kwargs):
+                    self.assertIs(host, process)
+                    self.assertIs(reader, out)
+                    calls.append((now[0], args["action"]))
+                    if request_id == 5 and isinstance(last, EOFError):
+                        raise last
+                    return {3: first, 4: negative, 5: last}[request_id]
+
+                with patch.object(protocol, "start", return_value=(process, out, err)), \
+                        patch.object(protocol, "initialize", return_value=33), \
+                        patch.object(protocol, "tool", side_effect=respond), \
+                        patch.object(protocol, "process_metrics", return_value={}), \
+                        patch.object(protocol.time, "monotonic", side_effect=lambda: now[0]), \
+                        patch.object(protocol.time, "sleep", side_effect=advance), \
+                        patch.object(protocol, "cleanup"):
+                    if last is first:
+                        protocol.protocol_case(None, 4800, receipt)
+                        self.assertTrue(receipt["postIdleList"])
+                    else:
+                        with self.assertRaises(EOFError if isinstance(last, EOFError) else RuntimeError):
+                            protocol.protocol_case(None, 4800, receipt)
+                        self.assertEqual("post-idle-list", receipt["phase"])
+                        self.assertFalse(receipt["passed"])
+                self.assertEqual([(0, "list"), (0, "test"), (4800, "list")], calls)
 
 
 class CleanupTests(unittest.TestCase):
