@@ -15,6 +15,14 @@ public sealed class DaemonHostTests
     private static readonly string[] PressureProbeCommands =
         ["service.ping", "service.status", "session.list", "window.show", "window.hide", "range.get-values"];
 
+    [Fact]
+    public void StreamJsonRpc_LoadsWithResolvedMessagePackDependencies()
+    {
+        // The daemon uses JSON, so a normal handshake misses binary breaks in the same RPC assembly.
+        var formatter = new MessagePackFormatter();
+        Assert.Contains(formatter.GetType(), typeof(JsonRpc).Assembly.GetTypes());
+    }
+
     public static TheoryData<string> SessionlessWorkCommands => new()
     {
         "session.open", "session.create", "session.test",

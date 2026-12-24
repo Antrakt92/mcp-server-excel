@@ -46,6 +46,7 @@
     <PackageVersion Include="Microsoft.Extensions.Options" Version="11.0.1" />
     <PackageVersion Include="Microsoft.Extensions.Options.ConfigurationExtensions" Version="11.0.1" />
     <PackageVersion Include="Microsoft.Bcl.AsyncInterfaces" Version="11.0.1" />
+    <PackageVersion Include="Microsoft.Bcl.Cryptography" Version="11.0.1" />
     <PackageVersion Include="Microsoft.Identity.Client" Version="4.94.0" />
     <PackageVersion Include="Microsoft.Identity.Client.Extensions.Msal" Version="4.94.0" />
     <PackageVersion Include="Microsoft.IdentityModel.Abstractions" Version="8.26.0" />
@@ -55,20 +56,22 @@
     <PackageVersion Include="Polly.RateLimiting" Version="8.9.1" />
     <PackageVersion Include="StreamJsonRpc" Version="2.26.154" />
     <PackageVersion Include="Microsoft.VisualStudio.Threading.Only" Version="18.13.4" />
+    <PackageVersion Include="Microsoft.VisualStudio.Validation" Version="18.7.19" />
     <PackageVersion Include="Nerdbank.Streams" Version="2.14.416" />
     <!-- Security override: StreamJsonRpc transitively pins vulnerable Nerdbank.MessagePack versions -->
     <PackageVersion Include="Nerdbank.MessagePack" Version="1.4.108" />
     <PackageVersion Include="PolyType" Version="1.4.1" />
+    <!-- StreamJsonRpc 2.26.154 still requires the pre-v4 formatter API. Check DaemonHostTests before upgrading. -->
     <PackageVersion Include="MessagePack" Version="3.1.13" />
     <PackageVersion Include="MessagePack.Annotations" Version="3.1.13" />
     <PackageVersion Include="Microsoft.NET.StringTools" Version="18.13.1" />
     <PackageVersion Include="Microsoft.NETCore.Platforms" Version="7.0.4" />
     <PackageVersion Include="System.ClientModel" Version="1.18.0" />
     <PackageVersion Include="System.Buffers" Version="4.6.1" />
-    <PackageVersion Include="System.Collections.Immutable" Version="10.0.16" />
+    <PackageVersion Include="System.Collections.Immutable" Version="11.0.1" />
     <PackageVersion Include="System.Memory" Version="4.6.3" />
     <PackageVersion Include="System.Numerics.Vectors" Version="4.6.1" />
-    <PackageVersion Include="System.Reflection.Metadata" Version="10.0.16" />
+    <PackageVersion Include="System.Reflection.Metadata" Version="11.0.1" />
     <PackageVersion Include="System.Runtime.CompilerServices.Unsafe" Version="6.1.2" />
     <PackageVersion Include="System.Text.Encoding.CodePages" Version="11.0.1" />
     <PackageVersion Include="System.Threading.Tasks.Extensions" Version="4.6.3" />
@@ -88,8 +91,10 @@
     <PackageVersion Include="MartinCostello.Logging.XUnit" Version="0.7.2" />
     <!-- Code Analysis and Security -->
     <PackageVersion Include="Microsoft.CodeAnalysis.BannedApiAnalyzers" Version="5.6.0" />
-    <PackageVersion Include="Microsoft.CodeAnalysis.CSharp" Version="5.9.0" />
-    <PackageVersion Include="Microsoft.CodeAnalysis.Analyzers" Version="5.9.0" />
+    <!-- Remove when the pinned SDK hosts Roslyn 5.13 or later. -->
+    <GlobalPackageReference Include="Microsoft.Net.Compilers.Toolset" Version="5.13.0" />
+    <PackageVersion Include="Microsoft.CodeAnalysis.CSharp" Version="5.13.0" />
+    <PackageVersion Include="Microsoft.CodeAnalysis.Analyzers" Version="5.13.0" />
     <PackageVersion Include="Microsoft.CodeAnalysis.NetAnalyzers" Version="11.0.101" />
   </ItemGroup>
 </Project>

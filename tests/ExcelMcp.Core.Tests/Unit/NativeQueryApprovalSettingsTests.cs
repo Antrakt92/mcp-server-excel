@@ -239,15 +239,17 @@ public sealed class NativeQueryApprovalSettingsTests
                 return second.SetNativeQueryApproval(required: false, confirm: true);
             });
             await secondStarted.Task.WaitAsync(TimeSpan.FromSeconds(4));
-            await Task.WhenAny(secondCheckedExcel.Task, Task.Delay(TimeSpan.FromMilliseconds(500)));
+            await Assert.ThrowsAsync<TimeoutException>(() =>
+                secondCheckedExcel.Task.WaitAsync(TimeSpan.FromMilliseconds(500)));
         }
         finally
         {
             release.Set();
+            await Task.WhenAll(firstUpdate, secondUpdate ?? Task.CompletedTask).WaitAsync(TimeSpan.FromSeconds(5));
         }
 
-        var changed = await firstUpdate.WaitAsync(TimeSpan.FromSeconds(5));
-        var unchanged = await secondUpdate!.WaitAsync(TimeSpan.FromSeconds(5));
+        var changed = await firstUpdate;
+        var unchanged = await secondUpdate!;
         Assert.True(changed.PreviousRequired);
         Assert.NotNull(changed.BackupPath);
         Assert.False(unchanged.PreviousRequired);
@@ -289,21 +291,13 @@ public sealed class NativeQueryApprovalSettingsTests
                 return second.SetNativeQueryApproval(required: true, confirm: true);
             });
             await secondStarted.Task.WaitAsync(TimeSpan.FromSeconds(4));
-            var whileVerifying = await Task.WhenAny(secondUpdate, Task.Delay(TimeSpan.FromMilliseconds(500)));
-            Assert.NotSame(secondUpdate, whileVerifying);
+            await Assert.ThrowsAsync<TimeoutException>(() =>
+                secondUpdate.WaitAsync(TimeSpan.FromMilliseconds(500)));
         }
         finally
         {
             release.Set();
-            try
-            {
-                await firstUpdate.WaitAsync(TimeSpan.FromSeconds(5));
-            }
-            finally
-            {
-                if (secondUpdate is not null)
-                    await secondUpdate.WaitAsync(TimeSpan.FromSeconds(5));
-            }
+            await Task.WhenAll(firstUpdate, secondUpdate ?? Task.CompletedTask).WaitAsync(TimeSpan.FromSeconds(5));
         }
 
         Assert.False((await firstUpdate).Required);

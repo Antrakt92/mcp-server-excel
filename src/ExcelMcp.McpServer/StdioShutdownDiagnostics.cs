@@ -44,8 +44,14 @@ internal sealed class StdioShutdownDiagnostics(bool enabled)
         // A terminating client can also stop draining stderr. Diagnostics are
         // best effort and run only after the host and workbook cleanup returned.
         var write = Task.Run(() => TryWrite(openStderr, $"ExcelMCP stdio stopped: reason={reason} exit={exitCode}"));
-        var completed = await Task.WhenAny(write, Task.Delay(250)).ConfigureAwait(false);
-        return completed == write && await write.ConfigureAwait(false);
+        try
+        {
+            return await write.WaitAsync(TimeSpan.FromMilliseconds(250)).ConfigureAwait(false);
+        }
+        catch (TimeoutException)
+        {
+            return false;
+        }
     }
 
     [System.Diagnostics.CodeAnalysis.SuppressMessage("ErrorHandling", "EXL002",

@@ -90,10 +90,27 @@ base; source synchronization does not rebuild or replace published assets.
 
 ## Toolchain compatibility
 
-Build the .NET 10 targets with SDK 10.0.405. Keep Roslyn 5.9.0 and the
-compiler-facing Immutable and Reflection.Metadata packages on their compatible
-versions. SDK 11 and newer Roslyn pins require a separate migration of the
-analyzer build and tests.
+Use the .NET 11 SDK selected by `global.json` (11.0.101). For tests and
+framework-dependent builds, install the .NET 10 SDK alongside it to provide
+the .NET 10, Desktop and ASP.NET Core runtimes. Check `dotnet --version` and
+`dotnet --list-runtimes` from the repository root. The portable CLI and MCP
+packages remain self-contained .NET 10 applications.
+
+SDK 11.0.101 ships Roslyn 5.12. The build temporarily uses
+`Microsoft.Net.Compilers.Toolset` 5.13 to load the repository analyzers and
+generators. Only the compiler runs with major-version roll-forward in its
+own process so a shared .NET 10 compiler cannot load the wrong version of
+`System.Collections.Immutable`. When the pinned SDK supplies Roslyn 5.13 or
+later, remove the toolset reference and the compiler overrides together.
+Verify a clean build, the analyzer and generator tests, and package output
+on a machine with both runtimes installed.
+
+StreamJsonRpc 2.26.154 still uses the MessagePack 3 formatter API. Keep
+MessagePack and MessagePack.Annotations together on 3.1.13 until a compatible
+StreamJsonRpc is available. The daemon uses JSON, so a successful handshake
+alone misses this incompatibility. Run the Service test
+`StreamJsonRpc_LoadsWithResolvedMessagePackDependencies` when updating either
+package, then verify the CLI and MCP packages.
 
 Both video projects pin HyperFrames 0.10.69. Project checks and short preview
 renders passed for the tracked assets. The World Bank video uses the tracked
