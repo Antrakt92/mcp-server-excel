@@ -7,7 +7,6 @@ retains the original project's version numbers and contributor credits.
 
 | Version | Published | Summary |
 | --- | --- | --- |
-| [5.19.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.19.0) | 2026-12-24 | Detect controller changes and verify packaged Excel workflows |
 | [5.18.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.18.0) | 2026-12-21 | Print audit summaries and literal-text CSV imports |
 | [5.17.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.17.0) | 2026-12-16 | Clearer VBA comparisons for saved workbooks |
 | [5.16.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.16.0) | 2026-12-16 | Interactive CLI batches for Excel |
@@ -53,7 +52,7 @@ retains the original project's version numbers and contributor credits.
 | [3.0.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v3.0.0) | 2026-10-29 | Audit sessions, bounded reads, guarded VBA and CLI migration |
 | [2.5.4](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v2.5.4) | 2026-10-25 | First stable fork: process lifetime and portable packages |
 
-## 5.19.0 — 2026-12-24
+## Unreleased
 
 ### Recover after an interrupted connection
 
@@ -70,7 +69,7 @@ retains the original project's version numbers and contributor credits.
 
 - The [Windows release check](BUILD.md#required-acceptance-before-publication) exercises both packaged clients and compares their saved workbooks with expected results. It checks process exit and benchmarks the packaged MCP against the previous release.
 - Stable releases trigger Registry publication and verification of the public URL and SHA-256. A changed controller can be detected after a restart. Reconnecting an old chat still depends on the client.
-- MCP SDK 2.5.0 ships in the server. Hono 4.13.28 and the removal of Pillow affect development tools. See the [version inventory](DEPENDENCIES-5.19.0.md) for the full list of changed pins.
+- The server now uses MCP SDK 2.5.0. Hono 4.13.28 and the removal of Pillow affect development tools. See the [version inventory](DEPENDENCIES-UNRELEASED.md) for the full list of changed pins.
 
 ## 5.18.0 — 2026-12-21
 

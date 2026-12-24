@@ -1,11 +1,11 @@
-# Dependencies in fork 5.19.0
+# Unreleased fork dependencies
 
 Changes since 5.18.0. NuGet entries are central package pins, including new
 transitive pins. The npm entries are resolved versions for direct tooling
 and selected fixes. The portable packages contain the .NET runtime. Users
 of the Windows downloads do not need the development SDK or video tooling.
 
-| Scope | Component | 5.18.0 | 5.19.0 |
+| Scope | Component | 5.18.0 | Unreleased |
 | --- | --- | --- | --- |
 | Build | .NET SDK | 10.0.404 | 11.0.101 |
 | NuGet | `Azure.Core` | 1.65.0 | 1.65.1 |
