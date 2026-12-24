@@ -173,6 +173,20 @@ processes. Exit code zero confirms normal native exit, not saved workbook edits
 or the cause of an earlier automation error. An unconfirmed exit never releases
 ownership merely because a COM call or Quit returned.
 
+When a macro calls `Application.Quit`, its last workbook window can disappear
+while the registered Excel process remains alive. In that case discovery can
+return no workbooks, `complete: false`, and the process ID in `errors`. It
+does not claim the worker or manufacture a selection for attachment.
+
+Keep the original controller connected. In a session marked `WorkerUnavailable`
+with `statusSnapshot: "lastKnown"`, counts and Excel state may predate the
+failure. Check the original operation, the saved file and the matching process
+identity. A blocked or unconfirmed close is never permission to discard work.
+For a verified disposable session with no pending work, an explicit close on
+that controller can still succeed because the worker checks the current state.
+Confirm the session was released and check the matching native exit before
+opening a new copy. Never resend the macro to test the connection.
+
 When a close disconnect reports `Alive`, Excel was still running when the error
 was handled. If the session then disappears, compare both `processId` and
 `startedAtUtcFileTime` with `recentExcelExits` from the same controller. Use

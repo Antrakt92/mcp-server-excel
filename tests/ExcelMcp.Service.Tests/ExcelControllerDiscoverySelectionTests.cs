@@ -36,6 +36,34 @@ public sealed partial class ExcelControllerTests
             Assert.NotEqual(id, await ReadIdAsync(other));
         });
 
+    [Theory(Timeout = 15000)]
+    [InlineData(true, false, false)]
+    [InlineData(false, false, true)]
+    [InlineData(true, true, true)]
+    public Task Controller_DiscoveryReportsMissingWindowOnlyForLiveOwnedExcel(
+        bool ownsExcel, bool reusedExcelPid, bool expectedComplete) =>
+        WithDiscoveryWorkerAsync(retained: true, async (controller, worker) =>
+        {
+            // Excel can still be running after a macro closes its last document window.
+            RunningExcelWindows.FindHookForTests = () => new RunningExcelWindows.Discovery([], []);
+            var result = await ReadDiscoveryAsync(controller);
+            Assert.Equal(expectedComplete, result.GetProperty("complete").GetBoolean());
+            Assert.Empty(result.GetProperty("workbooks").EnumerateArray());
+            var errors = result.GetProperty("errors").EnumerateArray();
+            if (expectedComplete)
+                Assert.Empty(errors);
+            else
+            {
+                var error = Assert.Single(errors);
+                Assert.Equal(WorkerProcess.Current.ProcessId, error.GetProperty("processId").GetInt32());
+                var message = error.GetProperty("message").GetString();
+                Assert.Contains("no discoverable workbook window", message, StringComparison.Ordinal);
+                Assert.Contains("original controller", message, StringComparison.Ordinal);
+            }
+            Assert.Equal(0, worker.ClaimCalls);
+            Assert.Equal(0, worker.AttachCalls);
+        }, ownsExcel: ownsExcel, reusedExcelPid: reusedExcelPid);
+
     [Fact(Timeout = 15000)]
     public Task Controller_DiscoveryExposesRetainedSessionOnlyAfterAttaching() =>
         WithDiscoveryWorkerAsync(retained: true, async (controller, worker) =>
@@ -176,7 +204,8 @@ public sealed partial class ExcelControllerTests
         });
 
     private static async Task WithDiscoveryWorkerAsync(bool retained, Func<ExcelController, DiscoveryWorker, Task> run,
-        WorkerProcess? registeredController = null, string? registeredBuild = null)
+        WorkerProcess? registeredController = null, string? registeredBuild = null,
+        bool ownsExcel = true, bool reusedExcelPid = false)
     {
         var directory = Directory.CreateTempSubdirectory("excelmcp-discovery-selection-");
         var registry = new WorkerRegistry(directory.FullName);
@@ -184,7 +213,9 @@ public sealed partial class ExcelControllerTests
         var native = new ExcelProcessIdentity(process.ProcessId, process.StartedAtUtcFileTime);
         var previous = process with { StartedAtUtcFileTime = process.StartedAtUtcFileTime - 1 };
         var registration = new WorkerRegistration($"excelmcp-worker-{Guid.NewGuid():N}", process,
-            registeredController ?? previous, "previous", registeredBuild ?? WorkerRegistry.Build, native, OwnsExcel: true);
+            registeredController ?? previous, "previous", registeredBuild ?? WorkerRegistry.Build,
+            reusedExcelPid ? native with { StartedAtUtcFileTime = native.StartedAtUtcFileTime - 1 } : native,
+            OwnsExcel: ownsExcel);
         var target = new DiscoveryWorker(registration, Path.Combine(directory.FullName, "book.xlsx"), retained);
         registry.Write(registration);
         var launcher = registeredController is not null || registeredBuild is not null

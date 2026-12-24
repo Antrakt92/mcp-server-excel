@@ -58,6 +58,7 @@ retains the original project's version numbers and contributor credits.
 ### Recover after an interrupted connection
 
 - Compare `controllerId` in session lists and discovery results before reusing a session ID. A new controller can have an empty list while a previous controller still owns the workbook.
+- If Excel drops its last workbook window while its registered process is still alive, discovery reports an incomplete result. A `lastKnown` marker distinguishes stale session counters from a current status check.
 - The CLI preserves partial list results when the daemon exits during a check. If a write loses its reply, [check the original operation](RECOVERY.md) before deciding whether to continue.
 
 ### Read Excel data with fewer round trips
