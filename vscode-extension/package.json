@@ -77,16 +77,16 @@
     "typecheck:tests": "tsc --noEmit -p tsconfig.test.json"
   },
   "devDependencies": {
-    "@types/node": "^26.6.6",
+    "@types/node": "^26.6.12",
     "@types/vscode": "^1.125.0",
-    "@vscode/vsce": "^4.1.0",
-    "oxlint": "^1.90.0",
-    "typescript": "^7.0.2",
-    "vitest": "^5.0.5"
+    "@vscode/vsce": "^4.1.1",
+    "oxlint": "^1.99.0",
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2"
   },
   "overrides": {
-    "@vscode/vsce@^4.1.0": {
-      "minimatch": "11.0.10"
+    "@vscode/vsce@^4.1.1": {
+      "minimatch": "11.0.22"
     }
   }
 }

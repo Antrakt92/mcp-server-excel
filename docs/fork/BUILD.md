@@ -90,12 +90,12 @@ base; source synchronization does not rebuild or replace published assets.
 
 ## Toolchain compatibility
 
-Build the .NET 10 targets with SDK 10.0.404. Keep Roslyn 5.9.0 and the
+Build the .NET 10 targets with SDK 10.0.405. Keep Roslyn 5.9.0 and the
 compiler-facing Immutable and Reflection.Metadata packages on their compatible
 versions. SDK 11 and newer Roslyn pins require a separate migration of the
 analyzer build and tests.
 
-Both video projects pin HyperFrames 0.9.87. Project checks and short preview
+Both video projects pin HyperFrames 0.10.69. Project checks and short preview
 renders passed for the tracked assets. The World Bank video uses the tracked
 substitute clips unless the original footage has been prepared locally.
 

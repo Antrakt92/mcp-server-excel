@@ -11,6 +11,6 @@
     "publish": "hyperframes publish"
   },
   "devDependencies": {
-    "hyperframes": "0.9.87"
+    "hyperframes": "0.10.69"
   }
 }
