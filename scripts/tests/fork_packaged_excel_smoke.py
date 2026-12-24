@@ -701,6 +701,40 @@ def verify_view(value):
             "Packaged worksheet view did not match the requested native scroll and selection.")
 
 
+def finalize_host(host, path, case, benchmark):
+    """Call from finally to preserve the original failure alongside any cleanup failures."""
+    primary = sys.exception()
+    failures = []
+    try:
+        if host.native is None and host.process is not None:
+            case.setdefault("owned_host", benchmark.owned_process_identity(host.process))
+            host.native = NativeOwners(case["owned_host"], case)
+        if host.native is not None:
+            host.native.capture()
+    except Exception as error:
+        failures.append(type(error).__name__)
+        case.setdefault("native_ownership_failures", []).append({"phase": "before_cleanup", "exception_type": type(error).__name__})
+    try:
+        if host.process is not None and host.process.poll() is None:
+            cleanup_sessions(host, path, case)
+    except Exception as error:
+        failures.append(type(error).__name__)
+    try:
+        host.shutdown()
+    except Exception as error:
+        failures.append(type(error).__name__)
+    try:
+        require(host.native is not None, "Native ownership capture was not initialized.")
+        host.native.finish()
+    except Exception as error:
+        failures.append(type(error).__name__)
+    if failures:
+        case["cleanup_failure_types"] = failures
+        case["passed"] = False
+        if primary is None:
+            raise SmokeError("Owned fixture or host cleanup was not confirmed.")
+
+
 def verify_interrupted_reply(host, identifier):
     """Drop a reply at the client boundary on an isolated synthetic counter."""
     before = host.call("file_read", {"action": "list"})
@@ -709,7 +743,8 @@ def verify_interrupted_reply(host, identifier):
         return
     require(uuid.UUID(controller).int != 0 and [item[host.id_key] for item in before["sessions"]] == [identifier],
             "Unexpected controller or fixture.")
-    observer = McpHost(host.exe, host.protocol, {})
+    report = host.report["observer"] = {}
+    observer = McpHost(host.exe, host.protocol, report)
     try:
         observer.start()
         operation = str(uuid.uuid4())
@@ -736,7 +771,13 @@ def verify_interrupted_reply(host, identifier):
                 and host.call("file_read", {"action": "list"}).get("controllerId") == controller,
                 "The counter changed more than once or its owner changed.")
     finally:
-        observer.shutdown()
+        primary = sys.exception()
+        try:
+            observer.shutdown()
+        except Exception as error:
+            report["cleanup_failure_types"] = [type(error).__name__]
+            if primary is None:
+                raise
     host.report["lost_reply_and_controller_isolation"] = True
 
 
@@ -1293,36 +1334,7 @@ def main():
                 run(host, path, benchmark)
                 case["passed"] = True
             finally:
-                primary = sys.exception()
-                failures = []
-                try:
-                    if host.native is None and host.process is not None:
-                        case.setdefault("owned_host", benchmark.owned_process_identity(host.process))
-                        host.native = NativeOwners(case["owned_host"], case)
-                    if host.native is not None:
-                        host.native.capture()
-                except Exception as error:
-                    failures.append(type(error).__name__)
-                    case.setdefault("native_ownership_failures", []).append({"phase": "before_cleanup", "exception_type": type(error).__name__})
-                try:
-                    if host.process is not None and host.process.poll() is None:
-                        cleanup_sessions(host, path, case)
-                except Exception as error:
-                    failures.append(type(error).__name__)
-                try:
-                    host.shutdown()
-                except Exception as error:
-                    failures.append(type(error).__name__)
-                try:
-                    require(host.native is not None, "Native ownership capture was not initialized.")
-                    host.native.finish()
-                except Exception as error:
-                    failures.append(type(error).__name__)
-                if failures:
-                    case["cleanup_failure_types"] = failures
-                    case["passed"] = False
-                    if primary is None:
-                        raise SmokeError("Owned fixture or host cleanup was not confirmed.")
+                finalize_host(host, path, case, benchmark)
         require(all(before[name] == benchmark.binary_identity(path) for name, path in executables.items()), "Packaged binaries changed during the smoke.")
         report["binary_hashes_unchanged"] = True
         report["success"] = all(case["passed"] and case.get("fixture_sessions_closed") and case.get("host_exit_confirmed") and case.get("native_exit_confirmed") for case in report["cases"])

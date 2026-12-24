@@ -86,6 +86,17 @@ try {
     Test-Manifest (Get-Content -LiteralPath $manifest.Path -Raw | ConvertFrom-Json)
     & $publisherPath validate $manifest.Path
 
+    if ($Publish) {
+        $proof = Get-Content -LiteralPath (Receive-ReleaseAsset 'VERIFICATION-RESULTS.json').Path -Raw | ConvertFrom-Json
+        if ($proof.version -cne $version -or $proof.sourceCommit -cne $commit -or
+                $proof.sourceTree -cne (git rev-parse "$commit^{tree}") -or $proof.sourceDirty -isnot [bool] -or
+                $proof.sourceDirty -or $proof.bundle.sha256 -cne $bundle.Hash -or
+                $proof.bundle.registryManifestSHA256 -cne $manifest.Hash -or
+                $proof.releaseGate.passed -isnot [bool] -or !$proof.releaseGate.passed) {
+            throw 'Release verification does not cover this tagged source, manifest and bundle.'
+        }
+    }
+
     $versionsUrl = "$registry/v0.1/servers/$([Uri]::EscapeDataString($name))/versions"
     $exactUrl = "$versionsUrl/$version"
     $prior = Invoke-WebRequest -Uri $exactUrl -TimeoutSec 25 -SkipHttpErrorCheck
@@ -106,14 +117,6 @@ try {
     }
 
     # Reconcile a possible newer release before taking the one publishing action.
-    $proof = Get-Content -LiteralPath (Receive-ReleaseAsset 'VERIFICATION-RESULTS.json').Path -Raw | ConvertFrom-Json
-    if ($proof.version -cne $version -or $proof.sourceCommit -cne $commit -or
-            $proof.sourceTree -cne (git rev-parse "$commit^{tree}") -or $proof.sourceDirty -isnot [bool] -or
-            $proof.sourceDirty -or $proof.bundle.sha256 -cne $bundle.Hash -or
-            $proof.bundle.registryManifestSHA256 -cne $manifest.Hash -or
-            $proof.releaseGate.passed -isnot [bool] -or !$proof.releaseGate.passed) {
-        throw 'Release verification does not cover this tagged source, manifest and bundle.'
-    }
     $latestRelease = gh api "repos/$repository/releases/latest" | ConvertFrom-Json
     if ($latestRelease.id -ne $release.id -or $latestRelease.tag_name -cne $Tag) {
         throw 'The latest stable release changed during verification.'

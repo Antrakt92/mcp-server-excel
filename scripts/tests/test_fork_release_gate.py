@@ -6,7 +6,9 @@ from pathlib import Path
 import unittest
 from unittest.mock import Mock, patch
 
+import fork_packaged_excel_smoke as native
 import fork_release_gate as gate
+import fork_release_performance as performance
 from fork_packaged_excel_smoke import SmokeError
 
 
@@ -17,6 +19,42 @@ def sample():
 
 
 class GateTests(unittest.TestCase):
+    def test_constants_with_correct_results_are_not_stored_formulas(self):
+        host = Mock()
+        host.call.return_value = dict(rowCount=1, columnCount=10, values=[[21 + i for i in range(10)]],
+                                      hasMore=False, formulas=[[""] * 10], success=True)
+        with patch.object(performance, "PAGE", 1), patch.object(performance, "ROWS", 1):
+            with self.assertRaisesRegex(SmokeError, "formula"):
+                performance.grid(host, "test", "calculated")
+            host.call.return_value["formulas"] = [[performance.FORMULA] * 10]
+            performance.grid(host, "test", "calculated")
+        self.assertEqual(host.call.call_args.args[1]["action"], "get-formulas")
+
+    def test_observer_cleanup_does_not_hide_primary_failure(self):
+        host = Mock(id_key="sessionId", next_id=4, report={})
+        host.call.return_value = dict(controllerId="a" * 32, sessions=[{"sessionId": "test"}])
+        with patch.object(native, "McpHost") as observer:
+            observer.return_value.call.return_value = dict(controllerId="b" * 32, sessions=[{"sessionId": "test"}])
+            observer.return_value.shutdown.side_effect = TimeoutError()
+            with self.assertRaisesRegex(SmokeError, "isolate"):
+                native.verify_interrupted_reply(host, "test")
+        self.assertEqual(host.report["observer"]["cleanup_failure_types"], ["TimeoutError"])
+
+    def test_keeps_the_workload_error_and_attempts_all_finalizers(self):
+        host = Mock()
+        case = {}
+        host.process.poll.return_value = None
+        host.shutdown.side_effect = TimeoutError()
+        host.native.finish.side_effect = OSError()
+        with patch.object(native, "cleanup_sessions", side_effect=ValueError()):
+            with self.assertRaisesRegex(SmokeError, "workload"):
+                try:
+                    raise SmokeError("workload")
+                finally:
+                    native.finalize_host(host, None, case, None)
+        self.assertFalse(case["passed"])
+        self.assertEqual(case["cleanup_failure_types"], ["ValueError", "TimeoutError", "OSError"])
+
     def test_requires_an_observed_clean_exit_for_both_processes_and_host(self):
         gate.require_clean_exit(sample())
         for invalid in [None, False, 0xC0000005]:

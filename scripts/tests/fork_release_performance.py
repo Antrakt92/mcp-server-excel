@@ -25,13 +25,8 @@ def measure(action):
     return result, time.perf_counter() - start
 
 
-def pages():
-    for row in range(1, ROWS + 1, PAGE):
-        yield row, row + PAGE - 1
-
-
-def numbers(row, start=1):
-    return [[r * 10 + c for c in range(start, start + COLS)] for r in range(row, row + PAGE)]
+def numbers(row, size, start=1):
+    return [[r * 10 + c for c in range(start, start + COLS)] for r in range(row, row + size)]
 
 
 def check_page(page, expected):
@@ -43,16 +38,27 @@ def check_page(page, expected):
 def grid(host, sid, operation):
     seconds = 0
     common = dict(workbook_session_id=sid, sheet_name="Sheet1")
-    for first, last in pages():
+    # Each formula response carries both grids under the same 4 MiB read budget.
+    size = min(PAGE, 500) if operation == "calculated" else PAGE
+    require(ROWS % size == 0, "Incomplete benchmark rectangle.")
+    for first in range(1, ROWS + 1, size):
+        last = first + size - 1
         data = operation in ("write", "read")
         args = dict(common, range_address=f"A{first}:J{last}" if data else f"K{first}:T{last}")
-        if operation in ("read", "calculated"):
+        if operation == "calculated":
+            result = host.call("range_read", dict(args, action="get-formulas"))
+            require(result.get("success") is True and not result.get("cellErrors")
+                    and result.get("formulas") == [[FORMULA] * COLS] * size
+                    and result.get("values") == numbers(first, size, 11),
+                    "A saved formula or calculated value differs after reopening.")
+            continue
+        if operation == "read":
             args.update(action="get-values-page", page_rows=PAGE, page_columns=COLS)
             result, elapsed = measure(lambda: host.call("range_read", args))
-            check_page(result, numbers(first, 1 if data else 11))
+            check_page(result, numbers(first, size))
         else:
             if data:
-                args.update(action="set-values", values=numbers(first))
+                args.update(action="set-values", values=numbers(first, size))
             else:
                 args.update(action="set-formulas", formulas=[[FORMULA] * COLS] * PAGE)
             _, elapsed = measure(lambda: host.call("range", args))
@@ -155,15 +161,7 @@ def run(exe, report):
                 host.native = native.NativeOwners(case["owned_host"], case)
                 workload(host, path, case)
             finally:
-                try:
-                    if host.native is not None and host.process.poll() is None:
-                        native.cleanup_sessions(host, path, case)
-                finally:
-                    try:
-                        host.shutdown()
-                    finally:
-                        if host.native is not None:
-                            host.native.finish()
+                native.finalize_host(host, path, case, identity)
             require(case.get("fixture_sessions_closed") and case.get("host_exit_confirmed")
                     and case.get("native_exit_confirmed"), "Performance fixture cleanup unconfirmed.")
             case.pop("calls")

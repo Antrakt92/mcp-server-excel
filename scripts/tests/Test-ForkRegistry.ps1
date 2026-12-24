@@ -111,6 +111,8 @@ if ($args[0] -eq 'publish') { throw 'Synthetic loss of the publisher reply.' }
     $fixtureProof.releaseGate.passed = 'false'
     $null = Add-TestAsset 'VERIFICATION-RESULTS.json' ($fixtureProof | ConvertTo-Json)
     Test-RegistryFlow 'validate' 'Release verification*'
+    $fixture.exists = $true
+    Test-RegistryFlow 'validate' 'Release verification*'
     Write-Host 'Registry verifier checks passed.'
 } finally {
     foreach ($item in 'MockPublisher.ps1', 'event.json') {
