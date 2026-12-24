@@ -83,6 +83,7 @@ public sealed partial class ExcelControllerTests
                 Assert.False(row.GetProperty("canClose").GetBoolean());
                 Assert.Equal(pending, row.GetProperty("operationPending").GetBoolean());
                 Assert.Equal("WorkerUnavailable", row.GetProperty("blockingReason").GetString());
+                Assert.Equal("lastKnown", row.GetProperty("statusSnapshot").GetString());
                 Assert.Equal("Worker status failed.", row.GetProperty("blockingMessage").GetString());
                 Assert.Equal(pending || releasing || lastBlocker is not null ? "blocked" : "unconfirmed",
                     row.GetProperty("closeReadiness").GetString());

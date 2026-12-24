@@ -24,6 +24,7 @@ import tempfile
 import time
 import unittest
 import uuid
+from unittest.mock import patch
 
 sys.dont_write_bytecode = True
 
@@ -76,7 +77,18 @@ DATA = [["Item", "Count", "Approved"], ["synthetic", 7, True], ["other", 11, Fal
 GUARD_NAME = "PackagedGuard"
 CHART_NAME = "PackagedChart"
 CHART_TITLE = "Packaged native controls"
-PROBE_CODE = '''Public Function PackagedValue(ByVal token As Variant, ByVal amount As Variant) As String
+PROBE_CODE = '''Private runCount As Long
+
+Public Function IncrementCounter() As Long
+runCount = runCount + 1
+IncrementCounter = runCount
+End Function
+
+Public Function CounterValue() As Long
+CounterValue = runCount
+End Function
+
+Public Function PackagedValue(ByVal token As Variant, ByVal amount As Variant) As String
 PackagedValue = CStr(token) & ":" & CStr(amount)
 End Function
 
@@ -113,6 +125,66 @@ PackagedChartState = nativeTitle.Text & "|" & CStr(nativeTitle.Left) & "|" & CSt
 Exit Function
 Failed:
 PackagedChartState = "probe failed"
+End Function
+
+Public Sub PackagedShortcut()
+    Debug.Print 314159
+End Sub
+
+Public Function PrepareInterface() As Boolean
+Dim component As Object
+Dim button As Object
+Dim shape As Shape
+Set component = ThisWorkbook.VBProject.VBComponents.Add(3)
+component.Name = "PackagedForm"
+component.Designer.Caption = "Synthetic form"
+Set button = component.Designer.Controls.Add("Forms.CommandButton.1", "Confirm")
+button.Caption = "Confirm selection"
+Set button = Nothing
+Set component = Nothing
+Set shape = ThisWorkbook.Worksheets("Sheet1").Shapes.AddFormControl(xlButtonControl, 50, 200, 125, 25)
+shape.Name = "SheetButton"
+shape.OnAction = "PackagedShortcut"
+Set shape = Nothing
+Application.MacroOptions Macro:="'" & ThisWorkbook.Name & "'!PackagedShortcut", Description:="Synthetic shortcut", HasShortcutKey:=True, ShortcutKey:="D"
+PrepareInterface = True
+End Function
+
+Public Function VerifyInterface() As String
+Dim component As Object
+Dim path As String
+Dim handle As Integer
+Dim source As String
+Set component = ThisWorkbook.VBProject.VBComponents("PackagedForm")
+VerifyInterface = "form-type"
+If component.Type <> 3 Then Exit Function
+VerifyInterface = "form-caption"
+If component.Designer.Caption <> "Synthetic form" Then Exit Function
+VerifyInterface = "form-controls"
+If component.Designer.Controls.Count <> 1 Then Exit Function
+VerifyInterface = "button-caption"
+If component.Designer.Controls("Confirm").Caption <> "Confirm selection" Then Exit Function
+Set component = Nothing
+With ThisWorkbook.Worksheets("Sheet1").Shapes("SheetButton")
+    VerifyInterface = "button-type"
+    If .FormControlType <> xlButtonControl Then Exit Function
+    VerifyInterface = "button-action"
+    If .OnAction <> "PackagedShortcut" And .OnAction <> ThisWorkbook.Name & "!PackagedShortcut" And _
+        .OnAction <> "'" & ThisWorkbook.Name & "'!PackagedShortcut" Then Exit Function
+End With
+path = ThisWorkbook.Path & Application.PathSeparator & ThisWorkbook.Name & ".bas"
+ThisWorkbook.VBProject.VBComponents("PackagedSmoke").Export path
+handle = FreeFile
+Open path For Binary Access Read As #handle
+source = Space$(LOF(handle))
+Get #handle, , source
+Close #handle
+VerifyInterface = "procedure-body"
+If InStr(source, vbCrLf & "    Debug.Print 271828" & vbCrLf) = 0 Then Exit Function
+VerifyInterface = "description"
+If InStr(source, vbCrLf & "Attribute PackagedShortcut.VB_Description = ""Synthetic shortcut""" & vbCrLf) = 0 Then Exit Function
+VerifyInterface = "shortcut"
+If InStr(source, vbCrLf & "Attribute PackagedShortcut.VB_ProcData.VB_Invoke_Func = ""D\\n") > 0 Then VerifyInterface = "verified"
 End Function'''
 
 
@@ -197,6 +269,12 @@ def prepare_packaged_controls(host, identifier):
                                                               {"type": "number", "value": 7}]}, identifier)
     require(invoked.get("returnKind") == "string" and invoked.get("value") == "guarded:synthetic:7", "Packaged typed VBA result changed.")
     host.report["guarded_vba_and_typed_invoke"] = True
+    require(invoke_probe(host, identifier, "PrepareInterface").get("value") is True,
+            "The synthetic form and shortcut could not be prepared.")
+    saved = packaged_call(host, "vba.view", {"moduleName": "PackagedSmoke"}, identifier)
+    require(saved["code"].count("Debug.Print 314159") == 1, "Shortcut body is missing.")
+    packaged_call(host, "vba.replace-module", {"moduleName": "PackagedSmoke", "expectedSourceHash": saved["sourceHash"],
+                                             "vbaCode": saved["code"].replace("Debug.Print 314159", "Debug.Print 271828")}, identifier)
     packaged_call(host, "namedrange.create", {"name": GUARD_NAME, "reference": "=7"}, identifier)
     prepared = invoke_probe(host, identifier, "PackagedPrepareGuard")
     require(prepared.get("returnKind") == "boolean" and prepared.get("value") is True, "The hidden-name fixture was not prepared.")
@@ -245,10 +323,14 @@ def verify_saved_controls(host, path, identities, saved_hash):
     require(len(selected) == 1 and selected[0][1] is True, "The reopened synthetic fixture was not uniquely retained.")
     identifier = selected[0][0]
     host.native.capture(required=True)
+    outcome = invoke_probe(host, identifier, "VerifyInterface").get("value")
+    if outcome in ("form-type", "form-caption", "form-controls", "button-caption", "button-type", "button-action", "procedure-body", "description", "shortcut"):
+        raise SmokeError(f"Reopened VBA fixture differs at {outcome}.")
+    require(outcome == "verified", "The reopened VBA fixture could not be verified.")
     verify_packaged_controls(host, identifier)
     host.close(identifier)
     require(identities.file_identity(path)["sha256"] == saved_hash, "Native read probes altered the saved workbook.")
-    host.report.update(named_range_protection_passed=True, chart_controls_passed=True, fixture_macro_reopen_approved=True)
+    host.report.update(form_button_shortcut_passed=True, named_range_protection_passed=True, chart_controls_passed=True, fixture_macro_reopen_approved=True)
 
 
 def verify_page(page):
@@ -333,6 +415,14 @@ class NativeProcessHandle:
         require(result in (0, 258), "Native process exit query failed.")
         return result == 0
 
+    def exit_code(self):
+        query = self.kernel.GetExitCodeProcess
+        query.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+        query.restype = wintypes.BOOL
+        code = wintypes.DWORD()
+        require(query(self.handle, ctypes.byref(code)), "Owned native process exit code is unavailable.")
+        return code.value
+
     def close(self):
         if self.handle:
             handle, self.handle = self.handle, None
@@ -348,20 +438,34 @@ class NativeOwners:
         self.failures = report.setdefault("native_ownership_failures", [])
 
     def records(self):
-        if not self.registry.exists():
+        try:
+            # Path.glob suppresses access errors on recent Python versions.
+            paths = [path for path in self.registry.iterdir() if path.name.lower().endswith(".json")]
+        except FileNotFoundError:
             return []
-        paths = list(self.registry.glob("*.json"))
         require(len(paths) <= 4096, "Native registry inventory exceeded its diagnostic limit.")
         records = []
+        # A concurrent worker can briefly lock a registration during teardown.
+        # Bound the total delay across the inventory. Never skip a persistent denial.
+        delays_left = 25
         for path in paths:
-            try:
-                require(not path.is_symlink(), "Native registry link was refused.")
-                with path.open("rb") as stream:
-                    data = stream.read(65537)
+            while True:
+                try:
+                    require(not path.is_symlink(), "Native registry link was refused.")
+                    with path.open("rb") as stream:
+                        data = stream.read(65537)
+                    break
+                except FileNotFoundError:
+                    data = None
+                    break
+                except PermissionError:
+                    if not delays_left:
+                        raise
+                    delays_left -= 1
+                    time.sleep(0.1)
+            if data is not None:
                 require(len(data) <= 65536, "Native registry record exceeded its diagnostic limit.")
                 records.append(json.loads(data.decode("utf-8-sig")))
-            except FileNotFoundError:
-                continue
         return records
 
     def capture(self, required=False):
@@ -393,7 +497,12 @@ class NativeOwners:
         for handle, entry in self.handles.values():
             try:
                 entry["exit_confirmed"] = handle.wait(max(0, deadline - time.monotonic()))
-                if not entry["exit_confirmed"]:
+                if entry["exit_confirmed"]:
+                    entry["exit_code"] = handle.exit_code()
+                    if entry["exit_code"] != 0:
+                        self.failures.append({"phase": "abnormal_exit", "process_id": entry["process_id"],
+                                              "exit_code": entry["exit_code"]})
+                else:
                     self.failures.append({"phase": "wait", "process_id": entry["process_id"], "created_at_utc_filetime": entry["created_at_utc_filetime"]})
             except Exception as error:
                 self.failures.append({"phase": "wait", "exception_type": type(error).__name__, "process_id": entry["process_id"]})
@@ -607,6 +716,86 @@ def verify_view(value):
             "Packaged worksheet view did not match the requested native scroll and selection.")
 
 
+def finalize_host(host, path, case, benchmark):
+    """Call from finally to preserve the original failure alongside any cleanup failures."""
+    primary = sys.exception()
+    failures = []
+    try:
+        if host.native is None and host.process is not None:
+            case.setdefault("owned_host", benchmark.owned_process_identity(host.process))
+            host.native = NativeOwners(case["owned_host"], case)
+        if host.native is not None:
+            host.native.capture()
+    except Exception as error:
+        failures.append(type(error).__name__)
+        case.setdefault("native_ownership_failures", []).append({"phase": "before_cleanup", "exception_type": type(error).__name__})
+    try:
+        if host.process is not None and host.process.poll() is None:
+            cleanup_sessions(host, path, case)
+    except Exception as error:
+        failures.append(type(error).__name__)
+    try:
+        host.shutdown()
+    except Exception as error:
+        failures.append(type(error).__name__)
+    try:
+        require(host.native is not None, "Native ownership capture was not initialized.")
+        host.native.finish()
+    except Exception as error:
+        failures.append(type(error).__name__)
+    if failures:
+        case["cleanup_failure_types"] = failures
+        case["passed"] = False
+        if primary is None:
+            raise SmokeError("Owned fixture or host cleanup was not confirmed.")
+
+
+def verify_interrupted_reply(host, identifier):
+    """Drop a reply at the client boundary on an isolated synthetic counter."""
+    before = host.call("file_read", {"action": "list"})
+    controller = before.get("controllerId")
+    if controller is None:  # Older hosts can still run the smoke, but cannot pass the release gate.
+        return
+    require(uuid.UUID(controller).int != 0 and [item[host.id_key] for item in before["sessions"]] == [identifier],
+            "Unexpected controller or fixture.")
+    report = host.report["observer"] = {}
+    observer = McpHost(host.exe, host.protocol, report)
+    try:
+        observer.start()
+        operation = str(uuid.uuid4())
+        command = dict(command="vba.invoke", operationId=operation,
+                       args=dict(procedureName="PackagedSmoke.IncrementCounter", arguments=[]))
+        request = dict(action="run", workbook_session_id=identifier, commands=[command], stop_on_error=True)
+        host.next_id += 1
+        host.protocol.send(host.process, host.next_id, "tools/call", {"name": "batch", "arguments": request})
+        other = observer.call("file_read", {"action": "list"})
+        require(uuid.UUID(other["controllerId"]).int != 0 and other["controllerId"] != controller
+                and other["sessions"] == [], "Controllers did not isolate their session lists.")
+        host.response(host.next_id)  # Deliberately discard the tool result. Recover only by reading.
+        record = host.call("file_read", dict(action="operation-result", workbook_session_id=identifier,
+                                             operation_id=operation))
+        require(uuid.UUID(record["operationId"]) == uuid.UUID(operation) and record["command"] == "vba.invoke"
+                and record["state"] == "completed" and record["result"]["success"] is True
+                and record["operationEvidence"]["phase"] == "serviceResponseRecorded",
+                "The controller did not reconcile the lost reply.")
+        # Negative regression only. Never do this to recover a user's interrupted write.
+        duplicate = host.call("batch", request, expected_error=True)
+        require(len(duplicate["results"]) == 1 and duplicate["results"][0]["errorCategory"] == "Conflict",
+                "Duplicate operation was not explicitly rejected.")
+        require(invoke_probe(host, identifier, "CounterValue").get("value") == 1
+                and host.call("file_read", {"action": "list"}).get("controllerId") == controller,
+                "The counter changed more than once or its owner changed.")
+    finally:
+        primary = sys.exception()
+        try:
+            observer.shutdown()
+        except Exception as error:
+            report["cleanup_failure_types"] = [type(error).__name__]
+            if primary is None:
+                raise
+    host.report["lost_reply_and_controller_isolation"] = True
+
+
 def mcp_case(host, path, identities):
     created = host.call("file", {"action": "create", "file_path": str(path)})
     identifier = created[host.id_key]
@@ -614,6 +803,7 @@ def mcp_case(host, path, identities):
     host.call("range", {"action": "set-values", "workbook_session_id": identifier,
                         "sheet_name": "Sheet1", "range_address": "A1:C3", "values": DATA})
     prepare_packaged_controls(host, identifier)
+    verify_interrupted_reply(host, identifier)
     view = {"workbook_session_id": identifier, "sheet_name": "Sheet1"}
     verify_view(host.call("window", dict(view, action="set-view", top_left_cell="E20", select="H30:I32")))
     verify_view(host.call("window", dict(view, action="get-view")))
@@ -765,12 +955,12 @@ class ParserTests(unittest.TestCase):
                 self.calls.append((name, dict(args), identifier, expected_error))
                 action = args.get("action", name.split(".")[-1])
                 if action == "view":
-                    return {"sourceHash": "original"}
+                    return {"sourceHash": "original", "code": PROBE_CODE}
                 if action == "create" and args.get("name") == GUARD_NAME + " ":
                     return {"errorMessage": "Named range already exists"}
                 if action == "invoke":
                     procedure = args.get("procedure_name", args.get("procedureName"))
-                    if procedure.endswith("PackagedPrepareGuard"):
+                    if procedure.endswith(("PackagedPrepareGuard", "PrepareInterface")):
                         return {"returnKind": "boolean", "value": True}
                     value = ("guarded:synthetic:7" if procedure.endswith("PackagedValue") else
                              "=7|0" if procedure.endswith("PackagedNameState") else
@@ -832,6 +1022,8 @@ class ParserTests(unittest.TestCase):
                 require(name in ("vba", "vba.invoke"), "Unexpected recording call.")
                 require(args.get("workbook_session_id", identifier) == "reopened", "The replaced fixture identifier was ignored.")
                 procedure = args.get("procedure_name", args.get("procedureName"))
+                if procedure.endswith("VerifyInterface"):
+                    return {"returnKind": "string", "value": "shortcut" if self.wrong == "shortcut" else "verified"}
                 value = "=7|0" if procedure.endswith("PackagedNameState") else f"{CHART_TITLE}|16|12|1|{0xAC6824}|2.5|0"
                 return {"returnKind": "string", "value": "stale" if self.wrong == "native" else value}
 
@@ -846,7 +1038,7 @@ class ParserTests(unittest.TestCase):
                 return {"sha256": "changed" if self.wrong == "file" else "saved"}
 
         for id_key in (McpHost.id_key, CliHost.id_key):
-            for wrong in (None, "native", "file", "security"):
+            for wrong in (None, "native", "file", "security", "shortcut"):
                 with self.subTest(entry_point=id_key, wrong=wrong):
                     host = Host(wrong, id_key)
                     if wrong:
@@ -856,7 +1048,7 @@ class ParserTests(unittest.TestCase):
                         self.assertNotIn("chart_controls_passed", host.report)
                     else:
                         verify_saved_controls(host, Path("synthetic.xlsm"), Identities(wrong), "saved")
-                        self.assertEqual({"named_range_protection_passed": True, "chart_controls_passed": True,
+                        self.assertEqual({"form_button_shortcut_passed": True, "named_range_protection_passed": True, "chart_controls_passed": True,
                                           "fixture_macro_reopen_approved": True}, host.report)
                         self.assertEqual(["reopened"], host.closed)
                         self.assertEqual(2, host.native.captures)
@@ -969,6 +1161,30 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(path.name, report["retained_fixture_directory_name"])
         self.assertNotIn("private-marker", json.dumps(report))
 
+    def test_native_registry_retries_a_busy_record_and_keeps_ownership_checks(self):
+        controller = {"process_id": 321, "created_at_utc_filetime": 456}
+        record = {"controller": {"processId": 321, "startedAtUtcFileTime": 456},
+                  "worker": {"processId": 322, "startedAtUtcFileTime": 457},
+                  "excel": {"processId": 323, "startedAtUtcFileTime": 458}, "ownsExcel": True}
+        with tempfile.TemporaryDirectory() as folder:
+            registry = Path(folder)
+            entry = registry / "worker.json"
+            entry.write_text(json.dumps(record), encoding="utf-8")
+            owner = NativeOwners(controller, {}, registry=registry)
+            with patch.object(Path, "iterdir", side_effect=PermissionError):
+                with self.assertRaises(PermissionError):
+                    owner.records()
+            with entry.open("rb") as stream, patch.object(Path, "open", side_effect=[PermissionError(), stream]):
+                self.assertEqual([((322, 457), (323, 458))], selected_owned_records(owner.records(), controller))
+            with patch.object(Path, "open", side_effect=[PermissionError(), FileNotFoundError()]):
+                with self.assertRaises(SmokeError):
+                    owner.capture(required=True)
+            with patch.object(Path, "open", side_effect=[PermissionError()] * 26), patch.object(time, "sleep") as pause:
+                with self.assertRaises(PermissionError):
+                    owner.records()
+                self.assertGreater(pause.call_count, 0)
+                self.assertLessEqual(pause.call_count, 25)
+
     def test_native_registry_requires_exact_controller_and_rejects_attached(self):
         controller = {"process_id": 321, "created_at_utc_filetime": 456}
         record = {"controller": {"processId": 321, "startedAtUtcFileTime": 456},
@@ -984,6 +1200,9 @@ class ParserTests(unittest.TestCase):
         class Handle:
             def __init__(self, identity):
                 self.identity, self.closed = identity, False
+
+            def exit_code(self):
+                return 0
 
             def wait(self, seconds):
                 return self.identity[0] == 322
@@ -1013,12 +1232,22 @@ class ParserTests(unittest.TestCase):
         self.assertFalse(report["native_processes"][1]["exit_confirmed"])
 
     def test_native_exit_proof_survives_removed_registry_record(self):
+        self.check_exit(0)
+
+    def test_exit_proof_rejects_an_excel_crash_after_success(self):
+        self.check_exit(0xC0000005)
+
+    def check_exit(self, excel_exit):
         opened = []
 
         class Handle:
             def __init__(self, identity):
                 self.closed = False
+                self.identity = identity
                 opened.append(self)
+
+            def exit_code(self):
+                return excel_exit if self.identity[0] == 323 else 0
 
             def wait(self, seconds):
                 return True
@@ -1033,8 +1262,16 @@ class ParserTests(unittest.TestCase):
             "excel": {"processId": 323, "startedAtUtcFileTime": 458}, "ownsExcel": True}]
         owner.capture(required=True)
         owner.records = lambda: []
-        owner.finish(seconds=0)
-        self.assertTrue(report["native_exit_confirmed"])
+        if excel_exit:
+            with self.assertRaises(SmokeError):
+                owner.finish(seconds=0)
+            self.assertFalse(report["native_exit_confirmed"])
+            self.assertEqual([{"phase": "abnormal_exit", "process_id": 323, "exit_code": excel_exit}],
+                             report["native_ownership_failures"])
+        else:
+            owner.finish(seconds=0)
+            self.assertTrue(report["native_exit_confirmed"])
+        self.assertEqual(excel_exit, report["native_processes"][1]["exit_code"])
         self.assertEqual(2, len(opened))
         self.assertTrue(all(handle.closed for handle in opened))
         self.assertEqual({}, owner.handles)
@@ -1136,36 +1373,7 @@ def main():
                 run(host, path, benchmark)
                 case["passed"] = True
             finally:
-                primary = sys.exception()
-                failures = []
-                try:
-                    if host.native is None and host.process is not None:
-                        case.setdefault("owned_host", benchmark.owned_process_identity(host.process))
-                        host.native = NativeOwners(case["owned_host"], case)
-                    if host.native is not None:
-                        host.native.capture()
-                except Exception as error:
-                    failures.append(type(error).__name__)
-                    case.setdefault("native_ownership_failures", []).append({"phase": "before_cleanup", "exception_type": type(error).__name__})
-                try:
-                    if host.process is not None and host.process.poll() is None:
-                        cleanup_sessions(host, path, case)
-                except Exception as error:
-                    failures.append(type(error).__name__)
-                try:
-                    host.shutdown()
-                except Exception as error:
-                    failures.append(type(error).__name__)
-                try:
-                    require(host.native is not None, "Native ownership capture was not initialized.")
-                    host.native.finish()
-                except Exception as error:
-                    failures.append(type(error).__name__)
-                if failures:
-                    case["cleanup_failure_types"] = failures
-                    case["passed"] = False
-                    if primary is None:
-                        raise SmokeError("Owned fixture or host cleanup was not confirmed.")
+                finalize_host(host, path, case, benchmark)
         require(all(before[name] == benchmark.binary_identity(path) for name, path in executables.items()), "Packaged binaries changed during the smoke.")
         report["binary_hashes_unchanged"] = True
         report["success"] = all(case["passed"] and case.get("fixture_sessions_closed") and case.get("host_exit_confirmed") and case.get("native_exit_confirmed") for case in report["cases"])

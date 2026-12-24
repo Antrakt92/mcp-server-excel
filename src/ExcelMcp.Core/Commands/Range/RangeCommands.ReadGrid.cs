@@ -47,21 +47,27 @@ public partial class RangeCommands
             result.Values.Add(new List<object?>(dimensions.Columns));
             formulaRows?.Add(new List<string>(dimensions.Columns));
         }
-        int startRow = range.Row;
-        int startColumn = range.Column;
+        int? startRow = null, startColumn = null;
         Excel.Range? cells = null;
         try
         {
-            cells = range.Cells;
             foreach (var window in RangeReadWindow.Tiles(dimensions.Rows, dimensions.Columns))
             {
                 ct.ThrowIfCancellationRequested();
                 Excel.Range? anchor = null;
-                Excel.Range? tile = null;
+                Excel.Range? subrange = null;
                 try
                 {
-                    anchor = cells[window.RowOffset + 1, window.ColumnOffset + 1];
-                    tile = anchor.Resize[window.Rows, window.Columns];
+                    // A single tile already has the caller's exact rectangle. Only
+                    // acquire (and release) additional COM ranges for split reads.
+                    if (window.Rows != dimensions.Rows || window.Columns != dimensions.Columns)
+                    {
+                        cells ??= range.Cells;
+                        anchor = cells[window.RowOffset + 1, window.ColumnOffset + 1];
+                        subrange = anchor.Resize[window.Rows, window.Columns]
+                            ?? throw new InvalidOperationException("Excel did not return the requested read tile.");
+                    }
+                    var tile = subrange ?? range;
                     var grid = ExcelValueNormalizer.Normalize((object?)tile.Value2);
                     if (grid.RowCount != window.Rows || grid.ColumnCount != window.Columns)
                         throw new InvalidOperationException("Excel returned dimensions different from the requested read tile.");
@@ -108,7 +114,8 @@ public partial class RangeCommands
                             {
                                 budget.AddError(formula);
                                 value = ConvertMappedErrorForRead(value, formula,
-                                    startRow + window.RowOffset + row, startColumn + window.ColumnOffset + column,
+                                    (startRow ??= range.Row) + window.RowOffset + row,
+                                    (startColumn ??= range.Column) + window.ColumnOffset + column,
                                     result.CellErrors, code, error);
                                 budget.AddScalar(value);
                             }
@@ -120,7 +127,7 @@ public partial class RangeCommands
                 }
                 finally
                 {
-                    ComUtilities.Release(ref tile);
+                    ComUtilities.Release(ref subrange);
                     ComUtilities.Release(ref anchor);
                 }
             }
@@ -210,9 +217,13 @@ public partial class RangeCommands
                     ?? throw new ArgumentException(RangeHelpers.GetResolveError(sheetName, rangeAddress));
                 var dimensions = RequireReadRectangle(scope);
                 var window = RangeReadWindow.Create(dimensions.Rows, dimensions.Columns, rowOffset, columnOffset, pageRows, pageColumns);
-                cells = scope.Cells;
-                offset = cells[rowOffset + 1, columnOffset + 1];
-                page = offset.Resize[window.Rows, window.Columns];
+                if (window.Rows != dimensions.Rows || window.Columns != dimensions.Columns)
+                {
+                    cells = scope.Cells;
+                    offset = cells[rowOffset + 1, columnOffset + 1];
+                    page = offset.Resize[window.Rows, window.Columns]
+                        ?? throw new InvalidOperationException("Excel did not return the requested page.");
+                }
                 var result = new RangeReadPageResult
                 {
                     FilePath = batch.WorkbookPath,
@@ -226,7 +237,7 @@ public partial class RangeCommands
                     NextRowOffset = window.NextRowOffset,
                     NextColumnOffset = window.NextColumnOffset
                 };
-                ReadValueGrid(ctx, page, result, ct);
+                ReadValueGrid(ctx, page ?? scope, result, ct);
                 result.Success = true;
                 return result;
             }

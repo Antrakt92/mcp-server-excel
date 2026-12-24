@@ -178,6 +178,10 @@ If a client presents `arguments[].value` as string-only, use the
 
 ## Bounded workbook reads
 
+When cells are adjacent, request one rectangle such as `A1:A20` with
+`range_read(action="get-values")`. A batch can reduce client round trips for
+scattered addresses, but Excel still has to read each requested range.
+
 Use `range_read` action `get-used-range-info` for native bounds without values;
 formatting-only cells can inflate UsedRange. Fix a rectangular scope and call
 `get-values-page` with zero-based `row_offset`/`column_offset` and at most 10,000

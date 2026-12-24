@@ -1079,6 +1079,7 @@ internal sealed partial class ExcelController : IDisposable
                     if (blocked && copy["blockingReason"] is { } priorBlocker)
                         copy["lastKnownBlockingReason"] = priorBlocker.DeepClone();
                     copy["canClose"] = false;
+                    copy["statusSnapshot"] = "lastKnown";
                     copy["blockingReason"] = "WorkerUnavailable";
                     copy["blockingMessage"] = statusError ?? "The Excel worker is being released.";
                     copy["closeReadiness"] = blocked ? "blocked" : "unconfirmed";
@@ -1201,6 +1202,30 @@ internal sealed partial class ExcelController : IDisposable
                 catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
                 {
                     errors.Add(new(window.Process.ProcessId, $"{ex.GetType().Name}: {ex.Message}"));
+                }
+            }
+            // Excel can drop its last EXCEL7 window while an owned application and its
+            // worker still exist. A registry entry is evidence to report, never a new
+            // window, attach selection or authorization to claim the worker.
+            var seen = native.Windows.Select(window => window.Process).ToHashSet();
+            foreach (var record in retained)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (!record.OwnsExcel || record.ReleaseConfirmed || record.ExcelPreserved ||
+                    record.Excel is not { } excel || !seen.Add(excel))
+                    continue;
+
+                try
+                {
+                    if (new WorkerProcess(excel.ProcessId, excel.StartedAtUtcFileTime).IsAlive())
+                        errors.Add(new(excel.ProcessId,
+                            "A registered Excel process is still running with no discoverable workbook window. " +
+                            "Check the session and operation history on the original controller before closing or reopening."));
+                }
+                catch (Win32Exception)
+                {
+                    errors.Add(new(excel.ProcessId,
+                        "The registered Excel process could not be verified. Check the original controller before retrying."));
                 }
             }
             return new ServiceResponse

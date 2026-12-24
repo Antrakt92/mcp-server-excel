@@ -44,6 +44,29 @@ public sealed class PersistentServiceRangeReadBudgetTests(
     }
 
     [Fact]
+    public void SingleTileAndOffsetPage_PreserveCellErrorsAndAbsoluteAddresses()
+    {
+        var batch = _fixture.BatchToken;
+        var sheet = _fixture.CreateTestSheet(batch);
+        RequireSuccess(_commands.SetFormulas(batch, sheet, "C4:D5", [["=1", "=2"], ["=3", "=1/0"]]));
+
+        var whole = RequireSuccess(_commands.GetValuesPage(batch, sheet, "C4:D5", 0, 0, 5, 5));
+        Assert.Equal("$C$4:$D$5", whole.RangeAddress);
+        Assert.False(whole.HasMore);
+        RangeReadAssertions.Number(1, whole.Values[0][0]);
+        Assert.Equal("#DIV/0!", whole.Values[1][1]);
+        Assert.Equal("D5", Assert.Single(whole.CellErrors).CellAddress);
+
+        var offset = RequireSuccess(_commands.GetValuesPage(batch, sheet, "C4:D5", 1, 1, 1, 1));
+        Assert.Equal("$C$4:$D$5", offset.ScopeAddress);
+        Assert.Equal("$D$5", offset.RangeAddress);
+        Assert.Equal("#DIV/0!", Assert.Single(Assert.Single(offset.Values)));
+        var error = Assert.Single(offset.CellErrors);
+        Assert.Equal("D5", error.CellAddress);
+        Assert.Equal("=1/0", error.Formula);
+    }
+
+    [Fact]
     public void Tiles_AssembleCompleteRowsAndLastTileWithFormulaNotationAndErrorCoordinates()
     {
         var sheet = _fixture.CreateTestSheet(_fixture.BatchToken);

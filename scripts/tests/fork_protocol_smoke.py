@@ -184,6 +184,10 @@ def cleanup(process, readers, receipt=None):
 
 def process_metrics(process):
     """Read counters through the exact Popen handle; never enumerate other processes."""
+    return handle_metrics(int(process._handle))
+
+
+def handle_metrics(handle):
     from ctypes import wintypes
 
     class MemoryCounters(ctypes.Structure):
@@ -201,9 +205,9 @@ def process_metrics(process):
     query_handles.restype = wintypes.BOOL
     memory, handles = MemoryCounters(), wintypes.DWORD()
     memory.cb = ctypes.sizeof(memory)
-    if not query_memory(int(process._handle), ctypes.byref(memory), memory.cb):
+    if not query_memory(handle, ctypes.byref(memory), memory.cb):
         raise ctypes.WinError(ctypes.get_last_error())
-    if not query_handles(int(process._handle), ctypes.byref(handles)):
+    if not query_handles(handle, ctypes.byref(handles)):
         raise ctypes.WinError(ctypes.get_last_error())
     return {"handles": handles.value, "privateBytes": getattr(memory, "private"),
             "workingSetBytes": memory.working_set}

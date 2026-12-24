@@ -52,6 +52,25 @@ retains the original project's version numbers and contributor credits.
 | [3.0.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v3.0.0) | 2026-10-29 | Audit sessions, bounded reads, guarded VBA and CLI migration |
 | [2.5.4](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v2.5.4) | 2026-10-25 | First stable fork: process lifetime and portable packages |
 
+## Unreleased
+
+### Recover after an interrupted connection
+
+- Compare `controllerId` in session lists and discovery results before reusing a session ID. A new controller can have an empty list while a previous controller still owns the workbook.
+- If Excel drops its last workbook window while its registered process is still alive, discovery reports an incomplete result. A `lastKnown` marker distinguishes stale session counters from a current status check.
+- The CLI preserves partial list results when the daemon exits during a check. If a write loses its reply, [check the original operation](RECOVERY.md) before deciding whether to continue.
+
+### Read Excel data with fewer round trips
+
+- A read that fits in one tile reuses its Excel range. Full-page reads also avoid requesting a second copy of the range. Offset pages and Excel error addresses keep their original coordinates.
+- Power Query commands share lookup and cleanup code. The regression checks cover exact names and updates to existing queries.
+
+### Release checks and dependencies
+
+- The [Windows release check](BUILD.md#required-acceptance-before-publication) exercises both packaged clients and compares their saved workbooks with expected results. It checks process exit and benchmarks the packaged MCP against the previous release.
+- Stable releases trigger Registry publication and verification of the public URL and SHA-256. A changed controller can be detected after a restart. Reconnecting an old chat still depends on the client.
+- The server now uses MCP SDK 2.5.0. Hono 4.13.28 and the removal of Pillow affect development tools. See the [version inventory](DEPENDENCIES-UNRELEASED.md) for the full list of changed pins.
+
 ## 5.18.0 — 2026-12-21
 
 - Check saved print areas without opening Excel. Use MCP `summary_only` or CLI `--summary-only` for per-sheet counts without individual cell records. The audit reads cached results and does not recalculate formulas.

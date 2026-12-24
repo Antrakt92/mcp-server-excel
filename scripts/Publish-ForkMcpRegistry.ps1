@@ -21,18 +21,28 @@ $version = $Tag.Substring(1)
 $bundleName = "ExcelMcp-Antrakt-MCPB-$version-win-x64.mcpb"
 $publisherPath = (Resolve-Path -LiteralPath $Publisher).Path
 
-if ($Publish -and ($env:GITHUB_ACTIONS -cne 'true' -or
-        $env:GITHUB_REPOSITORY -cne $repository -or
-        $env:GITHUB_REF -cne 'refs/heads/main' -or
-        $env:GITHUB_EVENT_NAME -cne 'workflow_dispatch')) {
-    throw 'Publication requires a manually started workflow on the fork main branch.'
+$automatic = $env:GITHUB_EVENT_NAME -ceq 'release'
+if ($Publish) {
+    $manual = $env:GITHUB_EVENT_NAME -ceq 'workflow_dispatch' -and $env:GITHUB_REF -ceq 'refs/heads/main'
+    if ($env:GITHUB_ACTIONS -cne 'true' -or $env:GITHUB_REPOSITORY -cne $repository -or
+            -not ($manual -or ($automatic -and $env:GITHUB_REF -ceq "refs/tags/$Tag"))) {
+        throw 'Publication requires a stable release on the fork or a manual dispatch on main.'
+    }
 }
 
 $release = gh api "repos/$repository/releases/latest" | ConvertFrom-Json
 if ($release.tag_name -cne $Tag -or $release.draft -or $release.prerelease) {
     throw "Select the latest stable fork release. GitHub reports '$($release.tag_name)'."
 }
-git merge-base --is-ancestor "refs/tags/$Tag^{commit}" HEAD
+$commit = git rev-parse --verify "refs/tags/$Tag^{commit}"
+git merge-base --is-ancestor $commit HEAD
+if ($Publish -and $automatic) {
+    $event = Get-Content -LiteralPath $env:GITHUB_EVENT_PATH -Raw | ConvertFrom-Json
+    if ($event.action -cne 'published' -or $event.release.id -ne $release.id -or
+            $event.release.tag_name -cne $Tag -or $env:GITHUB_SHA -cne $commit) {
+        throw 'The event, latest GitHub release and tagged commit must agree.'
+    }
+}
 
 function Receive-ReleaseAsset([string]$Filename) {
     $asset = @($release.assets | Where-Object name -CEQ $Filename)
@@ -76,6 +86,17 @@ try {
     Test-Manifest (Get-Content -LiteralPath $manifest.Path -Raw | ConvertFrom-Json)
     & $publisherPath validate $manifest.Path
 
+    if ($Publish) {
+        $proof = Get-Content -LiteralPath (Receive-ReleaseAsset 'VERIFICATION-RESULTS.json').Path -Raw | ConvertFrom-Json
+        if ($proof.version -cne $version -or $proof.sourceCommit -cne $commit -or
+                $proof.sourceTree -cne (git rev-parse "$commit^{tree}") -or $proof.sourceDirty -isnot [bool] -or
+                $proof.sourceDirty -or $proof.bundle.sha256 -cne $bundle.Hash -or
+                $proof.bundle.registryManifestSHA256 -cne $manifest.Hash -or
+                $proof.releaseGate.passed -isnot [bool] -or !$proof.releaseGate.passed) {
+            throw 'Release verification does not cover this tagged source, manifest and bundle.'
+        }
+    }
+
     $versionsUrl = "$registry/v0.1/servers/$([Uri]::EscapeDataString($name))/versions"
     $exactUrl = "$versionsUrl/$version"
     $prior = Invoke-WebRequest -Uri $exactUrl -TimeoutSec 25 -SkipHttpErrorCheck
@@ -95,6 +116,11 @@ try {
         return
     }
 
+    # Reconcile a possible newer release before taking the one publishing action.
+    $latestRelease = gh api "repos/$repository/releases/latest" | ConvertFrom-Json
+    if ($latestRelease.id -ne $release.id -or $latestRelease.tag_name -cne $Tag) {
+        throw 'The latest stable release changed during verification.'
+    }
     & $publisherPath login github-oidc
     try {
         try {
@@ -103,27 +129,34 @@ try {
             Write-Warning 'Publisher returned an error. Reconcile public state before retrying.'
         }
 
-        for ($attempt = 0; $attempt -lt 6; $attempt++) {
-            $exact = Invoke-WebRequest -Uri $exactUrl -TimeoutSec 25 -SkipHttpErrorCheck
-            if ($exact.StatusCode -eq 200) {
-                $latest = Invoke-RestMethod -Uri "$versionsUrl/latest" -TimeoutSec 25
-                if ($latest.server.version -ceq $version) {
-                    Test-RegistryListing ($exact.Content | ConvertFrom-Json)
-                    Test-RegistryListing $latest
-                    Write-Host "Registry serves $Tag as the active latest release. SHA-256: $($bundle.Hash)"
-                    return
-                }
-            } elseif ($exact.StatusCode -ne 404) {
-                throw "Registry readback returned HTTP $($exact.StatusCode)."
+        for ($attempt = 0; $attempt -lt 12; $attempt++) {
+            if ($attempt) { Start-Sleep -Seconds 5 }
+            try {
+                $exact = Invoke-WebRequest -Uri $exactUrl -TimeoutSec 15 -SkipHttpErrorCheck
+                $latest = Invoke-WebRequest -Uri "$versionsUrl/latest" -TimeoutSec 15 -SkipHttpErrorCheck
+            } catch {
+                Write-Warning 'Registry readback unavailable. Retrying reads only.'
+                continue
             }
-            Start-Sleep -Seconds 4
+            foreach ($response in $exact, $latest) {
+                if ($response.StatusCode -notin 200,404,429 -and $response.StatusCode -lt 500) {
+                    throw "Registry readback returned HTTP $($response.StatusCode)."
+                }
+            }
+            if ($exact.StatusCode -ne 200 -or $latest.StatusCode -ne 200) { continue }
+            $current = $latest.Content | ConvertFrom-Json
+            if ($current.server.version -cne $version) { continue }
+            Test-RegistryListing ($exact.Content | ConvertFrom-Json)
+            Test-RegistryListing $current
+            Write-Host "Registry serves $Tag as the active latest release. SHA-256: $($bundle.Hash)"
+            return
         }
         throw "Registry publication of $Tag is unconfirmed. Reconcile '$exactUrl' before retrying."
     } finally {
         & $publisherPath logout
     }
 } finally {
-    foreach ($filename in 'server.json', $bundleName) {
+    foreach ($filename in 'server.json', $bundleName, 'VERIFICATION-RESULTS.json') {
         $path = Join-Path $tempDirectory $filename
         if (Test-Path -LiteralPath $path -PathType Leaf) { Remove-Item -LiteralPath $path }
     }
