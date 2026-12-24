@@ -8,7 +8,6 @@ dependencies = [
     "pytest-asyncio>=1.4",
     "pytest-skill-engineering==1.0.8",
     "pytest-timeout>=2.4.0",
-    "pillow>=12.3.0",
 ]
 
 [tool.pytest.ini_options]
