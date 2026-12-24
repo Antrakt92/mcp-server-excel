@@ -24,6 +24,7 @@ import tempfile
 import time
 import unittest
 import uuid
+from unittest.mock import patch
 
 sys.dont_write_bytecode = True
 
@@ -437,20 +438,34 @@ class NativeOwners:
         self.failures = report.setdefault("native_ownership_failures", [])
 
     def records(self):
-        if not self.registry.exists():
+        try:
+            # Path.glob suppresses access errors on recent Python versions.
+            paths = [path for path in self.registry.iterdir() if path.name.lower().endswith(".json")]
+        except FileNotFoundError:
             return []
-        paths = list(self.registry.glob("*.json"))
         require(len(paths) <= 4096, "Native registry inventory exceeded its diagnostic limit.")
         records = []
+        # A concurrent worker can briefly lock a registration during teardown.
+        # Bound the total delay across the inventory. Never skip a persistent denial.
+        delays_left = 25
         for path in paths:
-            try:
-                require(not path.is_symlink(), "Native registry link was refused.")
-                with path.open("rb") as stream:
-                    data = stream.read(65537)
+            while True:
+                try:
+                    require(not path.is_symlink(), "Native registry link was refused.")
+                    with path.open("rb") as stream:
+                        data = stream.read(65537)
+                    break
+                except FileNotFoundError:
+                    data = None
+                    break
+                except PermissionError:
+                    if not delays_left:
+                        raise
+                    delays_left -= 1
+                    time.sleep(0.1)
+            if data is not None:
                 require(len(data) <= 65536, "Native registry record exceeded its diagnostic limit.")
                 records.append(json.loads(data.decode("utf-8-sig")))
-            except FileNotFoundError:
-                continue
         return records
 
     def capture(self, required=False):
@@ -1145,6 +1160,30 @@ class ParserTests(unittest.TestCase):
         self.assertEqual("PermissionError", report["fixture_cleanup_failure_type"])
         self.assertEqual(path.name, report["retained_fixture_directory_name"])
         self.assertNotIn("private-marker", json.dumps(report))
+
+    def test_native_registry_retries_a_busy_record_and_keeps_ownership_checks(self):
+        controller = {"process_id": 321, "created_at_utc_filetime": 456}
+        record = {"controller": {"processId": 321, "startedAtUtcFileTime": 456},
+                  "worker": {"processId": 322, "startedAtUtcFileTime": 457},
+                  "excel": {"processId": 323, "startedAtUtcFileTime": 458}, "ownsExcel": True}
+        with tempfile.TemporaryDirectory() as folder:
+            registry = Path(folder)
+            entry = registry / "worker.json"
+            entry.write_text(json.dumps(record), encoding="utf-8")
+            owner = NativeOwners(controller, {}, registry=registry)
+            with patch.object(Path, "iterdir", side_effect=PermissionError):
+                with self.assertRaises(PermissionError):
+                    owner.records()
+            with entry.open("rb") as stream, patch.object(Path, "open", side_effect=[PermissionError(), stream]):
+                self.assertEqual([((322, 457), (323, 458))], selected_owned_records(owner.records(), controller))
+            with patch.object(Path, "open", side_effect=[PermissionError(), FileNotFoundError()]):
+                with self.assertRaises(SmokeError):
+                    owner.capture(required=True)
+            with patch.object(Path, "open", side_effect=[PermissionError()] * 26), patch.object(time, "sleep") as pause:
+                with self.assertRaises(PermissionError):
+                    owner.records()
+                self.assertGreater(pause.call_count, 0)
+                self.assertLessEqual(pause.call_count, 25)
 
     def test_native_registry_requires_exact_controller_and_rejects_attached(self):
         controller = {"process_id": 321, "created_at_utc_filetime": 456}
