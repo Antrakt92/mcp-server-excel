@@ -41,6 +41,9 @@
     <Deterministic>true</Deterministic>
     <ContinuousIntegrationBuild Condition="'$(CI)' == 'true'">true</ContinuousIntegrationBuild>
 
+    <!-- GitHub's automatic NuGet submission restores Windows projects on Linux. -->
+    <EnableWindowsTargeting Condition="'$(GITHUB_ACTIONS)' == 'true' and '$(OS)' != 'Windows_NT' and '$(EnableWindowsTargeting)' == ''">true</EnableWindowsTargeting>
+
     <!-- Code Analysis -->
     <EnableNETAnalyzers>true</EnableNETAnalyzers>
     <AnalysisLevel>latest</AnalysisLevel>
