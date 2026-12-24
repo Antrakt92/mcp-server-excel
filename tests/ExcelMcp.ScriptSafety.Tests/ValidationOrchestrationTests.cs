@@ -135,10 +135,18 @@ public sealed class ValidationOrchestrationTests
                 throw 'Native CI selection must not install or compile a custom tool.'
             }
             $packages = [regex]::Match($workflow, '(?s)  packages:\r?\n(.*?)(?=\r?\n  [a-zA-Z0-9_-]+:\r?\n|$)').Groups[1].Value
-            $setup = [regex]::Match($packages, '(?s)- name: Setup \.NET\r?\n(?<step>.*?)(?=\r?\n      - name:|\z)')
-            if (-not $setup.Success -or -not $setup.Groups['step'].Value.Contains("if: needs.changes.outputs.package_dotnet == 'true'") -or
-                -not $setup.Groups['step'].Value.Contains('global-json-file: global.json')) {
-                throw 'Native package builds must set up the selected repository SDK.'
+            $release = Get-Content .\.github\workflows\release.yml -Raw
+            foreach ($jobName in @('tests', 'packages', 'build-packages')) {
+                $source = if ($jobName -eq 'build-packages') { $release } else { $workflow }
+                $job = [regex]::Match($source, "(?ms)^  $($jobName):\r?\n(.*?)(?=^  [a-zA-Z0-9_-]+:\r?\n|\z)").Groups[1].Value
+                $setup = ($job -split '(?m)^      - ' | Where-Object { $_ -match 'uses: actions/setup-dotnet@' })
+                if (-not $setup -or -not $setup.Contains('global-json-file: global.json') -or
+                    -not $setup.Contains("dotnet-version: '10.0.x'")) {
+                    throw "$jobName must install the pinned SDK and the .NET 10 runtimes for tests and tools."
+                }
+                if ($jobName -eq 'packages' -and -not $setup.Contains("if: needs.changes.outputs.package_dotnet == 'true'")) {
+                    throw 'Only native package builds should install the SDK.'
+                }
             }
             $npm = [regex]::Match($workflow, '(?s)  npm:\r?\n(.*?)(?=\r?\n  [a-zA-Z0-9_-]+:\r?\n|$)').Groups[1].Value
             if (-not $npm.Contains('npm test --prefix npm-packages/shared') -or $npm.Contains('actions/setup-dotnet')) {

@@ -1,9 +1,16 @@
 <Project>
 
-  <!-- Approved exception for StringTools 18.11.0: .NET 10 uses its netstandard2.0 asset.
+  <!-- Approved exception for StringTools 18.13.1: .NET 10 uses its netstandard2.0 asset.
        The publisher does not claim .NET 10 support. Override only this package's
        warning target; leave other packages' framework support warnings enabled. -->
   <Target Name="NETStandardCompatError_Microsoft_NET_StringTools_net11_0" />
+
+  <!-- Run the temporary Roslyn toolset in a fresh compiler process on the SDK runtime.
+       A shared server can still be using .NET 10, which cannot load Immutable 11. -->
+  <PropertyGroup>
+    <UseSharedCompilation>false</UseSharedCompilation>
+    <CscEnvironment>$(CscEnvironment);DOTNET_ROLL_FORWARD=LatestMajor</CscEnvironment>
+  </PropertyGroup>
 
   <ItemGroup Condition="$([System.String]::Copy('$(MSBuildProjectDirectory)').StartsWith('$(MSBuildThisFileDirectory)src')) AND '$(MSBuildProjectName)' != 'ExcelMcp.Analyzers'">
     <ProjectReference Include="$(MSBuildThisFileDirectory)src\ExcelMcp.Analyzers\ExcelMcp.Analyzers.csproj"

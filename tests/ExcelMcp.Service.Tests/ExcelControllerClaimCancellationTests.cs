@@ -46,8 +46,8 @@ public sealed partial class ExcelControllerTests
             if (afterCommit)
                 await target.Committed.Task.WaitAsync(TimeSpan.FromSeconds(3));
             cancellation.Cancel();
-            if (afterCommit)
-                await Task.WhenAny(discovery, Task.Delay(100));
+            if (afterCommit && !discovery.IsCompleted)
+                await Task.Delay(TimeSpan.FromMilliseconds(100));
             target.Finish.TrySetResult();
 
             var result = await discovery.WaitAsync(TimeSpan.FromSeconds(3));

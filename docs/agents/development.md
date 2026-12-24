@@ -65,8 +65,9 @@ link as automatic discovery or import.
 ## Windows setup
 
 Install PowerShell 7.4 or later (`pwsh`), the .NET SDK selected by `global.json`,
-and Node.js 24 LTS. Windows PowerShell 5.1 is not supported; scripts enforce the
-minimum version, not a particular patch release.
+and Node.js 24 LTS. Install the .NET 10 SDK alongside the selected SDK for the
+[runtimes used by tests and packaged tools](../fork/BUILD.md#toolchain-compatibility).
+Scripts require at least PowerShell 7.4 and cannot run under Windows PowerShell 5.1.
 Website work also needs Python 3.13.
 
 Building Excel automation code additionally requires Microsoft's
