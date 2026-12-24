@@ -114,7 +114,7 @@ public class PowerQueryTestsFixture : IAsyncLifetime
         };
 
         using var batch = ExcelBatch.CreateNewWorkbook(templatePath, isMacroEnabled: false);
-        var powerQueryCommands = new PowerQueryCommands(new DataModelCommands());
+        var powerQueryCommands = new PowerQueryCommands();
         powerQueryCommands.Create(
             batch, "BasicQuery", File.ReadAllText(mCodeFiles[0]), PowerQueryLoadMode.ConnectionOnly);
         powerQueryCommands.Create(

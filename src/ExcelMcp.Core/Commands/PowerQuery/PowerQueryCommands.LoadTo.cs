@@ -57,7 +57,6 @@ public partial class PowerQueryCommands
         var started = System.Diagnostics.Stopwatch.GetTimestamp();
         return ExcelBatchWait.Execute(batch, timeout, (ctx, ct) =>
         {
-            Excel.Queries? queries = null;
             Excel.WorkbookQuery? query = null;
             bool destinationsChanging = false;
             var result = new PowerQueryLoadResult
@@ -71,38 +70,12 @@ public partial class PowerQueryCommands
 
             try
             {
-                // STEP 1: Find the Power Query
-                queries = ctx.Book.Queries;
-                query = null;
-                for (int i = 1; i <= queries.Count; i++)
-                {
-                    Excel.WorkbookQuery? q = null;
-                    try
-                    {
-                        q = queries.Item(i);
-                        string qName = q.Name?.ToString() ?? "";
-                        if (qName.Equals(queryName, StringComparison.OrdinalIgnoreCase))
-                        {
-                            query = q;
-                            q = null; // Don't release - keeping reference
-                            break;
-                        }
-                    }
-                    finally
-                    {
-                        ComUtilities.Release(ref q!);
-                    }
-                }
-
-                if (query == null)
-                {
-                    throw new InvalidOperationException($"Query '{queryName}' not found.");
-                }
+                query = RequireQuery(ctx.Book, queryName);
 
                 if (requiresWorksheet)
                     PreflightWorksheetLoad(ctx.Book, queryName, targetSheet!, targetCellAddress, ct);
 
-                // STEP 2: Always clean up current destinations before applying the new load mode.
+                // Always clean up current destinations before applying the new load mode.
                 // This ensures clean state transitions in all directions:
                 // LoadToTable → DataModel (removes old ListObject + worksheet connection)
                 // DataModel → LoadToTable (removes old Data Model connection)
@@ -111,7 +84,7 @@ public partial class PowerQueryCommands
                 destinationsChanging = true;
                 UnloadFromDestinations(ctx.Book, queryName);
 
-                // STEP 3: Apply load destination based on mode
+                // Apply load destination based on mode
                 switch (loadMode)
                 {
                     case PowerQueryLoadMode.LoadToTable:
@@ -158,8 +131,7 @@ public partial class PowerQueryCommands
             }
             finally
             {
-                ComUtilities.Release(ref query!);
-                ComUtilities.Release(ref queries!);
+                ComUtilities.Release(ref query);
             }
         });
     }

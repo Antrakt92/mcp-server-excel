@@ -16,41 +16,28 @@ public partial class PowerQueryCommands : IPowerQueryCommands
 
     private readonly PowerQueryTraceReader _traceReader;
 
-    /// <summary>
-    /// Constructor with dependency injection for atomic Data Model operations
-    /// </summary>
-    /// <param name="dataModelCommands">Data Model commands for atomic refresh operations in SetLoadToDataModelAsync</param>
-    public PowerQueryCommands(IDataModelCommands dataModelCommands, IPowerQueryTraceSettings? traceSettings = null)
+    /// <summary>Creates Power Query commands using the supplied or local Excel trace settings.</summary>
+    public PowerQueryCommands(IPowerQueryTraceSettings? traceSettings = null)
     {
-        ArgumentNullException.ThrowIfNull(dataModelCommands);
         var settings = traceSettings ?? new RegistryPowerQueryTraceSettings();
         _traceReader = new PowerQueryTraceReader(settings.TraceFolder);
     }
 
-    /// <summary>
-    /// Validates Power Query name length and content
-    /// Excel limit: 80 characters for Power Query names
-    /// </summary>
-    /// <param name="queryName">Query name to validate</param>
-    /// <param name="errorMessage">Error message if validation fails</param>
-    /// <returns>True if valid, false otherwise</returns>
-    private static bool ValidateQueryName(string queryName, out string? errorMessage)
+    private static void ValidateQueryName(string queryName)
     {
         if (string.IsNullOrWhiteSpace(queryName))
-        {
-            errorMessage = "Query name cannot be empty or whitespace";
-            return false;
-        }
+            throw new ArgumentException("Query name cannot be empty or whitespace", nameof(queryName));
 
         if (queryName.Length > 80)
-        {
-            errorMessage = $"Query name exceeds Excel's 80-character limit (current length: {queryName.Length})";
-            return false;
-        }
-
-        errorMessage = null;
-        return true;
+            throw new ArgumentException(
+                $"Query name exceeds Excel's 80-character limit (current length: {queryName.Length})",
+                nameof(queryName));
     }
+
+    // The caller owns the returned COM reference.
+    private static Excel.WorkbookQuery RequireQuery(Excel.Workbook workbook, string queryName) =>
+        PowerQuery.PowerQueryHelpers.FindQueryByExactName(workbook, queryName)
+            ?? throw new InvalidOperationException($"Query '{queryName}' not found.");
 
     private static string? ClassifyPowerQueryError(string message)
     {

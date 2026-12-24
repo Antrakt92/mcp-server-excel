@@ -28,11 +28,7 @@ public partial class PowerQueryCommands
             RefreshTime = DateTime.Now
         };
 
-        // Validate query name
-        if (!ValidateQueryName(queryName, out string? validationError))
-        {
-            throw new ArgumentException(validationError, nameof(queryName));
-        }
+        ValidateQueryName(queryName);
 
         timeout = NormalizeRefreshTimeout(timeout);
         DateTime traceStartUtc = DateTime.UtcNow;

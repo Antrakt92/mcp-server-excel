@@ -285,7 +285,7 @@ public sealed class PowerQueryTraceCommandsTests
             Path.Combine(folder.Path, "EXCEL.42.2026-10-15T07-27-19-661979.log"),
             TraceLine("run/excel", 42, null, "00:00:02", null));
         var settings = new FakeTraceSettings(folder.Path, new PowerQueryTracingSnapshot(1, 15));
-        var commands = new PowerQueryCommands(new DataModelCommands(), settings);
+        var commands = new PowerQueryCommands(settings);
         var single = new PowerQueryRefreshResult { Success = true };
         var all = new PowerQueryRefreshAllResult { Success = true };
         var start = new DateTime(2026, 10, 15, 7, 27, 19, DateTimeKind.Utc);
@@ -315,7 +315,7 @@ public sealed class PowerQueryTraceCommandsTests
         var path = Path.Combine(folder.Path, "EXCEL.42.2026-10-15T07-27-19-661979.log");
         using var lockedFile = new FileStream(path, FileMode.Create, FileAccess.ReadWrite, FileShare.None);
         var settings = new FakeTraceSettings(folder.Path, new PowerQueryTracingSnapshot(1, 15));
-        var commands = new PowerQueryCommands(new DataModelCommands(), settings);
+        var commands = new PowerQueryCommands(settings);
         var result = new PowerQueryRefreshResult { Success = true, QueryName = "Example" };
         var start = new DateTime(2026, 10, 15, 7, 0, 0, DateTimeKind.Utc);
 
@@ -339,7 +339,7 @@ public sealed class PowerQueryTraceCommandsTests
         var path = Path.Combine(folder.Path, "EXCEL.42.2026-10-15T07-27-19-661979.log");
         using var lockedFile = new FileStream(path, FileMode.Create, FileAccess.ReadWrite, FileShare.None);
         var settings = new FakeTraceSettings(folder.Path, new PowerQueryTracingSnapshot(1, 15));
-        var commands = new PowerQueryCommands(new DataModelCommands(), settings);
+        var commands = new PowerQueryCommands(settings);
         var result = new PowerQueryRefreshAllResult { Success = success, ErrorMessage = error };
         var start = new DateTime(2026, 10, 15, 7, 0, 0, DateTimeKind.Utc);
 

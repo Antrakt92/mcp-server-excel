@@ -88,7 +88,7 @@ public sealed class ExcelMcpService : IDisposable
         _powerQueryTraceCommands = new PowerQueryTraceCommands(
             _pqTraceSettings.TraceFolder,
             ResolveSessionProcess);
-        _powerQueryCommands = new PowerQueryCommands(_dataModelCommands, _pqTraceSettings);
+        _powerQueryCommands = new PowerQueryCommands(_pqTraceSettings);
         _daemonHost = new DaemonHost(
             request => trackDaemonRequest == null
                 ? ProcessAsync(request)

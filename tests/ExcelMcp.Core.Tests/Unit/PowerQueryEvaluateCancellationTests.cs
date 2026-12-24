@@ -18,7 +18,7 @@ public sealed class PowerQueryEvaluateCancellationTests
     public void Evaluate_UsesCancelableOperationToken()
     {
         using var batch = new CapturingBatch();
-        var commands = new PowerQueryCommands(new DataModelCommands());
+        var commands = new PowerQueryCommands();
 
         Assert.Throws<ProbeException>(() =>
             commands.Evaluate(batch, "let Source = #table({\"Value\"}, {{1}}) in Source"));
@@ -33,7 +33,7 @@ public sealed class PowerQueryEvaluateCancellationTests
         {
             CancelDuringExecution = true
         };
-        var commands = new PowerQueryCommands(new DataModelCommands());
+        var commands = new PowerQueryCommands();
 
         var exception = Assert.Throws<TimeoutException>(() =>
             commands.Evaluate(batch, "let Source = #table({\"Value\"}, {{1}}) in Source"));
