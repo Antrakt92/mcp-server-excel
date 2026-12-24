@@ -88,6 +88,46 @@ Existing fork 3.0.0 release
 archives and their verification receipts retain their original upstream 2.6.0
 base; source synchronization does not rebuild or replace published assets.
 
+## Required acceptance before publication
+
+Build in a separate clean checkout at the intended tag commit. Use a Windows
+x64 desktop with Excel, Python 3.11 or later and GitHub CLI access to this
+fork's last stable release. The test user must already allow the fixture's VBA
+project access and macro execution. Leave Office security settings unchanged.
+Run tests serially and leave user workbooks alone. Use a new private evidence
+directory outside the release assets and the checkout.
+
+```powershell
+$evidence = Join-Path ([IO.Path]::GetTempPath()) "excel-acceptance-$([guid]::NewGuid().ToString('N'))"
+python -B scripts/tests/fork_release_gate.py --packages "artifacts/fork/$forkVersion" --evidence $evidence
+if ($LASTEXITCODE) { throw "Release acceptance failed. Inspect $evidence before continuing." }
+```
+
+The check requires the six original builder outputs. It verifies ZIP contents,
+the bundled executable, the MCPB launch command and Registry metadata. It tests
+protocol startup, idle health, controller identity, broken stdout and parent loss.
+The CLI and MCP each create, change, save and reopen disposable workbooks. Tests
+cover VBA, a UserForm button, a worksheet button, macro shortcuts and desktop process
+exit. A separate client checks controller isolation. After discarding an operation
+reply, the test reconciles the receipt and verifies duplicate rejection on a synthetic
+counter. Never replay a user write on the strength of a transport error.
+
+The benchmark downloads the previous stable MCP ZIP and checks its GitHub digest.
+It measures both builds on the same machine, with three fresh hosts per build.
+Each run writes and reads 100,000 values, writes 100,000 formulas, saves and reopens
+the file, and verifies all results. It alternates 20 individual calls with a batch
+of 20 and compares them with one rectangular read. A median slowdown must exceed
+both 50% and 100 ms (20 ms for the rectangle) to fail. The final sample after
+205 operations must stay within 256 additional handles and 128 MiB of additional
+private memory per process after warmup. These are local regression thresholds.
+A failure needs investigation and a fresh run on clean outputs.
+
+Success adds `VERIFICATION-RESULTS.json` and refreshes `SHA256SUMS`. Keep raw logs
+and process identities private. Upload only the seven verified files from the
+output directory. The [publication workflow](OVERVIEW.md#build-and-verify) checks
+the receipt against the tagged tree and the public bundle before publishing to
+the Registry. The local gate itself has no publishing step.
+
 ## Toolchain compatibility
 
 Use the .NET 11 SDK selected by `global.json` (11.0.101). For tests and

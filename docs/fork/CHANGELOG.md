@@ -7,6 +7,7 @@ retains the original project's version numbers and contributor credits.
 
 | Version | Published | Summary |
 | --- | --- | --- |
+| [5.19.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.19.0) | 2026-12-24 | Detect controller changes and verify packaged Excel workflows |
 | [5.18.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.18.0) | 2026-12-21 | Print audit summaries and literal-text CSV imports |
 | [5.17.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.17.0) | 2026-12-16 | Clearer VBA comparisons for saved workbooks |
 | [5.16.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.16.0) | 2026-12-16 | Interactive CLI batches for Excel |
@@ -51,6 +52,24 @@ retains the original project's version numbers and contributor credits.
 | [3.0.1](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v3.0.1) | 2026-10-29 | Named-range and chart fixes, idle-resource repair, dependency updates |
 | [3.0.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v3.0.0) | 2026-10-29 | Audit sessions, bounded reads, guarded VBA and CLI migration |
 | [2.5.4](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v2.5.4) | 2026-10-25 | First stable fork: process lifetime and portable packages |
+
+## 5.19.0 — 2026-12-24
+
+### Recover after an interrupted connection
+
+- Compare `controllerId` in session lists and discovery results before reusing a session ID. A new controller can have an empty list while a previous controller still owns the workbook.
+- The CLI preserves partial list results when the daemon exits during a check. If a write loses its reply, [check the original operation](RECOVERY.md) before deciding whether to continue.
+
+### Read Excel data with fewer round trips
+
+- A read that fits in one tile reuses its Excel range. Full-page reads also avoid requesting a second copy of the range. Offset pages and Excel error addresses keep their original coordinates.
+- Power Query commands share lookup and cleanup code. The regression checks cover exact names and updates to existing queries.
+
+### Release checks and dependencies
+
+- The [Windows release check](BUILD.md#required-acceptance-before-publication) exercises both packaged clients and compares their saved workbooks with expected results. It checks process exit and benchmarks the packaged MCP against the previous release.
+- Stable releases trigger Registry publication and verification of the public URL and SHA-256. A changed controller can be detected after a restart. Reconnecting an old chat still depends on the client.
+- MCP SDK 2.5.0 ships in the server. Hono 4.13.28 and the removal of Pillow affect development tools. See the [version inventory](DEPENDENCIES-5.19.0.md) for the full list of changed pins.
 
 ## 5.18.0 — 2026-12-21
 

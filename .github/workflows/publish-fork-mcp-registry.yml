@@ -1,6 +1,15 @@
 name: Publish fork to MCP Registry
 
 on:
+  pull_request:
+    paths:
+      - '.github/workflows/publish-fork-mcp-registry.yml'
+      - 'scripts/Publish-ForkMcpRegistry.ps1'
+      - 'scripts/Build-ForkRelease.ps1'
+      - 'scripts/tests/*fork*.py'
+      - 'scripts/tests/Test-ForkRegistry.ps1'
+  release:
+    types: [published]
   workflow_dispatch:
     inputs:
       release_tag:
@@ -11,13 +20,32 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: publish-fork-mcp-registry
-  cancel-in-progress: false
-
 jobs:
+  verify:
+    if: github.event_name == 'pull_request' && github.repository == 'Antrakt92/mcp-server-excel'
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - run: python -B scripts/tests/fork_packaged_excel_smoke.py --self-test
+      - run: python -B -m unittest discover -s scripts/tests -p "test_fork*.py"
+      - run: ./scripts/tests/Test-ForkRegistry.ps1
+        shell: pwsh
+
   publish:
-    if: github.repository == 'Antrakt92/mcp-server-excel' && github.ref == 'refs/heads/main'
+    concurrency:
+      group: publish-fork-mcp-registry
+      cancel-in-progress: false
+    if: >-
+      github.repository == 'Antrakt92/mcp-server-excel' &&
+      ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+       (github.event_name == 'release' && !github.event.release.prerelease &&
+        !github.event.release.draft && startsWith(github.ref, 'refs/tags/v')))
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     permissions:
@@ -26,6 +54,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          # Run the verifier from the maintenance branch, never from a release payload.
+          ref: main
           fetch-depth: 0
           persist-credentials: false
       - name: Fetch and verify the official MCP publisher
@@ -42,7 +72,7 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ inputs.release_tag }}
+          RELEASE_TAG: ${{ github.event.release.tag_name || inputs.release_tag }}
         run: |
           ./scripts/Publish-ForkMcpRegistry.ps1 -Tag $env:RELEASE_TAG `
             -Publisher (Join-Path $env:RUNNER_TEMP 'mcp-publisher') -Publish
