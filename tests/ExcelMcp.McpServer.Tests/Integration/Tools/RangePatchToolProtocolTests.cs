@@ -12,6 +12,23 @@ namespace Sbroenne.ExcelMcp.McpServer.Tests.Integration.Tools;
 public sealed class RangePatchToolProtocolTests(RecordingProgramTransportFixture fixture)
 {
     [Fact]
+    public async Task PatchSchema_AllowsEitherValueOrFormulaInEachState()
+    {
+        var tools = await fixture.ListToolsAsync();
+        var tool = Assert.Single(tools, item => item.Name == "range");
+        var edit = tool.JsonSchema.GetProperty("properties").GetProperty("patch_options")
+            .GetProperty("properties").GetProperty("edits").GetProperty("items").GetProperty("properties");
+        foreach (string key in new[] { "expected", "replacement" })
+        {
+            var state = edit.GetProperty(key);
+            Assert.True(state.GetProperty("properties").TryGetProperty("value", out _));
+            Assert.True(state.GetProperty("properties").TryGetProperty("formula", out _));
+            if (state.TryGetProperty("required", out var required))
+                Assert.Empty(required.EnumerateArray());
+        }
+    }
+
+    [Fact]
     public async Task PatchRoutesFormulaSeparatelyFromExplicitBlankAndPreservesConflict()
     {
         using var options = JsonDocument.Parse(

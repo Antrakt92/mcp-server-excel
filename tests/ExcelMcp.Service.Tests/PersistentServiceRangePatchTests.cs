@@ -61,6 +61,30 @@ public sealed class PersistentServiceRangePatchTests(PersistentServiceWorkbookFi
         Assert.True(string.IsNullOrEmpty(readback.Formulas[2][0]));
     }
 
+    [Theory]
+    [InlineData("1e-400", "7", 0d)]
+    [InlineData("0", "-1e-400", 0d)]
+    [InlineData("0", "1e-308", 0d)]
+    [InlineData("9007199254740993", "7", 9007199254740992d)]
+    public async Task UnrepresentablePatchNumberRejectsWholeRequestBeforeWrite(
+        string expected, string replacement, double original)
+    {
+        var batch = _fixture.BatchToken;
+        string sheetName = _fixture.CreateTestSheet(batch);
+        RequireSuccess(_commands.SetValues(batch, sheetName, "A1:B1", [[42, original]]));
+        using var options = JsonDocument.Parse($$$"""
+            {"edits":[
+              {"address":"A1","expected":{"value":42},"replacement":{"value":43}},
+              {"address":"B1","expected":{"value":{{{expected}}}},"replacement":{"value":{{{replacement}}}}}
+            ]}
+            """);
+        var response = await _fixture.SendForFailureAsync("range.patch-cells", new { sheetName, patchOptions = options.RootElement });
+        Assert.Equal("InvalidInput", response.ErrorCategory);
+        var row = Assert.Single(RequireSuccess(_commands.GetValues(batch, sheetName, "A1:B1")).Values);
+        RangeReadAssertions.Number(42, row[0]);
+        RangeReadAssertions.Number(original, row[1]);
+    }
+
     [Fact]
     public void ScalarReplacementConfirmsExcelImplicitIntersectionWithoutChangingAdjacentCells()
     {

@@ -243,9 +243,8 @@ public static class ParameterTransforms
 
     /// <summary>
     /// Resolves formula cells from either an inline 2D array or a JSON file path. Each cell may be a
-    /// formula or text string, a number, a boolean, or null, and is returned as the invariant English
-    /// text that Excel's Formula property parses: numbers use '.' decimals, booleans become TRUE/FALSE,
-    /// and null becomes an empty cell.
+    /// formula or text string, a number, a boolean, or null. Returns invariant text for the validation
+    /// report. Writes use the original scalar types.
     /// </summary>
     /// <param name="formulas">Inline 2D array of formula cells (may be null if file is provided)</param>
     /// <param name="formulasFile">Path to JSON file containing formula cells</param>
@@ -254,11 +253,14 @@ public static class ParameterTransforms
     /// <exception cref="ArgumentException">Conflicting sources, missing input, invalid JSON, or an unsupported cell</exception>
     /// <exception cref="FileNotFoundException">File not found</exception>
     public static List<List<string>> ResolveFormulaCellsOrFile(List<List<object?>>? formulas, string? formulasFile, string parameterName = "formulas")
+        => NormalizeFormulaCells(ResolveFormulaInput(formulas, formulasFile, parameterName), parameterName);
+
+    internal static List<List<object?>> ResolveFormulaInput(List<List<object?>>? formulas, string? formulasFile, string parameterName = "formulas")
     {
         if (formulas is { Count: > 0 })
         {
             RejectFileForInlineInput(formulasFile, parameterName);
-            return NormalizeFormulaCells(formulas, parameterName);
+            return ValidateMatrixRows(formulas, parameterName);
         }
 
         if (string.IsNullOrWhiteSpace(formulasFile))
@@ -280,7 +282,7 @@ public static class ParameterTransforms
                 parameterName);
         }
 
-        return NormalizeFormulaCells(
+        return ValidateMatrixRows(
             parsed ?? throw new ArgumentException($"JSON file '{formulasFile}' deserialized to null", parameterName),
             parameterName);
     }
@@ -300,15 +302,19 @@ public static class ParameterTransforms
         var result = new List<List<string>>(rows.Count);
         for (int r = 0; r < rows.Count; r++)
         {
-            var row = rows[r] ?? throw new ArgumentException(
-                $"{parameterName}[{r}] must be an array of cells, not null.", parameterName);
+            var row = rows[r];
             var normalizedRow = new List<string>(row.Count);
             for (int c = 0; c < row.Count; c++)
             {
-                normalizedRow.Add(FormulaCellToText(row[c])
-                    ?? throw new ArgumentException(
-                        $"{parameterName}[{r}][{c}] has an unsupported value. Each cell must be a formula or text string, a finite number, true/false, or null (empty cell).",
-                        parameterName));
+                try
+                {
+                    normalizedRow.Add(FormulaCellToText(row[c])
+                        ?? throw new ArgumentException("Expected a formula, text, a finite number, true/false or null."));
+                }
+                catch (ArgumentException ex)
+                {
+                    throw new ArgumentException($"{parameterName}[{r}][{c}] has an unsupported value. {ex.Message}", parameterName, ex);
+                }
             }
             result.Add(normalizedRow);
         }
@@ -329,20 +335,18 @@ public static class ParameterTransforms
                 JsonValueKind.True => "TRUE",
                 JsonValueKind.False => "FALSE",
                 JsonValueKind.Null or JsonValueKind.Undefined => string.Empty,
-                JsonValueKind.Number => element.TryGetInt64(out var whole)
-                    ? whole.ToString(invariant)
-                    : FiniteToText(element.GetDouble()),
+                JsonValueKind.Number => ExcelCellNumber.Read(element).ToString("R", invariant),
                 _ => null
             },
             double number => FiniteToText(number),
             float number => float.IsFinite(number) ? number.ToString("R", invariant) : null,
-            decimal number => number.ToString(invariant),
-            sbyte or byte or short or ushort or int or uint or long or ulong
+            long or ulong or decimal => ExcelCellNumber.ReadWideNumber(cell).ToString("R", invariant),
+            sbyte or byte or short or ushort or int or uint
                 => ((IFormattable)cell).ToString(null, invariant),
             _ => null
         };
 
-        static string? FiniteToText(double number) => double.IsFinite(number)
+        static string? FiniteToText(double number) => double.IsFinite(number) && !double.IsSubnormal(number)
             ? number.ToString("R", System.Globalization.CultureInfo.InvariantCulture)
             : null;
     }
