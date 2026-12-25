@@ -573,10 +573,10 @@ public static class RangeHelpers
     internal static object ConvertToCellValue(object? value, bool literalText)
     {
         object cellValue = ConvertToComValue(value);
-        if (cellValue is double doubleValue && !double.IsFinite(doubleValue) ||
+        if (cellValue is double doubleValue && (!double.IsFinite(doubleValue) || double.IsSubnormal(doubleValue)) ||
             cellValue is float floatValue && !float.IsFinite(floatValue))
         {
-            throw new ArgumentException("Excel cell values must use finite numbers.", nameof(value));
+            throw new ArgumentException(ExcelCellNumber.Requirements, nameof(value));
         }
         if (cellValue is not string { Length: > 0 } text)
             return cellValue;
@@ -614,7 +614,15 @@ public static class RangeHelpers
         {
             for (int column = 0; column < columns; column++)
             {
-                object value = ConvertToCellValue(input[row][column], literalText);
+                object value;
+                try
+                {
+                    value = ConvertToCellValue(input[row][column], literalText);
+                }
+                catch (ArgumentException ex)
+                {
+                    throw new ArgumentException($"{parameterName}[{row}][{column}]: {ex.Message}", parameterName, ex);
+                }
                 if (value is string text && text.StartsWith('='))
                     formulaCount++;
                 cells[row + 1, column + 1] = value;
@@ -654,15 +662,18 @@ public static class RangeHelpers
             return jsonElement.ValueKind switch
             {
                 System.Text.Json.JsonValueKind.String => jsonElement.GetString() ?? string.Empty,
-                System.Text.Json.JsonValueKind.Number => jsonElement.TryGetInt64(out var i64) ? i64 : jsonElement.GetDouble(),
+                System.Text.Json.JsonValueKind.Number => ExcelCellNumber.Read(jsonElement),
                 System.Text.Json.JsonValueKind.True => true,
                 System.Text.Json.JsonValueKind.False => false,
                 System.Text.Json.JsonValueKind.Null => string.Empty,
-                _ => jsonElement.ToString() ?? string.Empty
+                _ => throw new ArgumentException("Expected a single cell value. Arrays and objects are not cell values.", nameof(value))
             };
         }
 
-        // Already a proper type (from CLI or tests)
+        // Direct Core callers can pass an integral or decimal type wider than
+        // Excel's number representation, without going through a JSON token.
+        if (value is long or ulong or decimal)
+            return ExcelCellNumber.ReadWideNumber(value);
         return value;
     }
 }

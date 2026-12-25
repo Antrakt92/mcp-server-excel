@@ -306,13 +306,15 @@ public partial class NamedRangeCommands
 
     internal static object ParseWriteValue(string value)
     {
+        // Numeric and Boolean parsers can silently consume trailing NULs.
+        RangeHelpers.ValidateLiteralCellText(value);
         if (double.TryParse(
             value,
             NumberStyles.Float,
             CultureInfo.InvariantCulture,
             out double numericValue))
         {
-            return numericValue;
+            return ExcelCellNumber.RequireRoundTrip(numericValue, value);
         }
 
         return bool.TryParse(value, out bool booleanValue)

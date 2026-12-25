@@ -56,6 +56,11 @@ retains the original project's version numbers and contributor credits.
 
 ### Keep edits within the selected cells and files
 
+- Numeric inputs that would silently round or become zero are rejected before writes and conditional comparisons. `set-formulas` keeps numeric constants as numbers. For exact long identifiers, use [literal text](../reference/range.md#bulk-text-and-formulas).
+- Replacement rejects unknown or duplicate options and unsupported search scopes before changing cells. The MCP patch schema now allows either a formula or a value, including an explicit blank.
+- [Row-relative table references](../reference/table.md#row-relative-references) report a single row without a fixed address. Adding a table to the Data Model checks for empty and duplicate headers before removing brackets.
+- Print audits can inspect workbooks with large style lists. Explicitly visible or hidden rows in the selected area are handled even on sheets that hide rows by default.
+
 - Single-cell find and replace stay within the requested address. For a fill or series, include the source and at least one destination. A selection containing only the source is rejected before writing.
 - Hidden opens of recognized local IRM/AIP workbooks again stop before launching Excel and explain how to open the file interactively. Excel still determines permissions.
 - Range writes reject embedded NUL characters and overlong entries before writing any cells in the grid. See [text limits and partial replacements](../reference/range.md#bulk-text-and-formulas).

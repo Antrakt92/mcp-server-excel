@@ -27,15 +27,20 @@ internal static class ToolArgumentFilter
                     .FirstOrDefault(value => string.Equals(value, action.GetString(), StringComparison.OrdinalIgnoreCase))
                     ?? throw new ArgumentException("Unknown action. Use an action from this tool's schema.");
 
-                if (tool.ProtocolTool.Name == "batch" && arguments.TryGetValue("commands", out var commands)
-                    && commands.ValueKind == JsonValueKind.Array)
-                    ValidateUniqueProperties(commands, batchEntries: true);
-
                 foreach (var (name, value) in arguments)
                 {
                     if (!properties.TryGetProperty(name, out var schema))
                         throw new ArgumentException($"Unknown parameter '{name}'.");
                     ValidateValueKind(name, value, schema);
+                    // The SDK binds nested options case-insensitively. Inspect their raw
+                    // properties before binding can overwrite a conflicting write option.
+                    if (tool.ProtocolTool.Name == "batch" && name == "commands" && value.ValueKind == JsonValueKind.Array)
+                    {
+                        foreach (var command in value.EnumerateArray())
+                            ValidateUniqueProperties(command, direct: false, batchEntry: true);
+                    }
+                    else if (value.ValueKind is JsonValueKind.Object or JsonValueKind.Array)
+                        ValidateUniqueProperties(value, direct: true);
                     if (name == "workbook_session_id" && value.ValueKind == JsonValueKind.String
                         && string.IsNullOrWhiteSpace(value.GetString()))
                         throw new ArgumentException("workbook_session_id must be a non-empty string.");
@@ -76,21 +81,23 @@ internal static class ToolArgumentFilter
             return next(request, cancellationToken);
         };
 
-    private static void ValidateUniqueProperties(JsonElement value, bool batchEntries = false, bool batchEntry = false)
+    private static void ValidateUniqueProperties(JsonElement value, bool direct, bool batchEntry = false)
     {
         if (value.ValueKind == JsonValueKind.Array)
         {
             foreach (var item in value.EnumerateArray())
-                ValidateUniqueProperties(item, batchEntry: batchEntries);
+                ValidateUniqueProperties(item, direct);
         }
         else if (value.ValueKind == JsonValueKind.Object)
         {
-            var names = new HashSet<string>(batchEntry ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+            var names = new HashSet<string>(direct || batchEntry ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
             foreach (var property in value.EnumerateObject())
             {
                 if (!names.Add(property.Name))
-                    throw new ArgumentException("A batch command contains a duplicate property.");
-                ValidateUniqueProperties(property.Value);
+                    throw new ArgumentException(direct
+                        ? "A tool argument contains a duplicate property."
+                        : "A batch command contains a duplicate property.");
+                ValidateUniqueProperties(property.Value, direct);
             }
         }
     }

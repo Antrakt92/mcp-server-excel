@@ -19,6 +19,13 @@ text and 8,192 for a formula starting with `=`. Check long entries before
 submitting a grid. A single overlong entry or NUL stops the entire grid
 before Excel writes it. Use `set-formulas` for formulas.
 
+Pass numbers as JSON numbers, including constants beside formulas. Excel
+stores double-precision numbers. The server rejects a number if it would
+underflow or round to a different decimal input. This also applies to the
+expected and replacement values of a patch. For example, send the account
+identifier `"9007199254740993"` as a string with literal mode enabled.
+An array or object cannot be used as a single cell value.
+
 When sourcing a CSV file, quote fields whose surrounding spaces matter.
 Use JSON for unambiguous strings and typed numbers or Booleans.
 
@@ -253,6 +260,10 @@ rollback or bypass protection.
 
 To change every occurrence of `cat` in A1, select A1 and set
 `replaceAll` to true. To change only the first occurrence, use false.
+Use each of `matchCase`, `matchEntireCell` and `replaceAll` at most once
+in `replace_options`. Unknown keys are rejected. Replace examines cell
+contents, including formula text. To search comments or choose a search
+scope, use `find` and inspect the matches first.
 For partial matches in a single cell or a first-only replacement, use
 literal text in a string or formula. Escape a literal `*` or `?` with
 `~`. For a numeric cell or a wildcard pattern, use `matchEntireCell`

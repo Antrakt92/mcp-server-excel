@@ -137,7 +137,7 @@ public partial class RangeCommands
             JsonValueKind.Null => new(false, null),
             JsonValueKind.True => new(false, true),
             JsonValueKind.False => new(false, false),
-            JsonValueKind.Number when state.Value.TryGetDouble(out double number) && double.IsFinite(number) => new(false, number),
+            JsonValueKind.Number => new(false, ExcelCellNumber.Read(state.Value)),
             JsonValueKind.String when state.Value.GetString() is { Length: <= RangeHelpers.CellTextLimit } text && !text.Contains('\0') => new(false, text),
             _ => throw new ArgumentException("A value must be null, a boolean, a finite number, or Excel text.")
         };

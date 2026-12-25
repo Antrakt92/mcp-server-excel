@@ -543,6 +543,33 @@ public sealed partial class PersistentServiceRangeFormulaTests
         }
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void SetFormulas_DoubleConstantsRetainTheirValueAndType(bool useFile)
+    {
+        var batch = _fixture.BatchToken;
+        var sheetName = _fixture.CreateTestSheet(batch);
+        var file = Path.Combine(Path.GetTempPath(), $"ExcelMcp_numbers_{Guid.NewGuid():N}.json");
+        try
+        {
+            File.WriteAllText(file, """[[1.234567890123456, 1e308, 2.2250738585072014e-308, "=ISNUMBER(B1)"]]""");
+            var result = useFile
+                ? _commands.SetFormulas(batch, sheetName, "A1:D1", formulasFile: file)
+                : _commands.SetFormulas(batch, sheetName, "A1:D1", [[1.234567890123456, 1e308, 2.2250738585072014e-308, "=ISNUMBER(B1)"]]);
+            Assert.True(result.Success, result.ErrorMessage);
+            var row = Assert.Single(RequireSuccess(_commands.GetValues(batch, sheetName, "A1:D1")).Values);
+            Assert.Equal(1.234567890123456, Assert.IsType<double>(row[0]));
+            Assert.Equal(1e308, Assert.IsType<double>(row[1]));
+            Assert.Equal(2.2250738585072014e-308, Assert.IsType<double>(row[2]));
+            Assert.Equal(true, row[3]);
+        }
+        finally
+        {
+            File.Delete(file);
+        }
+    }
+
     private static void AssertFormulaMatrix(List<List<object?>> expected, List<List<string>> actual)
     {
         Assert.Equal(expected.Count, actual.Count);

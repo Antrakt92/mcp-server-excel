@@ -15,11 +15,15 @@ public sealed record RangePatchOptions(IReadOnlyList<RangeCellEdit> Edits);
 public sealed record RangeCellEdit(string Address, RangeCellState Expected, RangeCellState Replacement);
 
 /// <summary>Undefined distinguishes an omitted value from a requested blank (JSON null).</summary>
-/// <param name="Value">One literal scalar or blank.</param>
-/// <param name="Formula">An explicit A1 formula, mutually exclusive with Value.</param>
-public sealed record RangeCellState(
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] JsonElement Value,
-    string? Formula);
+public sealed record RangeCellState
+{
+    /// <summary>One literal scalar or blank.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public JsonElement Value { get; init; }
+
+    /// <summary>An explicit A1 formula, mutually exclusive with Value.</summary>
+    public string? Formula { get; init; }
+}
 
 /// <summary>The observed result of a conditional patch.</summary>
 public sealed class RangePatchResult : ResultBase

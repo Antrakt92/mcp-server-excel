@@ -266,7 +266,8 @@ public static partial class WorkbookPackageComparison
             string? contentType = partTypes?.Overrides.GetValueOrDefault("/" + entry.Name) ??
                 partTypes?.Defaults.GetValueOrDefault(Path.GetExtension(entry.Name).TrimStart('.'));
             bool isMetadata = entry == relationships || includeStructure &&
-                (WorkbookPackageStructure.GetRelationshipOwner(entry.Name) is not null || IsStructuralMetadata(contentType));
+                (WorkbookPackageStructure.GetRelationshipOwner(entry.Name) is not null ||
+                 IsStructuralMetadata(contentType, includeStyles: !printAudit));
             byte[]? captured = null;
             if (isMetadata)
             {
@@ -401,10 +402,10 @@ public static partial class WorkbookPackageComparison
         return (overrides, defaults);
     }
 
-    private static bool IsStructuralMetadata(string? type) => type is
+    private static bool IsStructuralMetadata(string? type, bool includeStyles) => type is
         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml" or
-        "application/vnd.ms-excel.sheet.macroenabled.main+xml" or
-        "application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml";
+        "application/vnd.ms-excel.sheet.macroenabled.main+xml" ||
+        includeStyles && type == "application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml";
 
     private static bool IsSheetContentType(string? type) => type is
         "application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml" or

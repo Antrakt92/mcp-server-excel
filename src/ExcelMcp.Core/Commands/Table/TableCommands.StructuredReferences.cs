@@ -59,10 +59,18 @@ public partial class TableCommands
                 try
                 {
                     regionRange = GetRegionRange(table, region, columnName);
-                    result.RangeAddress = regionRange.Address;
-                    rows = regionRange.Rows;
+                    if (region == TableRegion.ThisRow)
+                    {
+                        // The formula's position selects the row. The data body only establishes its width.
+                        result.RowCount = 1;
+                    }
+                    else
+                    {
+                        result.RangeAddress = regionRange.Address;
+                        rows = regionRange.Rows;
+                        result.RowCount = rows.Count;
+                    }
                     columns = regionRange.Columns;
-                    result.RowCount = rows.Count;
                     result.ColumnCount = columns.Count;
                 }
                 finally
@@ -142,17 +150,16 @@ public partial class TableCommands
         Excel.Range? regionRange = region switch
         {
             TableRegion.All => table.Range,
-            TableRegion.Data => table.DataBodyRange,
+            TableRegion.Data or TableRegion.ThisRow => table.DataBodyRange,
             TableRegion.Headers => table.HeaderRowRange,
             TableRegion.Totals => table.TotalsRowRange,
-            TableRegion.ThisRow => table.Range, // Full range for ThisRow context
             _ => throw new ArgumentOutOfRangeException(nameof(region), region, "Unknown table region.")
         };
         if (regionRange is null)
         {
             string reason = region switch
             {
-                TableRegion.Data => "has no data rows",
+                TableRegion.Data or TableRegion.ThisRow => "has no data rows",
                 TableRegion.Headers => "has no header row",
                 TableRegion.Totals => "does not show a totals row",
                 _ => $"has no {region} range"

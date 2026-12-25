@@ -47,6 +47,13 @@ filter choices. Excel can normalize criteria, so compare their meaning and
 actual visible rows rather than the request's original spelling.
 Unavailable criterion reads are not evidence of an empty filter.
 
+## Row-relative references
+
+A structured reference with region `ThisRow` depends on the row containing
+the formula. For a table with data, `get-structured-reference` returns the
+formula reference, `rowCount` of 1 and an empty `rangeAddress`. A table with
+no data rows has no current data row to reference.
+
 ## Styling
 
 The Table owns its visual style; ordinary range formatting is not its style
@@ -57,6 +64,12 @@ Preserve an existing template unless a change is requested.
 
 A worksheet Table is not automatically in Power Pivot. Add it to the model,
 or load a query to the model, before relying on model relationships or measures.
+When adding a table with bracket removal enabled, check the resulting
+column names first. Empty names and duplicates, including case-only
+collisions, stop the operation before any column is renamed. If Excel
+fails after renaming begins, inspect the headers and connections before
+trying again.
+
 After worksheet-source edits, follow the
 [model refresh sequence](datamodel.md#refresh-is-not-calculation).
 

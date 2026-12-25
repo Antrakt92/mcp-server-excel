@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Sbroenne.ExcelMcp.Core.Commands.Range;
 using Xunit;
 
@@ -27,6 +28,69 @@ public sealed partial class PersistentServiceRangeSearchTests
         Assert.Collection(read.Values,
             row => Assert.Equal([expected, text], row),
             row => Assert.Equal([text, "outside"], row));
+    }
+
+    [Theory]
+    [InlineData("""{"searchValues":false}""")]
+    [InlineData("""{"searchFormulas":false,"replaceAll":false}""")]
+    [InlineData("""{"searchComments":true}""")]
+    [InlineData("""{"searchValues":false,"searchFormulas":false,"searchComments":true,"replaceAll":false}""")]
+    [InlineData("""{"replaceAl":false}""")]
+    [InlineData("""{"match_case":true}""")]
+    [InlineData("""{"replace_all":false}""")]
+    public async Task Replace_RejectsUnsupportedOptionsWithoutChangingCells(string options)
+    {
+        var batch = _fixture.BatchToken;
+        var sheetName = _fixture.CreateTestSheet(batch);
+        Assert.True(_commands.SetValues(batch, sheetName, "A1:B1", [["cat", "cat"]]).Success);
+        Assert.True(_commands.SetFormulas(batch, sheetName, "C1", [["=\"cat\""]]).Success);
+
+        using var json = JsonDocument.Parse(options);
+        var response = await _fixture.SendForFailureAsync("rangeedit.replace", new
+        {
+            sheetName,
+            rangeAddress = "A1:C1",
+            findValue = "cat",
+            replaceValue = "bird",
+            replaceOptions = json.RootElement
+        });
+
+        Assert.Equal("InvalidInput", response.ErrorCategory);
+        var read = _commands.GetFormulas(batch, sheetName, "A1:C1");
+        Assert.True(read.Success, read.ErrorMessage);
+        Assert.Equal(["cat", "cat", "cat"], Assert.Single(read.Values));
+        Assert.Equal("=\"cat\"", Assert.Single(read.Formulas)[2]);
+    }
+
+    [Fact]
+    public void Replace_PreservesExplicitSearchDefaults()
+    {
+        var batch = _fixture.BatchToken;
+        var sheetName = _fixture.CreateTestSheet(batch);
+        Assert.True(_commands.SetValues(batch, sheetName, "A1:D1", [["CAT", "catapult", "cat", "cat"]]).Success);
+
+        var response = _fixture.Send("rangeedit.replace", new
+        {
+            sheetName,
+            rangeAddress = "A1:D1",
+            findValue = "cat",
+            replaceValue = "bird",
+            replaceOptions = new
+            {
+                matchCase = true,
+                matchEntireCell = true,
+                replaceAll = false,
+                searchValues = true,
+                searchFormulas = true,
+                searchComments = false
+            }
+        });
+
+        using var result = JsonDocument.Parse(response.Result!);
+        Assert.True(result.RootElement.GetProperty("success").GetBoolean(), response.Result);
+        var read = _commands.GetValues(batch, sheetName, "A1:D1");
+        Assert.True(read.Success, read.ErrorMessage);
+        Assert.Equal(["CAT", "catapult", "bird", "cat"], Assert.Single(read.Values));
     }
 
     [Fact]

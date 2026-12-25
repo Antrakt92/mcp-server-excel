@@ -2430,7 +2430,8 @@ public class TableStructuredReferenceResult : ResultBase
     public TableRegion Region { get; set; }
 
     /// <summary>
-    /// Excel range address for the region (e.g., "$A$1:$D$100")
+    /// Excel range address for the region (e.g., "$A$1:$D$100").
+    /// Empty for ThisRow because the formula's position determines the referenced row.
     /// </summary>
     public string RangeAddress { get; set; } = string.Empty;
 

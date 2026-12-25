@@ -137,8 +137,9 @@ public partial class RangeCommands
     {
         ValidateOverwritePolicy(overwritePolicy);
         ValidateFormulaReferenceStyle(referenceStyle);
-        // Resolve cells from inline parameter or file; constants become invariant text Excel's Formula property parses
-        var resolvedFormulas = ParameterTransforms.ResolveFormulaCellsOrFile(formulas, formulasFile);
+        // Pass numeric constants as numbers. Parsing their text through Formula
+        // can round significant digits or turn a valid number into a string.
+        var resolvedFormulas = ParameterTransforms.ResolveFormulaInput(formulas, formulasFile);
 
         object[,] arrayFormulas = RangeHelpers.PrepareCellMatrix(resolvedFormulas, nameof(formulas), literalText: false, out _);
         var result = new OperationResult { FilePath = batch.WorkbookPath, Action = "set-formulas" };

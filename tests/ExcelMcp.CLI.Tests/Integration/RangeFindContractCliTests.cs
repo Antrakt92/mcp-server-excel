@@ -181,8 +181,10 @@ public sealed class RangeFindContractCliTests
         Assert.Contains("maxMatches", document.RootElement.GetProperty("error").GetProperty("message").GetString(), StringComparison.Ordinal);
     }
 
-    [Fact]
-    public async Task Replace_MapsInheritedJsonOptions()
+    [Theory]
+    [InlineData("""{"matchCase":true,"replaceAll":false}""")]
+    [InlineData("""{"matchCase":true,"replaceAll":false,"searchValues":true,"searchFormulas":true,"searchComments":false}""")]
+    public async Task Replace_MapsInheritedJsonOptions(string json)
     {
         ServiceRequest? captured = null;
         var result = await InProcessCliHelper.RunAsync(
@@ -190,7 +192,7 @@ public sealed class RangeFindContractCliTests
             "rangeedit", "replace", "--session", "session-1",
             "--sheet-name", "Sheet1", "--range-address", "A1",
             "--find-value", "Apple", "--replace-value", "Pear",
-            "--replace-options", """{"matchCase":true,"replaceAll":false}"""
+            "--replace-options", json
         ], request =>
         {
             captured = request;
@@ -204,6 +206,65 @@ public sealed class RangeFindContractCliTests
         var options = args.RootElement.GetProperty("replaceOptions");
         Assert.True(options.GetProperty("matchCase").GetBoolean());
         Assert.False(options.GetProperty("replaceAll").GetBoolean());
+    }
+
+    [Theory]
+    [InlineData(false, "replaceAl", false)]
+    [InlineData(false, "match_case", true)]
+    [InlineData(false, "replace_all", false)]
+    [InlineData(true, "replaceAl", false)]
+    [InlineData(true, "match_case", true)]
+    [InlineData(true, "replace_all", false)]
+    public async Task Replace_RejectsUnknownNestedOptionsBeforeDispatch(bool batch, string key, bool value)
+    {
+        var replaceOptions = new Dictionary<string, bool> { [key] = value };
+        string[] arguments = batch ? ["batch", "--session", "session-1"] :
+        [
+            "rangeedit", "replace", "--session", "session-1",
+            "--sheet-name", "Sheet1", "--range-address", "A1:B1",
+            "--find-value", "cat", "--replace-value", "bird",
+            "--replace-options", JsonSerializer.Serialize(replaceOptions)
+        ];
+        var input = batch ? JsonSerializer.Serialize(new
+        {
+            command = "rangeedit.replace",
+            args = new { sheetName = "Sheet1", rangeAddress = "A1:B1", findValue = "cat", replaceValue = "bird", replaceOptions }
+        }) : string.Empty;
+
+        int requests = 0;
+        var result = await InProcessCliHelper.RunAsync(arguments, _ =>
+        {
+            requests++;
+            return new ServiceResponse { Success = true, Result = """{"success":true}""" };
+        }, input);
+
+        Assert.Equal(0, requests);
+        Assert.Equal(1, result.ExitCode);
+        using var output = JsonDocument.Parse(result.Stdout);
+        Assert.False(output.RootElement.GetProperty("success").GetBoolean());
+        Assert.Equal("InvalidInput", output.RootElement.GetProperty("error").GetProperty("category").GetString());
+    }
+
+    [Fact]
+    public async Task Replace_RejectsDuplicateNestedOptionBeforeDispatch()
+    {
+        int requests = 0;
+        var result = await InProcessCliHelper.RunAsync(
+        [
+            "rangeedit", "replace", "--session", "session-1",
+            "--sheet-name", "Sheet1", "--range-address", "A1:B1",
+            "--find-value", "cat", "--replace-value", "bird",
+            "--replace-options", """{"replaceAll":false,"replaceAll":true}"""
+        ], _ =>
+        {
+            requests++;
+            return new ServiceResponse { Success = true, Result = """{"success":true}""" };
+        });
+
+        Assert.Equal(0, requests);
+        Assert.Equal(1, result.ExitCode);
+        using var output = JsonDocument.Parse(result.Stdout);
+        Assert.Equal("InvalidInput", output.RootElement.GetProperty("error").GetProperty("category").GetString());
     }
 
     [Fact]

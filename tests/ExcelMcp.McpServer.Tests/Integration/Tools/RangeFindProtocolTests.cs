@@ -133,6 +133,88 @@ public sealed class RangeFindProtocolTests(RecordingProgramTransportFixture fixt
         Assert.Contains("maxMatches", document.RootElement.GetProperty("errorMessage").GetString(), StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData(false, "replaceAl", false)]
+    [InlineData(false, "match_case", true)]
+    [InlineData(false, "replace_all", false)]
+    [InlineData(true, "replaceAl", false)]
+    [InlineData(true, "match_case", true)]
+    [InlineData(true, "replace_all", false)]
+    public async Task Replace_RejectsUnknownNestedOptionsBeforeDispatch(bool batch, string key, bool value)
+    {
+        var replaceOptions = new Dictionary<string, bool> { [key] = value };
+        var arguments = batch ? new Dictionary<string, object?>
+        {
+            ["action"] = "run",
+            ["workbook_session_id"] = "session-1",
+            ["commands"] = new[] { new
+            {
+                command = "rangeedit.replace",
+                args = new { sheetName = "Sheet1", rangeAddress = "A1:B1", findValue = "cat", replaceValue = "bird", replaceOptions }
+            } }
+        } : ReplaceArguments(replaceOptions);
+
+        var call = await fixture.CallSequenceAsync(batch ? "batch" : "range_edit", arguments,
+            RecordingToolTest.Success("""{"success":true}"""));
+
+        Assert.Empty(call.Requests);
+        Assert.True(call.Result.IsError);
+        if (batch)
+        {
+            var text = Assert.IsType<ModelContextProtocol.Protocol.TextContentBlock>(Assert.Single(call.Result.Content)).Text;
+            using var output = JsonDocument.Parse(text);
+            var item = Assert.Single(output.RootElement.GetProperty("results").EnumerateArray());
+            Assert.Equal("InvalidInput", item.GetProperty("errorCategory").GetString());
+            Assert.Contains(key, item.GetProperty("errorMessage").GetString(), StringComparison.Ordinal);
+        }
+    }
+
+    [Theory]
+    [InlineData("""{"replaceAll":false,"replaceAll":true}""")]
+    [InlineData("""{"replaceAll":false,"ReplaceAll":true}""")]
+    public async Task Replace_RejectsDuplicateNestedOptionBeforeDispatch(string json)
+    {
+        var call = await fixture.CallSequenceAsync("range_edit", ReplaceArguments(JsonElement.Parse(json)),
+            RecordingToolTest.Success("""{"success":true}"""));
+
+        Assert.Empty(call.Requests);
+        Assert.True(call.Result.IsError);
+    }
+
+    [Fact]
+    public async Task Replace_PreservesExplicitSearchDefaults()
+    {
+        var arguments = ReplaceArguments(new
+        {
+            matchCase = true,
+            matchEntireCell = true,
+            replaceAll = false,
+            searchValues = true,
+            searchFormulas = true,
+            searchComments = false
+        });
+        var call = await fixture.CallSequenceAsync("range_edit", arguments,
+            RecordingToolTest.Success("""{"success":true}"""));
+
+        Assert.False(call.Result.IsError);
+        using var args = RecordingToolTest.ParseArgs(Assert.Single(call.Requests), "rangeedit.replace", "session-1");
+        var options = args.RootElement.GetProperty("replaceOptions");
+        Assert.True(options.GetProperty("matchCase").GetBoolean());
+        Assert.True(options.GetProperty("matchEntireCell").GetBoolean());
+        Assert.False(options.GetProperty("replaceAll").GetBoolean());
+    }
+
+    private static Dictionary<string, object?> ReplaceArguments(object options) => new()
+    {
+        ["action"] = "replace",
+        ["workbook_session_id"] = "session-1",
+        ["sheet_name"] = "Sheet1",
+        ["range_address"] = "A1:B1",
+        ["find_value"] = "cat",
+        ["replace_value"] = "bird",
+        ["replace_options"] = options
+    };
+
     [Fact]
     public async Task Sort_RejectsFindOnlyLimitBeforeDispatch()
     {

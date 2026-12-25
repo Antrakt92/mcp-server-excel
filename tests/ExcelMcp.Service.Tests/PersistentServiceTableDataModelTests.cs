@@ -20,7 +20,7 @@ public class PersistentServiceTableDataModelTests(
     private readonly IDataModelCommands _model =
         fixture.CreateCommands<IDataModelCommands>();
 
-    private void CreateTableWithBracketColumns()
+    private void CreateTableWithBracketColumns(string lastHeader = "[ACR_CM2]")
     {
         var batch = _fixture.BatchToken;
         _fixture.CreateNamedTestSheet(batch, "Data");
@@ -29,7 +29,7 @@ public class PersistentServiceTableDataModelTests(
             "Data",
             "A1:C3",
             [
-                ["ProductName", "[ACR_CM1]", "[ACR_CM2]"],
+                ["ProductName", "[ACR_CM1]", lastHeader],
                 ["Widget", 100.0, 200.0],
                 ["Gadget", 150.0, 250.0]
             ]));
@@ -138,6 +138,59 @@ public class PersistentServiceTableDataModelTests(
         Assert.Equal("ACR_CM2", rangeResult.Values[0][2]?.ToString());
         AssertLoadedTable("BracketTable", ["ProductName", "ACR_CM1", "ACR_CM2"],
             [["Widget", 100, 200], ["Gadget", 150, 250]]);
+    }
+
+    [Theory]
+    [InlineData("[]", "empty")]
+    [InlineData("[ ]", "empty")]
+    [InlineData("[productname]", "duplicate")]
+    [InlineData("acr_cm1", "duplicate")]
+    [InlineData("ACR_[CM1]", "duplicate")]
+    [Trait("Layer", "Service")]
+    [Trait("Category", "Integration")]
+    [Trait("Feature", "Table")]
+    [Trait("Feature", "DataModel")]
+    [Trait("RequiresExcel", "true")]
+    [Trait("Speed", "Medium")]
+    public void AddToDataModel_InvalidStrippedHeader_PreservesAllHeadersAndModel(
+        string lastHeader, string expectedError)
+    {
+        var batch = _fixture.BatchToken;
+        CreateTableWithBracketColumns(lastHeader);
+        string[] headers = ["ProductName", "[ACR_CM1]", lastHeader];
+        Assert.Equal(headers, RequireSuccess(_tableCommands.GetData(batch, "BracketTable")).Headers);
+        Assert.Empty(RequireSuccess(_model.ListTables(batch)).Tables);
+
+        var error = Record.Exception(() => AddToDataModel("BracketTable", stripBracketColumnNames: true));
+
+        Assert.Equal(headers, RequireSuccess(_tableCommands.GetData(batch, "BracketTable")).Headers);
+        Assert.Empty(RequireSuccess(_model.ListTables(batch)).Tables);
+        Assert.NotNull(error);
+        Assert.Contains(expectedError, error.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    [Trait("Layer", "Service")]
+    [Trait("Category", "Integration")]
+    [Trait("Feature", "Table")]
+    [Trait("Feature", "DataModel")]
+    [Trait("RequiresExcel", "true")]
+    [Trait("Speed", "Medium")]
+    public void AddToDataModel_ExistingTableWithDifferentCasing_RejectsBeforeRenamingHeaders()
+    {
+        var batch = _fixture.BatchToken;
+        CreateTableWithBracketColumns();
+        RequireSuccess(AddToDataModel("BracketTable"));
+        string[] headers = ["ProductName", "[ACR_CM1]", "[ACR_CM2]"];
+        object[][] rows = [["Widget", 100, 200], ["Gadget", 150, 250]];
+        AssertLoadedTable("BracketTable", headers, rows);
+
+        var error = Assert.Throws<InvalidOperationException>(() =>
+            _tableCommands.AddToDataModel(batch, "brackettable", stripBracketColumnNames: true));
+
+        Assert.Contains("already in the Data Model", error.Message, StringComparison.Ordinal);
+        Assert.Equal("BracketTable", Assert.Single(RequireSuccess(_model.ListTables(batch)).Tables).Name);
+        AssertLoadedTable("BracketTable", headers, rows);
     }
 
     /// <summary>

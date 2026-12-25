@@ -8,12 +8,12 @@ namespace Sbroenne.ExcelMcp.Core.Commands;
 /// Named ranges for formulas/parameters.
 /// LIST: returns visible user-defined names; hidden/internal Excel names are omitted before value inspection, and large ranges return metadata without materializing values.
 /// CREATE/UPDATE: reference is a cell reference (e.g., 'Sheet1!$A$1').
-/// WRITE: value is data to store; invariant numeric and Boolean strings become typed values, while other input remains text.
+/// WRITE: invariant numbers must round-trip without losing precision. Numeric and Boolean strings become typed values.
 /// TIP: use range get-values/set-values with the named range as the range address for bulk data read/write.
 /// </summary>
 [ServiceCategory("NamedRange")]
 [McpTool("namedrange", Title = "Named Range Operations", Destructive = true, Category = "data",
-    Description = "Create, update, delete, and write named ranges for formulas/parameters. Create/update use reference for the cell reference (e.g., Sheet1!$A$1). Write uses value: invariant numeric and Boolean strings become typed values; other input remains text. For bulk data writes, use range with the named range as range_address.")]
+    Description = "Create, update, delete, and write named ranges for formulas/parameters. Create/update use reference for the cell reference (e.g., Sheet1!$A$1). Write uses value: invariant numeric and Boolean strings become typed values. Numbers must round-trip without losing precision. To keep identifiers as text, use range set-values with sheet_name='', range_address set to the name and literal_text=true.")]
 [McpReadOnlyActions("list", "read")]
 public interface INamedRangeCommands
 {
@@ -31,7 +31,7 @@ public interface INamedRangeCommands
     /// </summary>
     /// <param name="batch">Excel batch session</param>
     /// <param name="name">Name of the named range</param>
-    /// <param name="value">Value to set. Invariant numeric and Boolean strings become typed values; other input remains text.</param>
+    /// <param name="value">Value to set. Invariant numeric and Boolean strings become typed values. Numbers that lose precision are rejected. Other input remains text.</param>
     /// <exception cref="InvalidOperationException">If named range not found</exception>
     [ServiceAction("write")]
     OperationResult Write(

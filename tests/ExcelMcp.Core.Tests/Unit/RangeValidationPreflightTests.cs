@@ -50,6 +50,44 @@ public sealed class RangeValidationPreflightTests
     }
 
     [Theory]
+    [InlineData("1e-400")]
+    [InlineData("1e-308")]
+    [InlineData("9007199254740993")]
+    [InlineData("[1,2]")]
+    [InlineData("{\"id\":1}")]
+    public void UnsafeCellInLastColumn_RejectsBeforeAnyExcelAccess(string token)
+    {
+        using var batch = ExcelInterfaceProxy.Create<IExcelBatch>((method, _) =>
+            method.Name == nameof(IDisposable.Dispose)
+                ? null
+                : throw new InvalidOperationException($"Unexpected Excel access through {method.Name}."));
+        var ranges = new RangeCommands();
+        List<List<object?>> cells = [["first", System.Text.Json.JsonElement.Parse(token)]];
+        Assert.Throws<ArgumentException>(() => ranges.SetValues(batch, "Data", "A1:B1", cells));
+        Assert.Throws<ArgumentException>(() => ranges.SetFormulas(batch, "Data", "A1:B1", cells));
+        Assert.Throws<ArgumentException>(() => ranges.ValidateFormulas(batch, "Data", "A1:B1", cells));
+        Assert.Throws<ArgumentException>(() => new TableCommands().Append(batch, "Input", cells));
+    }
+
+    [Fact]
+    public void FormulaPreflight_ReportsPositionBeforeWritingOrValidating()
+    {
+        using var batch = ExcelInterfaceProxy.Create<IExcelBatch>((method, _) =>
+            method.Name == nameof(IDisposable.Dispose)
+                ? null
+                : throw new InvalidOperationException($"Unexpected Excel access through {method.Name}."));
+        var ranges = new RangeCommands();
+        foreach (object value in new object[] { System.Text.Json.JsonElement.Parse("1e-400"), 9007199254740993L, 0.10000000000000001m })
+        {
+            List<List<object?>> cells = [["=1", value]];
+            var write = Assert.Throws<ArgumentException>(() => ranges.SetFormulas(batch, "Data", "A1:B1", cells));
+            var check = Assert.Throws<ArgumentException>(() => ranges.ValidateFormulas(batch, "Data", "A1:B1", cells));
+            Assert.Contains("formulas[0][1]", write.Message, StringComparison.Ordinal);
+            Assert.Contains("formulas[0][1]", check.Message, StringComparison.Ordinal);
+        }
+    }
+
+    [Theory]
     [InlineData("values")]
     [InlineData("formulas")]
     [InlineData("validate-null")]
