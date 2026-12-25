@@ -20,9 +20,11 @@ public partial class TableCommands
             Excel.ListObject? table = null;
             Excel.Model? model = null;
             Excel.ModelTables? modelTables = null;
+            bool renameStarted = false;
             try
             {
                 table = FindTable(ctx.Book, tableName);
+                string actualTableName = table.Name;
 
                 // Data Model is always available in Excel 2013+ (no need to check)
                 model = ctx.Book.Model;
@@ -31,12 +33,14 @@ public partial class TableCommands
                 // Check if table is already in the Data Model via ModelTables
                 for (int i = 1; i <= modelTables.Count; i++)
                 {
+                    ct.ThrowIfCancellationRequested();
                     Excel.ModelTable? modelTable = null;
                     try
                     {
                         modelTable = modelTables.Item(i);
                         string sourceTableName = modelTable.SourceName;
-                        if (sourceTableName == tableName || sourceTableName.EndsWith($"[{tableName}]", StringComparison.Ordinal))
+                        if (string.Equals(sourceTableName, actualTableName, StringComparison.OrdinalIgnoreCase) ||
+                            sourceTableName.EndsWith($"[{actualTableName}]", StringComparison.OrdinalIgnoreCase))
                         {
                             throw new InvalidOperationException($"Table '{tableName}' is already in the Data Model");
                         }
@@ -47,48 +51,30 @@ public partial class TableCommands
                     }
                 }
 
-                // Detect and optionally strip bracket-escaped column names
-                // Columns with literal brackets (e.g., [ACR_CM1]) cannot be referenced in DAX
-                var bracketColumnNames = FindBracketColumnNames(table);
-                string[]? bracketColumnsFound = null;
-                string[]? bracketColumnsRenamed = null;
+                string[] headers = ReadModelSourceHeaders(table, ct);
+                string[] bracketColumns = headers.Where(name => name.Contains('[') || name.Contains(']')).ToArray();
+                string[]? stripped = stripBracketColumnNames && bracketColumns.Length > 0
+                    ? PlanStrippedHeaders(headers)
+                    : null;
+                string commandText = $"{ctx.Book.Name}!{actualTableName}";
+                string connectionName = $"WorkbookConnection_{commandText}";
+                string connectionString = $"WORKSHEET;{ctx.Book.Path}";
 
-                if (bracketColumnNames.Count > 0)
-                {
-                    if (stripBracketColumnNames)
-                    {
-                        // Rename columns in source table to remove brackets before adding to Data Model
-                        StripBracketColumnNames(table, bracketColumnNames);
-                        bracketColumnsRenamed = bracketColumnNames.ToArray();
-                    }
-                    else
-                    {
-                        bracketColumnsFound = bracketColumnNames.ToArray();
-                    }
-                }
-
-                // Create a connection for the table using the sigma_coding VBA pattern
-                // ConnectionString: "WORKSHEET;{DirectoryPath}" (directory only, not full file path!)
-                // CommandText: "{WorkbookName}!{TableName}" (not SQL query!)
-                // lCmdtype: xlCmdExcel = 7 (THE KEY - not 4 or 8!)
-                const int xlCmdExcel = 7;
-                string connectionName = $"WorkbookConnection_{ctx.Book.Name}!{tableName}";
-
-                // Add table to Data Model using sigma_coding VBA pattern
                 Excel.Connections? workbookConnections = null;
                 Excel.WorkbookConnection? newConnection = null;
                 try
                 {
                     workbookConnections = ctx.Book.Connections;
 
-                    // Double-check: Connection name shouldn't exist
+                    // Excel can return an empty model SourceName for an existing worksheet connection.
                     for (int i = 1; i <= workbookConnections.Count; i++)
                     {
+                        ct.ThrowIfCancellationRequested();
                         Excel.WorkbookConnection? conn = null;
                         try
                         {
                             conn = workbookConnections[i];
-                            if (conn.Name == connectionName)
+                            if (string.Equals(conn.Name, connectionName, StringComparison.OrdinalIgnoreCase))
                             {
                                 throw new InvalidOperationException($"Table '{tableName}' is already in the Data Model");
                             }
@@ -99,15 +85,22 @@ public partial class TableCommands
                         }
                     }
 
-                    // Create the connection using EXACT pattern from sigma_coding VBA
+                    if (stripped is not null)
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        renameStarted = true;
+                        ApplyStrippedHeaders(table, headers, stripped, ct);
+                    }
+
+                    ct.ThrowIfCancellationRequested();
                     newConnection = workbookConnections.Add2(
-                        connectionName,                          // Name
-                        $"Excel Table: {tableName}",             // Description
-                        $"WORKSHEET;{ctx.Book.Path}",            // ConnectionString: "WORKSHEET;{DirectoryPath}"
-                        $"{ctx.Book.Name}!{tableName}",          // CommandText: "{WorkbookName}!{TableName}"
-                        xlCmdExcel,                              // lCmdtype: 7 (THE CRITICAL DIFFERENCE!)
-                        true,                                    // CreateModelConnection: true
-                        false                                    // ImportRelationships: false
+                        connectionName,
+                        $"Excel Table: {actualTableName}",
+                        connectionString,
+                        commandText,
+                        (int)Excel.XlCmdType.xlCmdExcel,
+                        true,  // CreateModelConnection
+                        false  // ImportRelationships
                     );
                 }
                 finally
@@ -116,15 +109,18 @@ public partial class TableCommands
                     ComUtilities.Release(ref workbookConnections);
                 }
 
-                // Table is immediately available in Data Model - no refresh needed
-                // Connections.Add2() makes the table accessible for relationships/measures instantly
-
                 var result = new AddToDataModelResult { Success = true, FilePath = batch.WorkbookPath };
-                if (bracketColumnsFound?.Length > 0)
-                    result.BracketColumnsFound = bracketColumnsFound;
-                if (bracketColumnsRenamed?.Length > 0)
-                    result.BracketColumnsRenamed = bracketColumnsRenamed;
+                if (stripped is not null)
+                    result.BracketColumnsRenamed = bracketColumns;
+                else if (bracketColumns.Length > 0)
+                    result.BracketColumnsFound = bracketColumns;
                 return result;
+            }
+            catch (Exception ex) when (renameStarted && CreatedObjectFailure.CanReport(ex))
+            {
+                throw new InvalidOperationException(
+                    $"Adding table '{tableName}' to the Data Model failed during or after header changes. " +
+                    $"Inspect the source headers and model before retrying. {ex.Message}", ex);
             }
             finally
             {
@@ -136,69 +132,70 @@ public partial class TableCommands
         });
     }
 
-    /// <summary>
-    /// Finds column names in the Excel Table that contain literal bracket characters.
-    /// Such columns cannot be referenced in DAX formulas after being added to the Data Model.
-    /// </summary>
-    private static List<string> FindBracketColumnNames(Excel.ListObject table)
+    private static string[] ReadModelSourceHeaders(Excel.ListObject table, CancellationToken ct)
     {
-        var bracketColumns = new List<string>();
         Excel.ListColumns? listColumns = null;
         try
         {
             listColumns = table.ListColumns;
-            int count = listColumns.Count;
-            for (int i = 1; i <= count; i++)
+            var headers = new string[listColumns.Count];
+            for (int i = 0; i < headers.Length; i++)
             {
+                ct.ThrowIfCancellationRequested();
                 Excel.ListColumn? col = null;
                 try
                 {
-                    col = listColumns[i];
-                    string name = col.Name?.ToString() ?? string.Empty;
-                    if (name.Contains('[') || name.Contains(']'))
-                    {
-                        bracketColumns.Add(name);
-                    }
+                    col = listColumns[i + 1];
+                    headers[i] = col.Name;
                 }
                 finally
                 {
                     ComUtilities.Release(ref col);
                 }
             }
+            return headers;
         }
         finally
         {
             ComUtilities.Release(ref listColumns);
         }
-        return bracketColumns;
     }
 
-    /// <summary>
-    /// Strips literal bracket characters from the names of columns in the source Excel Table.
-    /// Modifies the worksheet table column headers in place.
-    /// </summary>
-    private static void StripBracketColumnNames(Excel.ListObject table, List<string> bracketColumnNames)
+    private static string[] PlanStrippedHeaders(string[] headers)
+    {
+        var unique = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var stripped = new string[headers.Length];
+        for (int i = 0; i < headers.Length; i++)
+        {
+            string name = headers[i].Replace("[", string.Empty).Replace("]", string.Empty);
+            if (string.IsNullOrWhiteSpace(name))
+                throw new InvalidOperationException($"Removing brackets from column '{headers[i]}' would leave an empty header.");
+            if (!unique.Add(name))
+                throw new InvalidOperationException($"Removing brackets would create a duplicate column header '{name}'.");
+            stripped[i] = name;
+        }
+        return stripped;
+    }
+
+    private static void ApplyStrippedHeaders(
+        Excel.ListObject table, string[] headers, string[] stripped, CancellationToken ct)
     {
         Excel.ListColumns? listColumns = null;
         try
         {
             listColumns = table.ListColumns;
-            int count = listColumns.Count;
-            for (int i = 1; i <= count; i++)
+            for (int i = 0; i < headers.Length; i++)
             {
+                if (headers[i] == stripped[i])
+                    continue;
+                ct.ThrowIfCancellationRequested();
                 Excel.ListColumn? col = null;
                 try
                 {
-                    col = listColumns[i];
-                    string name = col.Name?.ToString() ?? string.Empty;
-                    if (bracketColumnNames.Contains(name))
-                    {
-                        string stripped = name.Replace("[", string.Empty).Replace("]", string.Empty);
-                        if (!string.IsNullOrWhiteSpace(stripped))
-                        {
-                            col.Name = stripped;
-                        }
-                    }
+                    col = listColumns[i + 1];
+                    if (col.Name != headers[i])
+                        throw new InvalidOperationException($"Column {i + 1} changed before it could be renamed.");
+                    col.Name = stripped[i];
                 }
                 finally
                 {
@@ -210,6 +207,9 @@ public partial class TableCommands
         {
             ComUtilities.Release(ref listColumns);
         }
+
+        if (!ReadModelSourceHeaders(table, ct).SequenceEqual(stripped, StringComparer.Ordinal))
+            throw new InvalidOperationException("Excel did not retain the requested column headers. The model connection was not created.");
     }
 }
 

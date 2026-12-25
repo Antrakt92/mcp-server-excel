@@ -414,18 +414,21 @@ public sealed partial class PersistentServiceTablePreflightTests
     [InlineData("Totals", "Amount", "does not show a totals row")]
     [InlineData("Data", null, "has no data rows")]
     [InlineData("Data", "Amount", "has no data rows")]
+    [InlineData("ThisRow", null, "has no data rows")]
+    [InlineData("ThisRow", "Amount", "has no data rows")]
     public async Task GetStructuredReference_UnavailableRegion_ExplainsMissingRange(
         string region, string? columnName, string expectedError)
     {
         var batch = _fixture.BatchToken;
-        if (region == "Data")
+        bool emptyTable = region is "Data" or "ThisRow";
+        if (emptyTable)
         {
             RequireSuccess(_rangeCommands.DeleteRows(batch, "Sales", "2:5"));
         }
 
         var before = RequireSuccess(_tableCommands.Read(batch, "SalesTable")).Table!;
         Assert.False(before.ShowTotals);
-        Assert.Equal(region == "Data" ? 0 : 4, before.RowCount);
+        Assert.Equal(emptyTable ? 0 : 4, before.RowCount);
 
         var result = await _fixture.SendForFailureAsync("tablecolumn.get-structured-reference",
             new { tableName = "SalesTable", region, columnName });
@@ -456,17 +459,26 @@ public sealed partial class PersistentServiceTablePreflightTests
         Assert.Equal(800d, Convert.ToDouble(Assert.Single(Assert.Single(values.Values)), CultureInfo.InvariantCulture));
     }
 
-    [Fact]
-    public void GetStructuredReference_ThisRowColumn_UsesTheFormulaRowOutsideTheTable()
+    [Theory]
+    [InlineData("Amount", "SalesTable[@[Amount]]", 1)]
+    [InlineData(null, "SalesTable[@]", 4)]
+    public void GetStructuredReference_ThisRow_UsesTheFormulaRowOutsideTheTable(
+        string? columnName, string expectedReference, int expectedWidth)
     {
         var batch = _fixture.BatchToken;
+        RequireSuccess(_tableCommands.ToggleTotals(batch, "SalesTable", true));
         var result = RequireSuccess(_tableCommands.GetStructuredReference(
-            batch, "SalesTable", TableRegion.ThisRow, "Amount"));
+            batch, "SalesTable", TableRegion.ThisRow, columnName));
 
-        Assert.Equal("SalesTable[@[Amount]]", result.StructuredReference);
-        RequireSuccess(_rangeCommands.SetFormulas(batch, "Sales", "F3", [[$"={result.StructuredReference}"]]));
-        var values = RequireSuccess(_rangeCommands.GetValues(batch, "Sales", "F3"));
-        Assert.Equal(250d, Convert.ToDouble(Assert.Single(Assert.Single(values.Values)), CultureInfo.InvariantCulture));
+        Assert.Equal(expectedReference, result.StructuredReference);
+        string formula = columnName is null ? $"=INDEX({result.StructuredReference},1,3)" : $"={result.StructuredReference}";
+        RequireSuccess(_rangeCommands.SetFormulas(batch, "Sales", "F3:F4", [[formula], [formula]]));
+        var values = RequireSuccess(_rangeCommands.GetValues(batch, "Sales", "F3:F4"));
+        Assert.Equal([250d, 150d], values.Values.Select(row =>
+            Convert.ToDouble(Assert.Single(row), CultureInfo.InvariantCulture)));
+        Assert.True(string.IsNullOrEmpty(result.RangeAddress));
+        Assert.Equal(1, result.RowCount);
+        Assert.Equal(expectedWidth, result.ColumnCount);
     }
 
     /// <summary>

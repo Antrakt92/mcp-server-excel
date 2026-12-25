@@ -15,7 +15,7 @@ namespace Sbroenne.ExcelMcp.Core.Commands.Table;
 ///
 /// DATA MODEL WORKFLOW: To analyze worksheet data with DAX/Power Pivot:
 /// 1. Create or identify an Excel Table on a worksheet
-/// 2. Use 'add-to-datamodel' to add the table to Power Pivot
+/// 2. Use 'add-to-data-model' to add the table to Power Pivot
 /// 3. Then use datamodel to create DAX measures on it
 ///
 /// DAX-BACKED TABLES: Create tables populated by DAX EVALUATE queries:
@@ -155,7 +155,7 @@ public interface ITableCommands
     /// When stripBracketColumnNames=false (default), bracket column names are reported in BracketColumnsFound.
     /// </summary>
     /// <param name="tableName">Name of the table to add</param>
-    /// <param name="stripBracketColumnNames">When true, renames source table columns that contain literal bracket characters (removes brackets) before adding to the Data Model. This modifies the Excel table column headers in the worksheet.</param>
+    /// <param name="stripBracketColumnNames">When true, removes literal brackets from worksheet table headers before adding the table to the Data Model. Empty or duplicate names (ignoring case) are rejected before any rename. BracketColumnsRenamed lists the original names after Excel confirms the changes.</param>
     /// <exception cref="InvalidOperationException">Table not found or model not available</exception>
     [ServiceAction("add-to-data-model")]
     AddToDataModelResult AddToDataModel(IExcelBatch batch, string tableName, bool stripBracketColumnNames = false);
