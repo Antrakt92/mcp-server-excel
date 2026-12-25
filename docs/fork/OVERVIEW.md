@@ -4,10 +4,11 @@ This Windows fork connects MCP clients and scripts to desktop Excel. Start with
 the [sample audit](https://excelmcp-antrakt.vercel.app/quickstart/#first-audit),
 [browse the command catalogue](../../FEATURES.md), or check the [fork changelog](CHANGELOG.md).
 
-[Version 5.19.0](CHANGELOG.md#5190--2026-12-25) builds on upstream 2.6.13.
-It adds controller identity to session lists and discovery, checks for lossy
-numeric inputs and improves worksheet transfer checks. See
-[recovery after a disconnect](RECOVERY.md#when-an-mcp-connection-closes)
+[Version 5.20.0](CHANGELOG.md#5200--2026-12-25) builds on upstream 2.6.13.
+[Check range visibility](../reference/range.md#how-much-of-a-range-is-visible)
+to count visible and hidden cells even when a selection includes overlapping
+areas. If you lose a reply during an edit, read the
+[recovery guide](RECOVERY.md#when-an-mcp-connection-closes)
 before resuming an interrupted edit.
 
 ## Earlier release lines

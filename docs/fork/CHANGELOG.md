@@ -7,6 +7,7 @@ retains the original project's version numbers and contributor credits.
 
 | Version | Published | Summary |
 | --- | --- | --- |
+| [5.20.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.20.0) | 2026-12-25 | Visible cell counts and accurate totals for overlapping ranges |
 | [5.19.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.19.0) | 2026-12-25 | Safer cell edits and recovery after a lost reply |
 | [5.18.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.18.0) | 2026-12-21 | Print audit summaries and literal-text CSV imports |
 | [5.17.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.17.0) | 2026-12-16 | Clearer VBA comparisons for saved workbooks |
@@ -53,10 +54,34 @@ retains the original project's version numbers and contributor credits.
 | [3.0.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v3.0.0) | 2026-10-29 | Audit sessions, bounded reads, guarded VBA and CLI migration |
 | [2.5.4](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v2.5.4) | 2026-10-25 | First stable fork: process lifetime and portable packages |
 
-## Unreleased
+## 5.20.0 — 2026-12-25
 
-- [Check range visibility](../reference/range.md#how-much-of-a-range-is-visible) with `get-special-cells`. The `visible` selector reports visible and hidden cell counts, the percentage visible and whether all, some or none of the cells are visible.
-- All five selectors now count each matching cell once, even when a selection or named range includes overlapping areas.
+[Download for Windows](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.20.0) · [Compare with 5.19.0](https://github.com/Antrakt92/mcp-server-excel/compare/v5.19.0...v5.20.0) · [Verification results](https://github.com/Antrakt92/mcp-server-excel/releases/download/v5.20.0/VERIFICATION-RESULTS.json)
+
+### Check how much of a range is visible
+
+Hide row 4 and columns D through F in `A1:N8`. Seven rows and eleven columns
+remain visible. Excel MCP now reports **77 visible cells out of 112** (68.75%)
+and 35 hidden cells, counting the intersections just once.
+
+- In MCP, call `range_read` with `action="get-special-cells"` and `cell_kind="visible"`. In the CLI, use `range get-special-cells --cell-kind visible`.
+- The new [visibility summary](../reference/range.md#how-much-of-a-range-is-visible) reports counts, a percentage and a state of `fullyVisible`, `mixed` or `fullyHidden`. A filter can hide a row. Scrolling has no effect.
+- Existing inputs, `areas` and `cellCount` remain available. Only the visible selector adds `visibility`.
+
+### Count overlapping areas once
+
+The ranges `A1:B2` and `B2:C3` share B2. When all cells are visible, their
+combined count is seven. The fix applies to `visible`, `formulas`, `constants`,
+`blanks` and `errors`, including defined names that repeat an area. For a workbook-level name,
+use the name as `range_address` and pass an empty `sheet_name`. Scripts that relied on
+inflated counts may need updated expectations.
+
+### Verification
+
+Both packaged clients returned the expected counts on a read-only workbook in
+desktop Excel. Separate VBA regression tests cover a cancelled
+`Workbook_BeforeSave` during save and close with saving requested. They confirm
+the existing behavior of keeping unsaved changes available.
 
 ## 5.19.0 — 2026-12-25
 
