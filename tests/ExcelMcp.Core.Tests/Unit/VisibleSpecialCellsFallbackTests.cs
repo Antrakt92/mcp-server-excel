@@ -14,6 +14,16 @@ namespace Sbroenne.ExcelMcp.Core.Tests.Unit;
 public sealed class VisibleSpecialCellsFallbackTests
 {
     [Theory]
+    [InlineData(null, false)]
+    [InlineData(false, null)]
+    public void SingleCell_IndeterminateHiddenFlagCannotProveVisibility(bool? row, bool? column)
+    {
+        var fixture = new VisibilityProbe(row, column, rowCount: 1, columnCount: 1);
+        var error = Assert.Throws<InvalidOperationException>(fixture.Run);
+        Assert.Contains("visibility", error.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Theory]
     [InlineData(true, false, 2, 3, 2, 3)]
     [InlineData(false, true, 2, 3, 2, 3)]
     [InlineData(null, null, 2, 3, 2, 3)]
@@ -95,7 +105,7 @@ public sealed class VisibleSpecialCellsFallbackTests
 
         public SpecialCellsResult Run()
         {
-            const string address = "A1:C2";
+            string address = rowCount == 1 && columnCount == 1 ? "A1" : "A1:C2";
             Excel.Range? scope = null;
             var sheet = ExcelInterfaceProxy.Create<Excel.Worksheet>((method, _) => method.Name switch
             {
@@ -115,6 +125,7 @@ public sealed class VisibleSpecialCellsFallbackTests
             {
                 "get_Parent" => sheet,
                 "get_Address" => address,
+                "get_Row" or "get_Column" => 1,
                 "get_Areas" => areas,
                 "get_CountLarge" => (double)rowCount * columnCount,
                 "get_EntireRow" => Probe("EntireRow", rows),

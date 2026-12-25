@@ -141,6 +141,97 @@ public sealed partial class PersistentServiceRangeDiscoveryTests
     }
 
     [Fact]
+    public void SpecialCells_VisibleSummarizesInteriorGapsAndSingleCells()
+    {
+        var sheetName = _fixture.CreateTestSheet(_fixture.BatchToken);
+        _fixture.Send("rangeformat.set-visibility", new { sheetName, rangeAddress = "A4", axis = "rows", hidden = true });
+        _fixture.Send("rangeformat.set-visibility", new { sheetName, rangeAddress = "D1:F1", axis = "columns", hidden = true });
+
+        using var rectangle = Discover(sheetName, "A1:N8", "visible");
+        Assert.Equal(["$A$1:$C$3", "$G$1:$N$3", "$A$5:$C$8", "$G$5:$N$8"], ReadAreas(rectangle));
+        AssertVisibility(rectangle, "mixed", 112, 77, 68.75m);
+        using var shown = Discover(sheetName, "A1", "visible");
+        AssertVisibility(shown, "fullyVisible", 1, 1, 100m);
+        using var hidden = Discover(sheetName, "D4", "visible");
+        AssertVisibility(hidden, "fullyHidden", 1, 0, 0m);
+        using var gaps = Discover(sheetName, "A1:A4,F1:G2", "visible");
+        Assert.Equal(["$A$1:$A$3", "$G$1:$G$2"], ReadAreas(gaps));
+        AssertVisibility(gaps, "mixed", 8, 5, 62.5m);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void SpecialCells_VisibleCountsOverlappingRectanglesOnce(bool named)
+    {
+        var sheetName = _fixture.CreateTestSheet(_fixture.BatchToken);
+        var address = "A1:B2,B2:C3,A1:B2";
+        if (named)
+        {
+            address = $"Visible_{Guid.NewGuid():N}";
+            _fixture.Send("namedrange.create", new
+            {
+                name = address,
+                reference = $"='{sheetName}'!$A$1:$B$2,'{sheetName}'!$B$2:$C$3,'{sheetName}'!$A$1:$B$2"
+            });
+            _fixture.RegisterNamedRangeForCleanup(address);
+        }
+
+        using var all = Discover(named ? "" : sheetName, address, "visible");
+        AssertVisibility(all, "fullyVisible", 7, 7, 100m);
+        Assert.Equal(["$A$1:$B$2", "$C$2", "$B$3:$C$3"], ReadAreas(all));
+        _fixture.Send("rangeformat.set-visibility", new { sheetName, rangeAddress = "A2", axis = "rows", hidden = true });
+        using var partial = Discover(named ? "" : sheetName, address, "visible");
+        AssertVisibility(partial, "mixed", 7, 4, 400m / 7m);
+        Assert.Equal(["$A$1:$B$1", "$B$3:$C$3"], ReadAreas(partial));
+    }
+
+    [Fact]
+    public void SpecialCells_VisibleOverlapWithLongHiddenTailKeepsNativeScopes()
+    {
+        var sheetName = _fixture.CreateTestSheet(_fixture.BatchToken);
+        RequireSuccess(_commands.SetValues(_fixture.BatchToken, sheetName, "A1", [[1]]));
+        RequireSuccess(_commands.SetValues(_fixture.BatchToken, sheetName, "C4100", [[2]]));
+        _fixture.Send("rangeformat.set-visibility", new { sheetName, rangeAddress = "A3:A4100", axis = "rows", hidden = true });
+        var name = $"Visible_{Guid.NewGuid():N}";
+        _fixture.Send("namedrange.create", new
+        {
+            name,
+            reference = $"='{sheetName}'!$A$1:$B$2,'{sheetName}'!$B$2:$C$4100"
+        });
+        _fixture.RegisterNamedRangeForCleanup(name);
+
+        // Both areas have a match. Splitting first would make a fully hidden
+        // B3:C4100 area that cannot be verified within the no-match probe limit.
+        using var result = Discover("", name, "visible");
+        AssertVisibility(result, "mixed", 8201, 5, 500m / 8201m);
+        Assert.Equal(["$A$1:$B$2", "$C$2"], ReadAreas(result));
+    }
+
+    [Fact]
+    public void SpecialCells_TwoDimensionalOverlapDoesNotDuplicateOtherSelectors()
+    {
+        var sheetName = _fixture.CreateTestSheet(_fixture.BatchToken);
+        const string address = "A1:B2,B2:C3";
+        using var blanks = Discover(sheetName, address, "blanks");
+        Assert.Equal(7, blanks.RootElement.GetProperty("cellCount").GetInt64());
+        RequireSuccess(_commands.SetValues(_fixture.BatchToken, sheetName, "B2", [[5]]));
+        RequireSuccess(_commands.SetValues(_fixture.BatchToken, sheetName, "C3", [[6]]));
+        using var constants = Discover(sheetName, address, "constants");
+        Assert.Equal(2, constants.RootElement.GetProperty("cellCount").GetInt64());
+        Assert.Equal(["$B$2", "$C$3"], ReadAreas(constants));
+        foreach (var cell in new[] { "B2", "C3" })
+            RequireSuccess(_commands.SetFormulas(_fixture.BatchToken, sheetName, cell, [["=1/0"]],
+                overwritePolicy: OverwritePolicy.Allow));
+        foreach (var kind in new[] { "formulas", "errors" })
+        {
+            using var result = Discover(sheetName, address, kind);
+            Assert.Equal(2, result.RootElement.GetProperty("cellCount").GetInt64());
+            Assert.Equal(["$B$2", "$C$3"], ReadAreas(result));
+        }
+    }
+
+    [Fact]
     public void SpecialCells_VisibleExcludesHiddenRowsAndColumns()
     {
         var sheetName = _fixture.CreateTestSheet(_fixture.BatchToken);
@@ -224,7 +315,7 @@ public sealed partial class PersistentServiceRangeDiscoveryTests
         {
             RangeCommands.VisibleFallbackProbeForTests = () => Interlocked.Increment(ref fallbackProbes);
             using var hiddenResult = Discover(sheetName, rangeAddress, "visible");
-            Assert.Equal(0, hiddenResult.RootElement.GetProperty("cellCount").GetInt64());
+            AssertVisibility(hiddenResult, "fullyHidden", cellCount, 0, 0m);
             Assert.Empty(ReadAreas(hiddenResult));
         }
         finally
@@ -236,7 +327,7 @@ public sealed partial class PersistentServiceRangeDiscoveryTests
         var shown = _fixture.Send("rangeformat.set-visibility", new { sheetName, rangeAddress, axis, hidden = false });
         Assert.True(shown.Success, shown.ErrorMessage);
         using var shownResult = Discover(sheetName, rangeAddress, "visible");
-        Assert.Equal(cellCount, shownResult.RootElement.GetProperty("cellCount").GetInt64());
+        AssertVisibility(shownResult, "fullyVisible", cellCount, cellCount, 100m);
         Assert.Equal([visibleAddress], ReadAreas(shownResult));
     }
 
@@ -433,8 +524,19 @@ public sealed partial class PersistentServiceRangeDiscoveryTests
 
         using var result = Discover(sheetName, "A1:B4", "visible");
 
-        Assert.Equal(6, result.RootElement.GetProperty("cellCount").GetInt64());
+        AssertVisibility(result, "mixed", 8, 6, 75m);
         Assert.Equal(["$A$1:$B$1", "$A$3:$B$4"], ReadAreas(result));
+    }
+
+    private static void AssertVisibility(JsonDocument result, string state, long total, long visible, decimal percent)
+    {
+        Assert.Equal(visible, result.RootElement.GetProperty("cellCount").GetInt64());
+        var summary = result.RootElement.GetProperty("visibility");
+        Assert.Equal(state, summary.GetProperty("state").GetString());
+        Assert.Equal(total, summary.GetProperty("totalCellCount").GetInt64());
+        Assert.Equal(visible, summary.GetProperty("visibleCellCount").GetInt64());
+        Assert.Equal(total - visible, summary.GetProperty("hiddenCellCount").GetInt64());
+        Assert.Equal(percent, summary.GetProperty("visiblePercent").GetDecimal());
     }
 
     private JsonDocument Discover(
@@ -445,6 +547,8 @@ public sealed partial class PersistentServiceRangeDiscoveryTests
         var document = JsonDocument.Parse(response.Result!);
         Assert.True(document.RootElement.GetProperty("success").GetBoolean());
         Assert.False(document.RootElement.TryGetProperty("errorMessage", out _));
+        if (cellKind != "visible")
+            Assert.False(document.RootElement.TryGetProperty("visibility", out _));
         return document;
     }
 

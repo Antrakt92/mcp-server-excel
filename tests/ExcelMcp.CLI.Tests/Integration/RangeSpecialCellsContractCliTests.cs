@@ -29,8 +29,11 @@ public sealed class RangeSpecialCellsContractCliTests
             rangeAddress = "$A$1:$A$64",
             cellKind,
             cellCount = 32,
-            areas = Enumerable.Range(0, 32).Select(index => $"$A${index * 2 + 1}").ToArray()
-        });
+            areas = Enumerable.Range(0, 32).Select(index => $"$A${index * 2 + 1}").ToArray(),
+            visibility = cellKind == "visible"
+                ? new { state = "mixed", totalCellCount = 64, visibleCellCount = 32, hiddenCellCount = 32, visiblePercent = 50 }
+                : null
+        }, ServiceProtocol.JsonOptions);
         var result = await InProcessCliHelper.RunAsync(
         [
             "range", "get-special-cells", "--session", "session-1",
@@ -51,8 +54,14 @@ public sealed class RangeSpecialCellsContractCliTests
         Assert.Equal(cellKind, args.RootElement.GetProperty("cellKind").GetString(), ignoreCase: true);
         using var output = JsonDocument.Parse(result.Stdout);
         Assert.True(output.RootElement.GetProperty("success").GetBoolean());
-        Assert.Equal(32, output.RootElement.GetProperty("data").GetProperty("cellCount").GetInt64());
-        Assert.Equal(32, output.RootElement.GetProperty("data").GetProperty("areas").GetArrayLength());
+        var data = output.RootElement.GetProperty("data");
+        Assert.Equal(32, data.GetProperty("cellCount").GetInt64());
+        Assert.Equal(32, data.GetProperty("areas").GetArrayLength());
+        using var expected = JsonDocument.Parse(response);
+        // The CLI lifts success out of the service payload into the response envelope.
+        Assert.Equal(expected.RootElement.GetPropertyCount() - 1, data.GetPropertyCount());
+        foreach (var field in expected.RootElement.EnumerateObject().Where(field => field.Name != "success"))
+            Assert.True(JsonElement.DeepEquals(field.Value, data.GetProperty(field.Name)), field.Name);
     }
 
     [Theory]

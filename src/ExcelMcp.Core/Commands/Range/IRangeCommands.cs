@@ -379,7 +379,9 @@ public interface IRangeCommands
     /// in exactly the requested range. Returns complete matching area addresses and
     /// their total cell count without a preview limit. Formula results displaying
     /// empty text are formulas, not blanks. Errors include constants and formulas.
-    /// Visible excludes cells in hidden or filtered rows and hidden columns.
+    /// Overlapping areas count each cell once. Visible excludes hidden or filtered
+    /// rows and hidden columns and adds a visibility summary with state
+    /// (fullyVisible, mixed, fullyHidden), counts and visiblePercent.
     /// A single-cell request never expands to the sheet's used range.
     /// No matches returns an empty successful result; invalid inputs and Excel
     /// failures remain errors. Does not select cells or change workbook content.
@@ -387,7 +389,7 @@ public interface IRangeCommands
     /// <param name="batch">Excel batch session</param>
     /// <param name="sheetName">Worksheet name, or empty string for a named range</param>
     /// <param name="rangeAddress">Exact range or named range to inspect; all matching areas are returned</param>
-    /// <param name="cellKind">Cell selector: formulas, constants, blanks, errors, or visible</param>
+    /// <param name="cellKind">Cell selector: formulas, constants, blanks, errors, or visible. Choose visible for visibility counts and percentage.</param>
     [ServiceAction("get-special-cells")]
     SpecialCellsResult GetSpecialCells(IExcelBatch batch, [AllowEmptyString] string sheetName,
         [RequiredParameter] string rangeAddress, [RequiredParameter, FromString] SpecialCellKind cellKind);
