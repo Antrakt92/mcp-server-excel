@@ -727,6 +727,22 @@ public sealed partial class ServiceWorkbookLifecycleTests
 
     private static void InstallSecurityProbeMacros(ExcelContext ctx, bool closeOnOpen = false, string? retargetOnOpen = null)
     {
+        var openingCode = closeOnOpen ? "ThisWorkbook.Close SaveChanges:=False\r\n"
+            : retargetOnOpen is not null
+                ? "ThisWorkbook.Worksheets(1).Range(\"A1\").Value = \"opening-saved\"\r\n" +
+                  $"ThisWorkbook.SaveAs Filename:=\"{retargetOnOpen.Replace("\"", "\"\"", StringComparison.Ordinal)}\", FileFormat:=52\r\n" +
+                  "ThisWorkbook.Worksheets(1).Range(\"A1\").Value = \"opening-unsaved\"\r\n"
+                : "ThisWorkbook.Worksheets(1).Range(\"A1\").Value = \"opening-ran\"\r\n";
+        AddWorkbookEventCode(ctx,
+            "Private Sub Workbook_Open()\r\n" +
+            openingCode +
+            "End Sub\r\n" +
+            "Public Sub SecurityMarker()\r\n" +
+            "ThisWorkbook.Worksheets(1).Range(\"A1\").Value = \"explicit-ran-\" & CStr(Application.AutomationSecurity)\r\nEnd Sub");
+    }
+
+    private static void AddWorkbookEventCode(ExcelContext ctx, string source)
+    {
         Vbe.VBProject? project = null;
         Vbe.VBComponents? components = null;
         Vbe.VBComponent? component = null;
@@ -737,18 +753,7 @@ public sealed partial class ServiceWorkbookLifecycleTests
             components = project.VBComponents;
             component = components.Item(ctx.Book.CodeName);
             code = component.CodeModule;
-            var openingCode = closeOnOpen ? "ThisWorkbook.Close SaveChanges:=False\r\n"
-                : retargetOnOpen is not null
-                    ? "ThisWorkbook.Worksheets(1).Range(\"A1\").Value = \"opening-saved\"\r\n" +
-                      $"ThisWorkbook.SaveAs Filename:=\"{retargetOnOpen.Replace("\"", "\"\"", StringComparison.Ordinal)}\", FileFormat:=52\r\n" +
-                      "ThisWorkbook.Worksheets(1).Range(\"A1\").Value = \"opening-unsaved\"\r\n"
-                    : "ThisWorkbook.Worksheets(1).Range(\"A1\").Value = \"opening-ran\"\r\n";
-            code.AddFromString(
-                "Private Sub Workbook_Open()\r\n" +
-                openingCode +
-                "End Sub\r\n" +
-                "Public Sub SecurityMarker()\r\n" +
-                "ThisWorkbook.Worksheets(1).Range(\"A1\").Value = \"explicit-ran-\" & CStr(Application.AutomationSecurity)\r\nEnd Sub");
+            code.AddFromString(source.ReplaceLineEndings("\r\n"));
         }
         finally
         {
