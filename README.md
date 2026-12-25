@@ -1,57 +1,55 @@
-<p align="center"><img src="docs/fork/landing/icon.png" width="56" height="56" alt=""></p>
-
 <h1 align="center">Excel MCP Server for Windows</h1>
 
-<p align="center">Give your AI assistant real Excel. Build reports, refresh data, work with VBA, and verify saved workbook changes in desktop Microsoft Excel.</p>
+<p align="center">Use your AI assistant or PowerShell to work in desktop Excel.<br>Inspect formulas, refresh Power Query, edit VBA and check what changed after saving.</p>
 
 <p align="center">
-  <a href="https://excelmcp-antrakt.vercel.app/"><strong>Project website</strong></a>
-  · <a href="https://excelmcp-antrakt.vercel.app/quickstart/"><strong>Quick start</strong></a>
-  · <a href="https://excelmcp-antrakt.vercel.app/demo/"><strong>Watch the demo</strong></a>
-  · <a href="https://github.com/Antrakt92/mcp-server-excel/releases/latest"><strong>Download for Windows</strong></a>
+  <a href="https://excelmcp-antrakt.vercel.app/quickstart/"><strong>Quick Start</strong></a>
+  · <a href="https://github.com/Antrakt92/mcp-server-excel/releases/latest"><strong>Download</strong></a>
+  · <a href="https://excelmcp-antrakt.vercel.app/demo/"><strong>Watch the 35-second demo</strong></a>
+  · <a href="https://excelmcp-antrakt.vercel.app/"><strong>Website</strong></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/Antrakt92/mcp-server-excel/releases/latest"><img src="https://img.shields.io/github/v/release/Antrakt92/mcp-server-excel" alt="Latest release"></a>
-  <img src="https://img.shields.io/badge/platform-Windows%20x64-0078D4" alt="Windows x64">
+  <a href="https://github.com/Antrakt92/mcp-server-excel/releases/latest"><img src="https://img.shields.io/github/v/release/Antrakt92/mcp-server-excel?color=14745a" alt="Latest release"></a>
+  <a href="https://registry.modelcontextprotocol.io/v0.1/servers/io.github.Antrakt92%2Fmcp-server-excel/versions/latest"><img src="https://img.shields.io/badge/MCP_Registry-view_listing-1c5555" alt="View the official MCP Registry entry"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/Antrakt92/mcp-server-excel" alt="MIT license"></a>
 </p>
 
-ExcelMCP — Antrakt Fork is built on [Stefan Broenner’s ExcelMcp](https://github.com/sbroenne/mcp-server-excel). It uses Excel’s native COM interface for workbook operations, including formulas, charts, PivotTables, Power Query, and VBA.
+<a href="#try-a-read-only-audit"><img width="1120" src="docs/fork/sample-audit.svg" alt="Try the sample audit. West leads with $150 of $350 in fictional revenue across 10 units."></a>
 
-**Requires Windows x64, installed Microsoft Excel 2016 or later, and an interactive desktop.** Portable release packages include their .NET runtime; Excel itself is not included.
+**Requires Windows x64, Microsoft Excel 2016 or later and an interactive desktop.** The portable packages include the .NET runtime. Install Excel separately.
 
-[Command catalogue](FEATURES.md) · [Try a workbook audit](#try-a-read-only-audit) · [Changelog](docs/fork/CHANGELOG.md) · [Release verification](https://github.com/Antrakt92/mcp-server-excel/releases/latest/download/VERIFICATION-RESULTS.json)
-
-<p align="center">
-  <a href="https://excelmcp-antrakt.vercel.app/demo/"><img src="docs/fork/landing/demo-poster.png" width="640" alt="Watch the Excel MCP workbook audit demo"></a>
-</p>
-
-## What this fork adds
-
-- **Audit an existing workbook.** Open a persistent read-only session and page through large ranges. The server refuses Excel edits, explicit calculation, macro execution, and saves in audit mode.
-- **Update a VBA module safely.** Pass the source hash from your last read when replacing a module. If the code changed in the meantime, the replacement is refused. The server reads the stored source back after a successful edit.
-- **Check what a save changed.** Compare two saved XLSX or XLSM files by package part. Optional structural details show sheet identities, relationships, local name scopes, and parent-style references.
-
-See [agent workflows](docs/fork/AGENT-WORKFLOWS.md) for examples and [the fork overview](docs/fork/OVERVIEW.md) for lifecycle changes and scope.
+**Antrakt Fork** builds on [Stefan Broenner’s ExcelMcp](https://github.com/sbroenne/mcp-server-excel) and uses the native Excel COM interface. For this fork, use the downloads below. The package links in the [upstream README](README.upstream.md) install the original distribution.
 
 ## Choose a package
 
-Open [the latest fork release](https://github.com/Antrakt92/mcp-server-excel/releases/latest) and choose one file under **Assets**.
+Choose **one** file under **Assets** in the [latest Windows release](https://github.com/Antrakt92/mcp-server-excel/releases/latest).
 
-| Look for | Use |
+| Your setup | Download | Get started |
+| --- | --- | --- |
+| VS Code, Codex or a local stdio client | **MCP** ZIP | [Connect the server](#connect-an-mcp-client) |
+| Claude Desktop or another MCPB client | **MCPB** extension | [Install the bundle](#connect-an-mcp-client) |
+| PowerShell or a script | **CLI** ZIP | [Run the CLI](#use-the-cli) |
+
+These packages are unsigned. Compare `Get-FileHash -LiteralPath 'PATH-TO-DOWNLOADED-ASSET'` with the matching filename in [SHA256SUMS](https://github.com/Antrakt92/mcp-server-excel/releases/latest/download/SHA256SUMS) from the same release before installing.
+
+[Release manifest](https://github.com/Antrakt92/mcp-server-excel/releases/latest/download/RELEASE-MANIFEST.json) · [Verification results](https://github.com/Antrakt92/mcp-server-excel/releases/latest/download/VERIFICATION-RESULTS.json) · [Changelog](docs/fork/CHANGELOG.md)
+
+## What this fork adds
+
+| When you want to… | Try this |
 | --- | --- |
-| `ExcelMcp-Antrakt-MCPB-…-win-x64.mcpb` | Install the local server as a desktop extension in Claude Desktop or another client that supports MCPB. |
-| `ExcelMcp-Antrakt-MCP-…-win-x64.zip` | Run the local stdio server from your MCP client. |
-| `ExcelMcp-Antrakt-CLI-…-win-x64.zip` | Run `excelcli.exe` directly from PowerShell or a coding agent. |
+| Inspect a closed workbook without saving it | Open a [read-only session](#try-a-read-only-audit). Page through large ranges with agent edits and macros blocked. |
+| Check a report before exporting a PDF | [Inspect saved print areas](docs/reference/workbook.md#check-a-report-before-printing) for visible errors, hidden rows and missing formula results. |
+| Change a VBA module | [Pass its source hash](docs/fork/AGENT-WORKFLOWS.md) before writing, then check the source Excel stored. |
+| Find out what a save changed | Compare saved XLSX or XLSM files by package part, cell or VBA project. [See the demo results](docs/fork/landing/demo-receipt.json). |
+| Work out whether to retry a write | [Check the controller and original operation](docs/fork/RECOVERY.md#when-an-mcp-connection-closes). A lost reply leaves the result uncertain. |
 
-Download [SHA256SUMS](https://github.com/Antrakt92/mcp-server-excel/releases/latest/download/SHA256SUMS) from the same release. In PowerShell, run `Get-FileHash -LiteralPath 'PATH-TO-DOWNLOADED-ASSET'` and compare the SHA-256 with the entry for that exact filename before extracting or installing it. The [release manifest](https://github.com/Antrakt92/mcp-server-excel/releases/latest/download/RELEASE-MANIFEST.json) and [verification results](https://github.com/Antrakt92/mcp-server-excel/releases/latest/download/VERIFICATION-RESULTS.json) identify the source revision, exact binaries, and checks performed on those binaries.
-
-The npm, NuGet, and marketplace links in the [upstream README](README.upstream.md) install Stefan Broenner's distribution.
+[Browse Excel features](FEATURES.md) · [Agent workflows](docs/fork/AGENT-WORKFLOWS.md) · [Upgrade help](#upgrading)
 
 ## Connect an MCP client
 
-For MCPB, verify the downloaded archive against `SHA256SUMS` and use your desktop client's extension installer. In Claude Desktop, open **Settings → Desktop app → Manage Extensions → Advanced settings → Install Extension** and select the bundle. If you already configured ExcelMCP manually, use one connection so the tool list stays unambiguous.
+For MCPB, verify the download, then use the desktop client's extension installer. In Claude Desktop, select the local bundle in the extension settings if your device policy allows unsigned extensions. If you already configured Excel MCP manually, keep one connection so the tool list stays unambiguous.
 
 For a manual stdio connection, extract the MCP ZIP and configure your client to launch `Sbroenne.ExcelMcp.McpServer.exe`. Replace the executable path with your extraction location in this example for clients that use `mcpServers`.
 
@@ -66,35 +64,38 @@ For a manual stdio connection, extract the MCP ZIP and configure your client to 
 }
 ```
 
-Restart or reconnect that client connection after changing its executable. Updating files does not replace a server already running in memory. Client configuration formats vary; use the equivalent local stdio command setting in your client.
+Restart or reconnect that client connection after changing its executable. Updating files does not replace a server already running in memory. For VS Code, follow the [Quick Start setup steps](https://excelmcp-antrakt.vercel.app/quickstart/#connection).
 
 If a client reports `Transport closed`, see [how to reconnect and recover an
 open workbook](docs/fork/RECOVERY.md#when-an-mcp-connection-closes).
 
 ## Use the CLI
 
-Extract the CLI ZIP and run:
+Extract the CLI ZIP. Check the command list and the local service from PowerShell.
 
 ```powershell
 .\excelcli.exe --help
+.\excelcli.exe session list
 ```
 
-MCP and CLI provide the same underlying Excel capabilities through different interfaces. Their command names and parameter spelling differ; use current CLI help or the connected MCP tool descriptions.
+MCP and CLI provide the same underlying Excel capabilities through different interfaces. Each has its own controller and session IDs. Use the connected tool descriptions or CLI help for the exact command and parameter spelling.
 
 ## Try a read-only audit
 
-[Watch the demo](https://excelmcp-antrakt.vercel.app/demo/) · [35-second MP4](https://excelmcp-antrakt.vercel.app/audit-demo.mp4) · [See the run results](docs/fork/landing/demo-receipt.json)
+1. Download the [sample sales workbook](https://excelmcp-antrakt.vercel.app/quickstart/ExcelMcp-Sample-Sales.xlsx) and leave it closed. It contains three rows of fictional sales.
+2. Replace the path below with the path to your copy. Paste the prompt into your connected assistant.
 
-Start with the [sample workbook and guided audit](https://excelmcp-antrakt.vercel.app/quickstart/#first-audit), or choose a closed test workbook of your own. Connect your MCP client and paste this prompt with its actual path:
+> Use Excel MCP to open `C:\Work\ExcelMcp-Sample-Sales.xlsx` in a read-only session. List the worksheets, read `Sales!B6:D9`, and report total units, total revenue and the region with the highest revenue. Close the session without saving.
 
-> Open `C:\Work\Example.xlsm` in a read-only Excel MCP session. List the worksheets, summarize what is on the first sheet, and close the session without saving.
+**Check the answer** against the sample. You should get **10 units**, **$350 total** and **West** in first place with **$150**.
 
-For the CLI, the script below lists the sheets and compares the workbook's SHA-256 before and after the audit.
+<details>
+<summary>PowerShell example · list the worksheets and verify the file hash</summary>
 
-In PowerShell, run this from the extracted CLI folder. Point `$path` to a closed test copy of an XLSX or XLSM workbook.
+Run this in the extracted CLI folder. Update the path to your closed test copy.
 
 ```powershell
-$path = (Resolve-Path 'C:\Work\Example.xlsx' -ErrorAction Stop).Path
+$path = (Resolve-Path 'C:\Work\ExcelMcp-Sample-Sales.xlsx' -ErrorAction Stop).Path
 $before = (Get-FileHash -LiteralPath $path).Hash
 $opened = .\excelcli.exe -q session open $path --read-only | ConvertFrom-Json
 if (-not $opened.success) { throw $opened.error.message }
@@ -121,11 +122,18 @@ if ((Get-FileHash -LiteralPath $path).Hash -ne $before) {
 'Workbook SHA-256 unchanged.'
 ```
 
-The output includes the sheet list and close result. In an MCP client, use `file` action `open` with `read_only: true`. Pass the returned session ID as `workbook_session_id` to `worksheet_read` action `list`, then use `file` action `close` with the same ID and `save: false`. See [persistent inspection](docs/fork/AGENT-WORKFLOWS.md#persistent-inspection) for the session limits. To try an edit, use the [sample workbook script](examples/README.md).
+The output includes the sheet list and close result.
+
+</details>
+
+In an MCP client, use `file` action `open` with `read_only: true`. Pass the returned session ID as `workbook_session_id` to `worksheet_read` action `list`, then use `file` action `close` with the same ID and `save: false`. See [persistent inspection](docs/fork/AGENT-WORKFLOWS.md#persistent-inspection) for the session limits. To try an edit, use the [sample workbook script](examples/README.md).
 
 ## Upgrading
 
 Use the [latest fork release](https://github.com/Antrakt92/mcp-server-excel/releases/latest) and check the [fork changelog](docs/fork/CHANGELOG.md) for what changed. Finish active workbook sessions before switching packages, then reconnect your MCP client or restart the CLI service. See [upgrade and recovery](docs/fork/RECOVERY.md).
+
+<details>
+<summary>Older installations · changes to CLI output, flags and password input</summary>
 
 ## Migrate password calls from fork 3.6.0
 
@@ -168,9 +176,13 @@ Replace CLI `--sheet` with `--sheet-name` and `--range` with `--range-address`. 
 
 Normal file opens disable VBA macros. Running a macro does not enable them: the separate `file enable-macros` operation requires explicit approval and permission to reopen a saved owned workbook (CLI: `session enable-macros --approved --allow-reopen`). Audit sessions reject macro execution, workbook edits, calculation and saving. See [agent workflows](docs/fork/AGENT-WORKFLOWS.md) and [upgrade/recovery](docs/fork/RECOVERY.md) before continuing an existing automation.
 
+</details>
+
 ## Workbook safety
 
-Discover and attach to an already-open workbook when supported; do not reopen it just to create another automation session. Operate only on the intended workbook in your own Windows session.
+**Already have the workbook open?** Discover it and attach to the intended workbook when supported. Use a disposable copy for a first edit. Ordinary opens disable VBA macros. Authorize macro execution separately and only for code you trust.
+
+**Privacy** · Excel runs under your Windows account. Tool results can include data and paths sent to your chosen assistant. The portable fork packages default to telemetry off. See [privacy](PRIVACY.md) and [operating boundaries](SECURITY.md#system-and-trust-boundaries).
 
 Normal shutdown closes saved workbooks opened by the host, leaves unsaved workbooks open and visible without saving or discarding them, and leaves attached workbooks untouched. Cancellation stops the caller's wait; it does not authorize saving, closing, discarding or rolling back workbook changes. Inspect the current session and Excel window before retrying. Excel AutoSave may independently persist edits.
 
@@ -178,7 +190,7 @@ Do not terminate unrelated Excel or MCP processes during recovery. See [recovery
 
 ## Command coverage
 
-The combined catalogue provides **64 MCP tools across 33 feature areas, with 453 operations**. See [FEATURES.md](FEATURES.md) and current tool descriptions for all 453 operations. These counts are checked against the compiled contracts.
+The combined catalogue provides **64 MCP tools across 33 feature areas, with 453 operations**. Browse [all 453 operations](FEATURES.md) or inspect the connected server's tool descriptions. Counts are checked against the compiled contracts.
 
 ## Source and contributions
 

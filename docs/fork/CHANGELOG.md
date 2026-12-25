@@ -7,6 +7,7 @@ retains the original project's version numbers and contributor credits.
 
 | Version | Published | Summary |
 | --- | --- | --- |
+| [5.19.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.19.0) | 2026-12-25 | Safer cell edits and recovery after a lost reply |
 | [5.18.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.18.0) | 2026-12-21 | Print audit summaries and literal-text CSV imports |
 | [5.17.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.17.0) | 2026-12-16 | Clearer VBA comparisons for saved workbooks |
 | [5.16.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.16.0) | 2026-12-16 | Interactive CLI batches for Excel |
@@ -52,41 +53,43 @@ retains the original project's version numbers and contributor credits.
 | [3.0.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v3.0.0) | 2026-10-29 | Audit sessions, bounded reads, guarded VBA and CLI migration |
 | [2.5.4](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v2.5.4) | 2026-10-25 | First stable fork: process lifetime and portable packages |
 
-## Unreleased
+## 5.19.0 — 2026-12-25
 
-### Keep edits within the selected cells and files
+[Download for Windows](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.19.0) · [Compare with 5.18.0](https://github.com/Antrakt92/mcp-server-excel/compare/v5.18.0...v5.19.0) · [Verification results](https://github.com/Antrakt92/mcp-server-excel/releases/download/v5.19.0/VERIFICATION-RESULTS.json)
 
-- Numeric inputs that would silently round or become zero are rejected before writes and conditional comparisons. `set-formulas` keeps numeric constants as numbers. For exact long identifiers, use [literal text](../reference/range.md#bulk-text-and-formulas).
-- Replacement rejects unknown or duplicate options and unsupported search scopes before changing cells. The MCP patch schema now allows either a formula or a value, including an explicit blank.
-- [Row-relative table references](../reference/table.md#row-relative-references) report a single row without a fixed address. Adding a table to the Data Model checks for empty and duplicate headers before removing brackets.
-- Print audits can inspect workbooks with large style lists. Explicitly visible or hidden rows in the selected area are handled even on sheets that hide rows by default.
-
-- Single-cell find and replace stay within the requested address. For a fill or series, include the source and at least one destination. A selection containing only the source is rejected before writing.
-- Hidden opens of recognized local IRM/AIP workbooks again stop before launching Excel and explain how to open the file interactively. Excel still determines permissions.
-- Range writes reject embedded NUL characters and overlong entries before writing any cells in the grid. See [text limits and partial replacements](../reference/range.md#bulk-text-and-formulas).
-- Copying or moving a sheet into a CSV or text file now stops before either workbook changes. Save templates as workbooks before transferring sheets. A source with a VBA project needs a supported macro-enabled target (XLSM, XLSB or XLS), even if the selected sheet has no code. Excel can silently skip a transfer. The service now checks the worksheet counts before saving and reports unconfirmed transfers for inspection.
-
-### Interpret saved files and operation results
-
-- Print audits count errors with uncertain visibility separately. Check [the print audit fields](../reference/workbook.md) before relying on the absence of visible errors. Ambiguous worksheet lists, definitions or style records can no longer silently change the scope or indexes in a structure comparison.
-- A successful MCP batch receipt lookup keeps the original operation in `trackedCommand` when known. Cancelling a receipt or process diagnostic lookup no longer asks Excel to show its window.
+A lost reply can leave an edit in progress. This release helps you check which
+controller answered and what happened to the original operation. It also checks
+the target cells, values and workbook formats before more kinds of edits.
 
 ### Recover after an interrupted connection
 
 - Compare `controllerId` in session lists and discovery results before reusing a session ID. A new controller can have an empty list while a previous controller still owns the workbook.
 - If Excel drops its last workbook window while its registered process is still alive, discovery reports an incomplete result. A `lastKnown` marker distinguishes stale session counters from a current status check.
-- The CLI preserves partial list results when the daemon exits during a check. If a write loses its reply, [check the original operation](RECOVERY.md) before deciding whether to continue.
+- The CLI preserves partial list results when the daemon exits during a check. A successful MCP batch receipt lookup keeps the original operation in `trackedCommand` when known. Cancelling receipt or process checks no longer asks Excel to show its window.
 
-### Read Excel data with fewer round trips
+**Upgrading from 5.18.0** — Finish or hand over active work, extract to a fresh folder and reconnect through the client. A matching controller ID alone cannot confirm a write. If a reply was lost, [inspect the operation and the workbook](RECOVERY.md#when-an-mcp-connection-closes) before continuing.
 
+### Check edits before writing
+
+- Single-cell find and replace stay within the requested address. Replacement rejects unknown or duplicate options and unsupported search scopes. For a fill or series, include the source and at least one destination.
+- Numeric inputs that would silently round or become zero are rejected before writes and conditional comparisons. `set-formulas` keeps numeric constants as numbers. For exact long identifiers, use [literal text](../reference/range.md#bulk-text-and-formulas).
+- Range writes reject embedded NUL characters and overlong entries before writing any cells in the grid. The MCP patch schema accepts a formula or a value, including an explicit blank.
+- [Row-relative table references](../reference/table.md#row-relative-references) report a single row without a fixed address. Adding a table to the Data Model checks for empty and duplicate headers before removing brackets.
+- Copying or moving a sheet into a CSV or text file now stops before either workbook changes. Save templates as workbooks before transferring sheets. A source with a VBA project needs a supported macro-enabled target (XLSM, XLSB or XLS), even if the selected sheet has no code. Excel can silently skip a transfer. The service now checks worksheet counts before saving and reports unconfirmed transfers for inspection.
+- Hidden opens of recognized local IRM/AIP workbooks again stop before launching Excel and explain how to open the file interactively. Excel still determines permissions. Refused opens release temporary file claims after a confirmed refusal before activation.
+
+### Interpret saved files and read ranges
+
+- [Print audits](../reference/workbook.md) handle large style lists and explicit row visibility on sheets that hide rows by default. Check `unknownVisibilityErrors` alongside visible, hidden and outside errors.
+- Ambiguous worksheet lists, definitions or style records can no longer silently change the scope or indexes in a structure comparison.
 - A read that fits in one tile reuses its Excel range. Full-page reads also avoid requesting a second copy of the range. Offset pages and Excel error addresses keep their original coordinates.
 - Power Query commands share lookup and cleanup code. The regression checks cover exact names and updates to existing queries.
 
 ### Release checks and dependencies
 
-- The [Windows release check](BUILD.md#required-acceptance-before-publication) exercises both packaged clients and compares their saved workbooks with expected results. It checks process exit and benchmarks the packaged MCP against the previous release.
-- Stable releases trigger Registry publication and verification of the public URL and SHA-256. A changed controller can be detected after a restart. Reconnecting an old chat still depends on the client.
-- The server now uses MCP SDK 2.5.0. Hono 4.13.28 and the removal of Pillow affect development tools. See the [version inventory](DEPENDENCIES-UNRELEASED.md) for the full list of changed pins.
+- The [Windows release check](BUILD.md#required-acceptance-before-publication) exercises both packaged clients in Excel, including save and reopen, VBA, forms, buttons, shortcuts and process exit. It compares three runs per version against the previous MCP ZIP. On the verification machine, median time to read 100,000 values went from 0.695 to 0.668 seconds. Writing 100,000 formulas went from 1.419 to 1.560 seconds.
+- Stable releases trigger Registry publication and verification of the public URL and SHA-256. The CLI test covers the MessagePack 3 formatter required by StreamJsonRpc. Hosted dependency submission can restore Windows targeting packs on Linux.
+- The MCP SDK moved from 2.4.1 to 2.5.0. The build SDK moved from .NET 10.0.404 to 11.0.101. Video tooling uses Hono 4.13.28 and optional evaluations dropped Pillow. See the [5.19.0 dependency inventory](DEPENDENCIES-5.19.0.md) for all changed pins.
 
 ## 5.18.0 — 2026-12-21
 

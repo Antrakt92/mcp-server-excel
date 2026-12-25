@@ -6,6 +6,8 @@ Requires Windows x64, desktop Excel 2016 or later, and an interactive Windows se
 
 ## Install and verify
 
+- [Official MCP Registry entry](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.Antrakt92%2Fmcp-server-excel/versions/latest)
+
 - [Installation and first audit](https://excelmcp-antrakt.vercel.app/quickstart/)
 - [Latest fork release](https://github.com/Antrakt92/mcp-server-excel/releases/latest)
 - [MCP client configuration](https://github.com/Antrakt92/mcp-server-excel#connect-an-mcp-client)
@@ -15,11 +17,25 @@ Requires Windows x64, desktop Excel 2016 or later, and an interactive Windows se
 
 ## Work with a workbook
 
+Before opening a closed file, check the active tool schema and file_read with action list. If the file is already open, use discover and attach to the intended workbook when supported. For a closed test copy, open with read_only true for an audit, use the returned session ID and close without saving. The CLI has its own controller.
+
+After a lost reply, reconnect through the client. A changed controllerId indicates a different controller. Inspect the intended session, operation and workbook before retrying a write. An empty list alone cannot confirm the outcome.
+
+- [Recover an interrupted connection](https://github.com/Antrakt92/mcp-server-excel/blob/main/docs/fork/RECOVERY.md#when-an-mcp-connection-closes)
+- [Example prompts and expected answers](https://excelmcp-antrakt.vercel.app/#agents)
+
 - [Capability overview](https://excelmcp-antrakt.vercel.app/#capabilities)
 - [Read-only audit example](https://github.com/Antrakt92/mcp-server-excel#try-a-read-only-audit)
 - [Sample workbook and expected results](https://excelmcp-antrakt.vercel.app/quickstart/#first-audit)
-- [Check saved print areas and export a PDF](https://github.com/Antrakt92/mcp-server-excel/blob/v5.14.0/docs/reference/workbook.md#check-a-report-before-printing)
+- [Check saved print areas and export a PDF](https://github.com/Antrakt92/mcp-server-excel/blob/main/docs/reference/workbook.md#check-a-report-before-printing)
 - [Agent workflows](https://github.com/Antrakt92/mcp-server-excel/blob/main/docs/fork/AGENT-WORKFLOWS.md)
 - [Tool catalogue](https://github.com/Antrakt92/mcp-server-excel/blob/main/FEATURES.md)
 - [Demo transcript](https://excelmcp-antrakt.vercel.app/demo/#demo-transcript)
 - [Demo result JSON](https://excelmcp-antrakt.vercel.app/demo-receipt.json)
+
+## Project
+
+- [Fork changelog](https://github.com/Antrakt92/mcp-server-excel/blob/main/docs/fork/CHANGELOG.md)
+- [Security and reporting](https://github.com/Antrakt92/mcp-server-excel/blob/main/SECURITY.md)
+- [Privacy and telemetry](https://github.com/Antrakt92/mcp-server-excel/blob/main/PRIVACY.md)
+- [Contributing](https://github.com/Antrakt92/mcp-server-excel/blob/main/CONTRIBUTING.md)

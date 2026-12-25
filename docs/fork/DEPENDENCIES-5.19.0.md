@@ -1,11 +1,11 @@
-# Unreleased fork dependencies
+# Excel MCP 5.19.0 dependencies
 
 Changes since 5.18.0. NuGet entries are central package pins, including new
 transitive pins. The npm entries are resolved versions for direct tooling
 and selected fixes. The portable packages contain the .NET runtime. Users
 of the Windows downloads do not need the development SDK or video tooling.
 
-| Scope | Component | 5.18.0 | Unreleased |
+| Scope | Component | 5.18.0 | 5.19.0 |
 | --- | --- | --- | --- |
 | Build | .NET SDK | 10.0.404 | 11.0.101 |
 | NuGet | `Azure.Core` | 1.65.0 | 1.65.1 |
@@ -44,6 +44,7 @@ of the Windows downloads do not need the development SDK or video tooling.
 | Docs | `mkdocs-material` | 9.8.2 | 9.8.3 |
 | Evaluations | `Pillow` | 13.0.0 | Removed |
 
+The Changesets config schema moved from 4.0.1 to 4.1.0.
 The VS Code packaging requirement for `@vscode/vsce` moved from `^4.1.0`
 to `^4.1.1` with the `minimatch` override above. The briefing project dropped
 its `undici` 7.30.1 override. The CLI RPC compatibility test covers the
