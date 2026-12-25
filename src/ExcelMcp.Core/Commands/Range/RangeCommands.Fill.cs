@@ -14,9 +14,9 @@ public partial class RangeCommands
         if (!Enum.IsDefined(direction))
             throw new ArgumentOutOfRangeException(nameof(direction));
         ValidateOverwritePolicy(overwritePolicy);
-        return ExecuteFill(batch, sheetName, rangeAddress, "fill", (ctx, range, ct) =>
+        return ExecuteFill(batch, sheetName, rangeAddress, "fill", (ctx, range, size, ct) =>
         {
-            var size = GetContentDimensions(range);
+            RequireFillDestination(size, direction is FillDirection.Down or FillDirection.Up);
             EnsureDestinationWritable(ctx, range, overwritePolicy, ct, (row, column) => direction switch
             {
                 FillDirection.Down => row > 0,
@@ -50,16 +50,14 @@ public partial class RangeCommands
             throw new OperationFailureException(OperationFailureCategory.Conflict,
                 "Trend AutoFill can replace source values. Use overwrite_policy='allow' " +
                 "(CLI: --overwrite-policy allow) only for authorized replacement.");
-        return ExecuteFill(batch, sheetName, destinationRange, "auto-fill", (ctx, destination, ct) =>
+        return ExecuteFill(batch, sheetName, destinationRange, "auto-fill", (ctx, destination, destinationSize, ct) =>
         {
             Excel.Range? source = null;
             Excel.Worksheet? sourceSheet = null;
             Excel.Worksheet? destinationSheet = null;
             try
             {
-                source = ResolveFillRange(ctx, sheetName, sourceRange);
-                var sourceSize = GetContentDimensions(source);
-                var destinationSize = GetContentDimensions(destination);
+                source = ResolveFillRange(ctx, sheetName, sourceRange, out var sourceSize);
                 sourceSheet = source.Worksheet;
                 destinationSheet = destination.Worksheet;
                 if (!string.Equals(sourceSheet.Name, destinationSheet.Name, StringComparison.Ordinal))
@@ -132,8 +130,9 @@ public partial class RangeCommands
             throw new OperationFailureException(OperationFailureCategory.Conflict,
                 "Series trend fitting can replace input values. Use overwrite_policy='allow' " +
                 "(CLI: --overwrite-policy allow) only for authorized replacement.");
-        return ExecuteFill(batch, sheetName, rangeAddress, "create-series", (ctx, range, ct) =>
+        return ExecuteFill(batch, sheetName, rangeAddress, "create-series", (ctx, range, size, ct) =>
         {
+            RequireFillDestination(size, orientation == SeriesOrientation.Columns);
             EnsureDestinationWritable(ctx, range, overwritePolicy, ct, (row, column) =>
                 trend || (orientation == SeriesOrientation.Columns ? row > 0 : column > 0));
             ct.ThrowIfCancellationRequested();
@@ -159,8 +158,17 @@ public partial class RangeCommands
         });
     }
 
+    private static void RequireFillDestination((int Rows, int Columns) size, bool vertical)
+    {
+        // With only the seed edge, Excel can read a neighbour or extend a series beyond the selection.
+        if ((vertical ? size.Rows : size.Columns) < 2)
+            throw new ArgumentException(vertical
+                ? "Include the source and destination in the range (at least two rows)."
+                : "Include the source and destination in the range (at least two columns).");
+    }
+
     private static OperationResult ExecuteFill(IExcelBatch batch, string sheetName, string rangeAddress,
-        string action, Action<ExcelContext, Excel.Range, CancellationToken> fill)
+        string action, Action<ExcelContext, Excel.Range, (int Rows, int Columns), CancellationToken> fill)
     {
         return batch.Execute((ctx, ct) =>
         {
@@ -168,8 +176,8 @@ public partial class RangeCommands
             try
             {
                 ct.ThrowIfCancellationRequested();
-                range = ResolveFillRange(ctx, sheetName, rangeAddress);
-                fill(ctx, range, ct);
+                range = ResolveFillRange(ctx, sheetName, rangeAddress, out var size);
+                fill(ctx, range, size, ct);
                 return new OperationResult { FilePath = batch.WorkbookPath, Action = action, Success = true };
             }
             finally
@@ -179,7 +187,11 @@ public partial class RangeCommands
         });
     }
 
-    private static Excel.Range ResolveFillRange(ExcelContext context, string sheetName, string rangeAddress)
+    private static Excel.Range ResolveFillRange(ExcelContext context, string sheetName, string rangeAddress) =>
+        ResolveFillRange(context, sheetName, rangeAddress, out _);
+
+    private static Excel.Range ResolveFillRange(ExcelContext context, string sheetName, string rangeAddress,
+        out (int Rows, int Columns) size)
     {
         Excel.Range? range = null;
         try
@@ -187,7 +199,7 @@ public partial class RangeCommands
             range = RangeHelpers.ResolveRange(context.Book, sheetName, rangeAddress, out string? error);
             if (range is null)
                 throw new InvalidOperationException(error ?? RangeHelpers.GetResolveError(sheetName, rangeAddress));
-            GetContentDimensions(range);
+            size = GetContentDimensions(range);
             if (RangeMergeDiscovery.GetMergeCellsState((object)range.MergeCells) != false)
                 throw new OperationFailureException(OperationFailureCategory.Conflict,
                     "Native filling requires an unmerged rectangle. No write was attempted.");

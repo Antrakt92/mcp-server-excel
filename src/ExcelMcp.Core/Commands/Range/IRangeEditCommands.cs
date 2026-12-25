@@ -29,7 +29,7 @@ namespace Sbroenne.ExcelMcp.Core.Commands.Range;
     Description = "Insert/delete cells, rows, or columns; replace text; sort, filter, fill, and clean data. Rows use a range like 5:10; columns use B:D. Nested options use camelCase. " +
         "remove-duplicates keeps the first record by key_columns (relative to the selection) and has_headers; removed rows are cleared inside the selection, not shifted up from below. text-to-columns splits one source column into one same-sheet destination_cell anchor. " +
         "FILTERS: apply-filter uses filter_options; column_index is relative to a header-plus-data rectangle. Use table_column for tables. An active advanced row filter must be explicitly cleared before apply-filter; do not retry or clear it without authorization. clear-filters keeps dropdowns and unrelated AutoFilters; clear_advanced authorizes clearing a worksheet-wide advanced row filter whose criteria cannot be read. advanced-filter uses criteria_range in InPlace or Copy mode, optionally unique_only. " +
-        "FILL: fill copies the source edge through an unmerged rectangle. auto-fill uses Excel patterns; destination_range includes source_range and extends it in exactly one direction. create-series uses step_value and optional stop_value. " +
+        "FIND / REPLACE: patterns and multi-cell Replace All replacement text are limited to 255 UTF-16 code units. For single-cell or first-only partial matches use literal text in strings or formulas. Use matchEntireCell for numbers or wildcard patterns. FILL: fill and create-series require a destination beyond the source edge inside the range. fill copies the source edge through an unmerged rectangle. auto-fill uses Excel patterns; destination_range includes source_range and extends it in exactly one direction. create-series uses step_value and optional stop_value. " +
         "OVERWRITE POLICY: text-to-columns, advanced-filter Copy, fill, auto-fill, and create-series reject occupied output cells (source cells excluded) unless overwrite_policy='allow'; formats-only auto-fill keeps content. Trend fitting can replace source values and requires allow. Never automatically retry with allow.")]
 [McpReadOnlyActions("get-filters", "find")]
 public interface IRangeEditCommands
@@ -112,8 +112,8 @@ public interface IRangeEditCommands
     /// </summary>
     /// <param name="batch">Excel batch session</param>
     /// <param name="sheetName">Worksheet name</param>
-    /// <param name="rangeAddress">Complete unmerged rectangle, including the source edge</param>
-    /// <param name="direction">down from top row, up from bottom row, left from right column, right from left column</param>
+    /// <param name="rangeAddress">Complete unmerged rectangle including both source and destination. Use at least two rows for down or up, or two columns for left or right.</param>
+    /// <param name="direction">down from top row, up from bottom row, left from right column, right from left column. Include at least one destination row or column.</param>
     /// <param name="overwritePolicy">reject-nonempty (default) protects destination content; allow permits authorized replacement</param>
     [ServiceAction("fill")]
     OperationResult Fill(IExcelBatch batch, string sheetName, [RequiredParameter] string rangeAddress,
@@ -145,8 +145,8 @@ public interface IRangeEditCommands
     /// </summary>
     /// <param name="batch">Excel batch session</param>
     /// <param name="sheetName">Worksheet name</param>
-    /// <param name="rangeAddress">Complete unmerged series rectangle, including initial values</param>
-    /// <param name="orientation">rows across columns or columns down rows</param>
+    /// <param name="rangeAddress">Complete unmerged series rectangle including the seed and destination. Use at least two rows for columns or two columns for rows, even with a stop value.</param>
+    /// <param name="orientation">rows across at least two columns or columns down at least two rows</param>
     /// <param name="seriesType">linear (default), growth, date, or autoFill</param>
     /// <param name="stepValue">Finite nonzero native step; default 1</param>
     /// <param name="stopValue">Optional finite stopping value; omitted fills the selected extent</param>
@@ -245,14 +245,14 @@ public interface IRangeEditCommands
 
     /// <summary>
     /// Replaces text or values in a range. With replaceAll=false, replaces one occurrence in the first
-    /// matching cell in row-major order. First-only partial matches require literal text or formulas.
+    /// matching cell in row-major order. For single-cell or first-only partial matches, use a literal search in text or formulas. Use matchEntireCell for numeric values and wildcard patterns.
     /// </summary>
     /// <param name="batch">Excel batch session</param>
     /// <param name="sheetName">Name of the worksheet containing the range</param>
     /// <param name="rangeAddress">Cell range address to search within (e.g., 'A1:D100')</param>
     /// <param name="findValue">Text or value to search for</param>
     /// <param name="replaceValue">Text or value to replace matches with</param>
-    /// <param name="replaceOptions">Replace options: matchCase (default: false), matchEntireCell (default: false), replaceAll (default: true)</param>
+    /// <param name="replaceOptions">Replace options: matchCase (default: false), matchEntireCell (default: false), replaceAll (default: true). For single-cell or first-only partial matches use literal text in strings or formulas.</param>
     [ServiceAction("replace")]
     OperationResult Replace(IExcelBatch batch, string sheetName, [RequiredParameter] string rangeAddress, [RequiredParameter] string findValue, [RequiredParameter] string replaceValue, ReplaceOptions replaceOptions);
 

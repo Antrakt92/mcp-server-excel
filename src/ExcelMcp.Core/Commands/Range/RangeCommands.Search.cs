@@ -11,12 +11,21 @@ namespace Sbroenne.ExcelMcp.Core.Commands.Range;
 /// </summary>
 public partial class RangeCommands
 {
-    // === FIND/REPLACE OPERATIONS ===
+    private const int NativeSearchLimit = 255;
+
+    private static void ValidateSearchPattern(string pattern)
+    {
+        RangeHelpers.ValidateCellInput(pattern, mayBeFormula: false);
+        if (pattern.Length > NativeSearchLimit)
+            throw new ArgumentException("Excel search patterns support up to 255 UTF-16 code units.");
+    }
 
     /// <inheritdoc />
     public RangeFindResult Find(IExcelBatch batch, string sheetName, string rangeAddress, string searchValue, FindOptions? findOptions = null, int maxMatches = 10)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxMatches);
+        ArgumentNullException.ThrowIfNull(searchValue);
+        ValidateSearchPattern(searchValue);
         findOptions ??= new FindOptions();
 
         var result = new RangeFindResult
@@ -51,11 +60,12 @@ public partial class RangeCommands
                 if (findOptions.SearchFormulas)
                     lookIns.Add(Excel.XlFindLookIn.xlFormulas);
 
+                bool singleCell = IsSingleCell(range);
                 HashSet<string>? matchedAddresses = lookIns.Count > 1 ? new(StringComparer.Ordinal) : null;
                 for (int index = 0; index < lookIns.Count; index++)
                 {
                     // The final pass only checks earlier addresses; its new matches need no storage.
-                    AddFindMatches(range, result, findOptions, maxMatches, lookIns[index], ct, matchedAddresses,
+                    AddFindMatches(range, singleCell, result, findOptions, maxMatches, lookIns[index], ct, matchedAddresses,
                         recordMatches: index < lookIns.Count - 1);
                 }
 
@@ -70,33 +80,51 @@ public partial class RangeCommands
         });
     }
 
-    private static void AddFindMatches(Excel.Range range, RangeFindResult result, FindOptions options, int maxMatches,
-        Excel.XlFindLookIn lookIn, CancellationToken ct, HashSet<string>? matchedAddresses, bool recordMatches)
+    private static bool IsSingleCell(Excel.Range range) =>
+        Convert.ToInt64((object)range.CountLarge, System.Globalization.CultureInfo.InvariantCulture) == 1;
+
+    private static Excel.Range? FindSingleCell(Excel.Range cell, string pattern, Excel.XlFindLookIn lookIn,
+        bool entireCell, bool matchCase)
     {
-        Excel.Range? foundCell = null;
-        Excel.Range? nextCell = null;
+        // Excel treats a one-cell Find as a worksheet search. Start a bounded two-cell
+        // search just before the requested cell and discard any match in the neighbour.
+        Excel.Range? neighbour = null;
+        Excel.Range? scope = null;
+        Excel.Range? found = null;
         try
         {
-            ct.ThrowIfCancellationRequested();
-            foundCell = range.Find(
-                What: result.SearchValue,
-                LookIn: lookIn,
-                LookAt: options.MatchEntireCell ? Excel.XlLookAt.xlWhole : Excel.XlLookAt.xlPart,
-                SearchOrder: Excel.XlSearchOrder.xlByRows,
-                SearchDirection: Excel.XlSearchDirection.xlNext,
-                MatchCase: options.MatchCase,
-                MatchByte: false,
-                SearchFormat: false);
+            int row = cell.Row;
+            neighbour = cell.Offset[row == 1 ? 1 : -1, 0];
+            scope = (row == 1 ? cell : neighbour).Resize[2, 1];
+            found = FindAfter(scope, pattern, neighbour, lookIn, entireCell, matchCase);
+            if (found is null || found.Row != row || found.Column != cell.Column)
+                return null;
 
-            string? firstAddress = null;
-            while (foundCell is not null)
+            var match = found;
+            found = null;
+            return match;
+        }
+        finally
+        {
+            ComUtilities.Release(ref found);
+            ComUtilities.Release(ref scope);
+            ComUtilities.Release(ref neighbour);
+        }
+    }
+
+    private static Excel.Range? FindAfter(Excel.Range range, string pattern, object after,
+        Excel.XlFindLookIn lookIn, bool entireCell, bool matchCase) =>
+        range.Find(What: pattern, After: after, LookIn: lookIn,
+            LookAt: entireCell ? Excel.XlLookAt.xlWhole : Excel.XlLookAt.xlPart,
+            SearchOrder: Excel.XlSearchOrder.xlByRows, SearchDirection: Excel.XlSearchDirection.xlNext,
+            MatchCase: matchCase, MatchByte: false, SearchFormat: false);
+
+    private static void AddFindMatches(Excel.Range range, bool singleCell, RangeFindResult result, FindOptions options, int maxMatches,
+        Excel.XlFindLookIn lookIn, CancellationToken ct, HashSet<string>? matchedAddresses, bool recordMatches)
+    {
+        VisitMatches(range, singleCell, result.SearchValue, options, lookIn, ct,
+            (cell, address) =>
             {
-                ct.ThrowIfCancellationRequested();
-                string address = foundCell.Address;
-                if (address == firstAddress)
-                    break;
-                firstAddress ??= address;
-
                 bool newMatch = matchedAddresses is null ||
                     (recordMatches ? matchedAddresses.Add(address) : !matchedAddresses.Contains(address));
                 if (newMatch)
@@ -107,14 +135,41 @@ public partial class RangeCommands
                         result.MatchingCells.Add(new RangeCell
                         {
                             Address = address,
-                            Row = foundCell.Row,
-                            Column = foundCell.Column,
-                            Value = foundCell.Value2
+                            Row = cell.Row,
+                            Column = cell.Column,
+                            Value = cell.Value2
                         });
                     }
                 }
+            });
+    }
 
-                nextCell = range.FindNext(foundCell);
+    private static void VisitMatches(Excel.Range range, bool singleCell, string pattern, FindOptions options,
+        Excel.XlFindLookIn lookIn, CancellationToken ct, Action<Excel.Range, string> visit)
+    {
+        Excel.Range? foundCell = null;
+        Excel.Range? nextCell = null;
+        try
+        {
+            ct.ThrowIfCancellationRequested();
+            foundCell = singleCell
+                ? FindSingleCell(range, pattern, lookIn, options.MatchEntireCell, options.MatchCase)
+                : FindAfter(range, pattern, Type.Missing, lookIn, options.MatchEntireCell, options.MatchCase);
+
+            string? firstAddress = null;
+            while (foundCell is not null)
+            {
+                ct.ThrowIfCancellationRequested();
+                string address = foundCell.Address;
+                if (address == firstAddress)
+                    break;
+                firstAddress ??= address;
+
+                visit(foundCell, address);
+                if (singleCell)
+                    break;
+                // A visitor can check a second pattern. FindNext would inherit that search.
+                nextCell = FindAfter(range, pattern, foundCell, lookIn, options.MatchEntireCell, options.MatchCase);
                 ComUtilities.Release(ref foundCell);
                 foundCell = nextCell;
                 nextCell = null;
@@ -130,13 +185,12 @@ public partial class RangeCommands
     /// <inheritdoc />
     public OperationResult Replace(IExcelBatch batch, string sheetName, string rangeAddress, string findValue, string replaceValue, ReplaceOptions replaceOptions)
     {
-        string? firstLiteral = null;
-        if (!replaceOptions.ReplaceAll)
-        {
-            ArgumentException.ThrowIfNullOrEmpty(findValue);
-            if (!replaceOptions.MatchEntireCell)
-                firstLiteral = DecodeFirstReplacementLiteral(findValue);
-        }
+        ArgumentException.ThrowIfNullOrEmpty(findValue);
+        ArgumentNullException.ThrowIfNull(replaceValue);
+        ValidateSearchPattern(findValue);
+        RangeHelpers.ValidateCellInput(replaceValue, mayBeFormula: replaceOptions.MatchEntireCell);
+        string? firstLiteral = !replaceOptions.ReplaceAll && !replaceOptions.MatchEntireCell
+            ? DecodeReplacementLiteral(findValue) : null;
 
         return batch.Execute((ctx, ct) =>
         {
@@ -149,8 +203,10 @@ public partial class RangeCommands
                     throw new InvalidOperationException(specificError ?? RangeHelpers.GetResolveError(sheetName, rangeAddress));
                 }
 
-                if (replaceOptions.ReplaceAll)
+                if (replaceOptions.ReplaceAll && !IsSingleCell(range))
                 {
+                    ValidateBulkReplacement(ctx, range, findValue, replaceValue, replaceOptions, ct);
+                    ct.ThrowIfCancellationRequested();
                     range.Replace(
                         What: findValue,
                         Replacement: replaceValue,
@@ -161,7 +217,9 @@ public partial class RangeCommands
                 }
                 else
                 {
-                    ReplaceFirst(ctx, range, findValue, replaceValue, firstLiteral, replaceOptions, ct);
+                    string? literal = replaceOptions.ReplaceAll && !replaceOptions.MatchEntireCell
+                        ? DecodeReplacementLiteral(findValue) : firstLiteral;
+                    ReplaceInMatchingCell(ctx, range, findValue, replaceValue, replaceOptions, literal, ct);
                 }
 
                 return new OperationResult { Success = true, FilePath = batch.WorkbookPath };

@@ -252,6 +252,9 @@ command can also return it in `partialState.diagnostics.operationEvidence`.
 
 Use `excelcli -q session operation-result --session <ID> --operation-id <UUID>`
 or MCP `file_read` action `operation-result` with `workbook_session_id` and `operation_id`.
+In a successful MCP batch lookup, `command` identifies the lookup itself.
+Use `trackedCommand` for the original operation when the controller knows it.
+Cancelling a receipt or process diagnostic lookup leaves Excel's visibility unchanged.
 
 - `controllerAccepted` means a receipt exists. The controller may still be
   validating or queuing the request.

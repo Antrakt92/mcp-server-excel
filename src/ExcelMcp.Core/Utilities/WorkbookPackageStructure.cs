@@ -17,6 +17,8 @@ internal static class WorkbookPackageStructure
     private static readonly XNamespace PackageRelationships = "http://schemas.openxmlformats.org/package/2006/relationships";
     private static readonly XNamespace TransitionalSpreadsheet = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
     private static readonly XNamespace StrictSpreadsheet = "http://purl.oclc.org/ooxml/spreadsheetml/main";
+    internal const string MarkupCompatibility = "http://schemas.openxmlformats.org/markup-compatibility/2006";
+    private static readonly XName AlternateContent = XName.Get("AlternateContent", MarkupCompatibility);
     private const string TransitionalRelationships = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/";
     private const string StrictRelationships = "http://purl.oclc.org/ooxml/officeDocument/relationships/";
 
@@ -36,9 +38,12 @@ internal static class WorkbookPackageStructure
         };
     }
 
-    internal static WorkbookPackageStructureSnapshot ReadSnapshot(
+    internal sealed record WorkbookLayout(string WorkbookPart, XElement Workbook, List<WorkbookPackageSheet> Sheets,
+        List<WorkbookPackageRelationship> Relationships, List<WorkbookPackageParentStyle> ParentStyles);
+
+    internal static WorkbookLayout ReadLayout(
         IReadOnlyDictionary<string, byte[]> metadata, IReadOnlyCollection<string> partNames,
-        IReadOnlyDictionary<string, string?> codeNames, CancellationToken cancellationToken, bool requireExplicitTabs = false)
+        IReadOnlyDictionary<string, string?> codeNames, CancellationToken cancellationToken, bool includeParentStyles)
     {
         long total = 0;
         foreach (var bytes in metadata.Values)
@@ -62,13 +67,22 @@ internal static class WorkbookPackageStructure
         RequireSpreadsheetNamespace(sheetNamespace);
         var workbookRelationships = relationships.Where(item => item.OwnerPart == workbookPart)
             .ToDictionary(item => item.Id, StringComparer.Ordinal);
-        if (requireExplicitTabs && workbook.Elements(sheetNamespace + "sheets").Elements()
-            .Any(item => item.Name != sheetNamespace + "sheet"))
+        // Skipping a tab can silently assign localSheetId to a different sheet.
+        if (HasAlternateCollection(workbook, sheetNamespace + "sheets") ||
+            workbook.Elements(sheetNamespace + "sheets").Elements().Any(item => item.Name != sheetNamespace + "sheet"))
             throw new InvalidDataException("Unsupported worksheet collection markup.");
         var sheets = ReadSheets(workbook, workbookRelationships, codeNames, cancellationToken);
-        var names = ReadDefinedNames(workbook, sheets, cancellationToken);
-        var styles = ReadParentStyles(metadata, workbookRelationships.Values, cancellationToken);
-        var reachable = ReachableParts(relationships, cancellationToken);
+        var styles = includeParentStyles ? ReadParentStyles(metadata, workbookRelationships.Values, cancellationToken) : [];
+        return new WorkbookLayout(workbookPart, workbook, sheets, relationships, styles);
+    }
+
+    private static WorkbookPackageStructureSnapshot ReadSnapshot(
+        IReadOnlyDictionary<string, byte[]> metadata, IReadOnlyCollection<string> partNames,
+        IReadOnlyDictionary<string, string?> codeNames, CancellationToken cancellationToken)
+    {
+        var layout = ReadLayout(metadata, partNames, codeNames, cancellationToken, includeParentStyles: true);
+        var names = ReadDefinedNames(layout.Workbook, layout.Sheets, cancellationToken);
+        var reachable = ReachableParts(layout.Relationships, cancellationToken);
         var unreachable = partNames.Where(name => name != WorkbookPackageComparison.ContentTypesEntry &&
                 GetRelationshipOwner(name) is null && !reachable.Contains(name))
             .Order(StringComparer.Ordinal).ToArray();
@@ -76,11 +90,11 @@ internal static class WorkbookPackageStructure
 
         return new WorkbookPackageStructureSnapshot
         {
-            WorkbookPart = workbookPart,
-            Sheets = sheets,
-            Relationships = relationships,
+            WorkbookPart = layout.WorkbookPart,
+            Sheets = layout.Sheets,
+            Relationships = layout.Relationships,
             DefinedNames = names,
-            ParentStyles = styles,
+            ParentStyles = layout.ParentStyles,
             UnreachableParts = unreachable
         };
     }
@@ -186,19 +200,9 @@ internal static class WorkbookPackageStructure
     private static List<WorkbookPackageDefinedName> ReadDefinedNames(XElement workbook,
         List<WorkbookPackageSheet> sheets, CancellationToken cancellationToken)
     {
-        XNamespace ns = workbook.Name.Namespace;
-        if (workbook.Elements(ns + "definedNames").Take(2).Count() > 1)
-            throw new InvalidDataException("The workbook contains duplicate defined-name collections.");
         var result = new List<WorkbookPackageDefinedName>();
-        var identities = new HashSet<(string Name, int? Scope)>();
-        foreach (var name in workbook.Elements(ns + "definedNames").Elements(ns + "definedName"))
+        foreach (var (identifier, localSheetId, _) in ReadNameRecords(workbook, sheets.Count, cancellationToken))
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            string identifier = RequiredText(name, "name");
-            string? scope = (string?)name.Attribute("localSheetId");
-            int? localSheetId = scope is null ? null : ReadIndex(scope);
-            if (localSheetId >= sheets.Count || !identities.Add((identifier.ToUpperInvariant(), localSheetId)))
-                throw new InvalidDataException("The workbook contains an invalid or ambiguous defined-name scope.");
             var sheet = localSheetId.HasValue ? sheets[localSheetId.Value] : null;
             result.Add(new WorkbookPackageDefinedName
             {
@@ -207,9 +211,52 @@ internal static class WorkbookPackageStructure
                 SheetId = sheet?.SheetId,
                 SheetPart = sheet?.PartName
             });
-            RequireRecordCount(result.Count);
         }
         return result;
+    }
+
+    internal static IEnumerable<(string Name, int? Scope, XElement Record)> ReadNameRecords(
+        XElement workbook, int sheetCount, CancellationToken cancellationToken, Func<string, int?, bool>? selected = null)
+    {
+        XNamespace ns = workbook.Name.Namespace;
+        var collections = workbook.Elements(ns + "definedNames");
+        if (collections.Take(2).Count() > 1)
+            throw new InvalidDataException("The workbook contains duplicate defined-name collections.");
+
+        (string Name, int? Scope) Identity(XElement record)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            int? scope = record.Attribute("localSheetId") is { } raw ? ReadIndex(raw.Value) : null;
+            if (scope >= sheetCount)
+                throw new InvalidDataException("The workbook contains an invalid or ambiguous defined-name scope.");
+            return (RequiredText(record, "name"), scope);
+        }
+
+        if (selected is null)
+            RejectAlternateRecords(workbook, ns + "definedNames");
+        else
+        {
+            // A saved print area may itself be conditional, or its entire collection may be.
+            var alternatives = collections.Elements(AlternateContent)
+                .Concat(workbook.Elements(AlternateContent).Descendants(ns + "definedNames"));
+            foreach (var record in alternatives.Descendants(ns + "definedName"))
+            {
+                var identity = Identity(record);
+                if (selected(identity.Name, identity.Scope))
+                    throw new InvalidDataException("The selected print area has unsupported alternate records.");
+            }
+        }
+
+        var identities = new HashSet<(string Name, int? Scope)>();
+        foreach (var record in collections.Elements(ns + "definedName"))
+        {
+            var (name, scope) = Identity(record);
+            if (!identities.Add((name.ToUpperInvariant(), scope)))
+                throw new InvalidDataException("The workbook contains an invalid or ambiguous defined-name scope.");
+            RequireRecordCount(identities.Count);
+            if (selected is null || selected(name, scope))
+                yield return (name, scope, record);
+        }
     }
 
     private static List<WorkbookPackageParentStyle> ReadParentStyles(IReadOnlyDictionary<string, byte[]> metadata,
@@ -316,9 +363,21 @@ internal static class WorkbookPackageStructure
         }
     }
 
+    // Alternate records can change an index or hide a definition. Ignore unrelated
+    // extensions outside the collection being inspected.
+    private static bool HasAlternateCollection(XElement root, XName collection) =>
+        root.Elements(AlternateContent).Any(branch => branch.Descendants(collection).Any());
+
+    private static void RejectAlternateRecords(XElement root, XName collection)
+    {
+        if (root.Elements(collection).Elements(AlternateContent).Any() || HasAlternateCollection(root, collection))
+            throw new InvalidDataException("The package structure contains unsupported alternate records.");
+    }
+
     private static List<XElement> ReadStyleRecords(XElement root, string collection, string record)
     {
         XNamespace ns = root.Name.Namespace;
+        RejectAlternateRecords(root, ns + collection);
         var containers = root.Elements(ns + collection).Take(2).ToArray();
         if (containers.Length > 1)
             throw new InvalidDataException("The styles part contains duplicate record collections.");

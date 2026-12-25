@@ -107,6 +107,7 @@ public static partial class ExcelFileTool
     /// It reports visibility and screen bounds without reading window text or interacting with Excel.
     /// audit-print checks saved XLSX/XLSM print areas or a specified range without opening Excel.
     /// It reports formula and cache status, hidden rows and columns, and saved errors without cell values or formula text.
+    /// Check scanComplete and printAreaStatus before relying on visibleErrors. Each sheet counts unknownVisibilityErrors separately.
     /// Check complete for unresolved scopes or truncated details. Cached results may be stale.
     /// compare-packages compares two saved XLSX/XLSM files without opening Excel.
     /// It returns added, removed and changed part names and SHA-256 hashes.

@@ -20,6 +20,7 @@ public partial class TableCommands
         var resolvedRows = ParameterTransforms.ResolveValuesOrFile(rows, rowsFile, "rows", literalText);
         if (resolvedRows.Count == 0)
             throw new ArgumentException("No data to append", nameof(rows));
+        object[,] values = RangeHelpers.PrepareCellMatrix(resolvedRows, nameof(rows), literalText, out _);
 
         return batch.Execute((ctx, ct) =>
         {
@@ -46,17 +47,9 @@ public partial class TableCommands
                 sheet = (Excel.Worksheet)table.Parent;
                 tableRange = table.Range;
                 var (tableHeight, columnCount) = RangeHelpers.GetDimensions(tableRange);
-                for (int index = 0; index < resolvedRows.Count; index++)
-                {
-                    ct.ThrowIfCancellationRequested();
-                    var row = resolvedRows[index];
-                    if (row is null || row.Count != columnCount)
-                    {
-                        throw new ArgumentException(
-                            $"Append row {index + 1} must have {columnCount} columns to match table '{tableName}'.",
-                            nameof(rows));
-                    }
-                }
+                if (values.GetLength(1) != columnCount)
+                    throw new ArgumentException(
+                        $"Append row 1 must have {columnCount} columns to match table '{tableName}'.", nameof(rows));
 
                 listRows = table.ListRows;
                 originalRowCount = listRows.Count;
@@ -69,15 +62,9 @@ public partial class TableCommands
                     : tableHeight;
                 int lastTableRow = tableFirstRow + dataAndHeaderHeight - 1;
                 int firstColumn = tableRange.Column;
-                int rowsToAdd = resolvedRows.Count;
+                int rowsToAdd = values.GetLength(0);
                 EnsureAppendSpace(ctx, sheet, lastTableRow, firstColumn, rowsToAdd, columnCount);
-                var values = (object[,])Array.CreateInstance(typeof(object), [rowsToAdd, columnCount], [1, 1]);
-                for (int row = 0; row < rowsToAdd; row++)
-                {
-                    ct.ThrowIfCancellationRequested();
-                    for (int column = 0; column < columnCount; column++)
-                        values[row + 1, column + 1] = RangeHelpers.ConvertToCellValue(resolvedRows[row][column], literalText);
-                }
+                ct.ThrowIfCancellationRequested();
 
                 expandedRange = tableRange.Resize[dataAndHeaderHeight + rowsToAdd, columnCount];
                 ct.ThrowIfCancellationRequested();

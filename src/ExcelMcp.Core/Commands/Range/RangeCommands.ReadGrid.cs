@@ -10,9 +10,7 @@ public partial class RangeCommands
 {
     // Excel's formula getter can fail on full-length text constants returned in a bulk grid.
     // A string longer than the formula limit is the signal to use scalar formula reads.
-    private const int FormulaTextLimit = 8192;
-
-    private static bool IsLongCellText(object? value) => value is string { Length: > FormulaTextLimit };
+    private static bool IsLongCellText(object? value) => value is string { Length: > RangeHelpers.FormulaTextLimit };
 
     private static (int Rows, int Columns) RequireReadRectangle(Excel.Range range)
     {

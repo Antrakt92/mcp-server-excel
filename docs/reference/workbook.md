@@ -620,8 +620,13 @@ Read these fields at both workbook and sheet level.
   `detailsTruncated`. The latter means the detail limit was reached.
 
 Check each sheet's `scope`. A missing or unsupported print
-area cannot certify a clean report. Saved areas must use absolute A1 references. Inspect `visibleErrors`, `hiddenErrors`
-and `outsideErrors` separately. `missingCaches` counts formulas without a
+area cannot certify a clean report. Saved areas must use absolute A1 references.
+
+Inspect each sheet's `visibleErrors`, `hiddenErrors`, `unknownVisibilityErrors`
+and `outsideErrors` separately. For example, when a worksheet hides rows
+by default and a row has no explicit visibility, an error in that row has
+`visibilityKnown: false` unless its column is known to be hidden.
+An explicit range does not depend on resolving the saved print area. `missingCaches` counts formulas without a
 stored result. A stored result can be stale. This command never recalculates
 or returns formula text or cell values. `directSheetReference` describes
 sheet-qualified A1 references, including those from shared formula definitions.

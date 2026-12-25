@@ -19,6 +19,11 @@ public partial class RangeCommands
     {
         // Resolve formula cells (formulas, text, numbers, booleans, null) from inline parameter or file
         var resolvedFormulas = ParameterTransforms.ResolveFormulaCellsOrFile(formulas, formulasFile);
+        foreach (var row in resolvedFormulas)
+        {
+            foreach (string cell in row)
+                RangeHelpers.ValidateCellInput(cell);
+        }
 
         var result = new RangeFormulaValidationResult
         {

@@ -63,6 +63,7 @@ public partial class RangeCommands
         // Resolve values from inline parameter or file
         var resolvedValues = ParameterTransforms.ResolveValuesOrFile(values, valuesFile, literalText: literalText);
 
+        object[,] arrayValues = RangeHelpers.PrepareCellMatrix(resolvedValues, nameof(values), literalText, out int formulaCount);
         var setResult = new OperationResult { FilePath = batch.WorkbookPath, Action = "set-values" };
 
         return batch.Execute((ctx, ct) =>
@@ -84,57 +85,29 @@ public partial class RangeCommands
                 ValidateContentWriteDimensions(range, resolvedValues, nameof(values), "Value");
                 EnsureDestinationWritable(ctx, range, overwritePolicy, ct);
 
-                // Convert List<List<object?>> to 2D array
-                // Excel COM requires 1-based arrays for multi-cell ranges
-                int rows = resolvedValues.Count;
-                int cols = resolvedValues.Count > 0 ? resolvedValues[0].Count : 0;
+                ct.ThrowIfCancellationRequested();
 
-                if (rows > 0 && cols > 0)
+                // Data Model operations need calculation enabled outside the write.
+                originalCalculation = (int)ctx.App.Calculation;
+                if (originalCalculation != -4135) // xlCalculationManual
                 {
-                    // Create 1-based array for Excel COM compatibility
-                    object[,] arrayValues = (object[,])Array.CreateInstance(typeof(object), [rows, cols], [1, 1]);
-                    int formulaCount = 0;
+                    ctx.App.Calculation = (Excel.XlCalculation)(-4135);
+                    calculationChanged = true;
+                }
 
-                    for (int r = 1; r <= rows; r++)
-                    {
-                        ct.ThrowIfCancellationRequested();
-                        for (int c = 1; c <= cols; c++)
-                        {
-                            // Convert JsonElement to proper C# type for COM interop
-                            // MCP framework deserializes JSON to JsonElement, not primitives
-                            object cellValue = RangeHelpers.ConvertToCellValue(resolvedValues[r - 1][c - 1], literalText);
-                            if (cellValue is string text && text.StartsWith('='))
-                            {
-                                formulaCount++;
-                            }
-
-                            arrayValues[r, c] = cellValue;
-                        }
-                    }
-
-                    // Calculation suppressed here (not in ExcelWriteGuard) because Data Model ops need it enabled
-                    originalCalculation = (int)ctx.App.Calculation;
-                    if (originalCalculation != -4135) // xlCalculationManual
-                    {
-                        ctx.App.Calculation = (Excel.XlCalculation)(-4135);
-                        calculationChanged = true;
-                    }
-
-                    if (formulaCount > 0)
-                    {
-                        // Formula/Formula2 store constants exactly like Value2, so one mixed array
-                        // writes the formulas without blanking the other cells (issue #1065).
-                        if (ctx.Capabilities.SupportsFormula2)
-                            range.Formula2 = arrayValues;
-                        else
-                            range.Formula = arrayValues;
-
-                        setResult.Message = $"Wrote {formulaCount} formula(s); other cells kept as values";
-                    }
+                if (formulaCount > 0)
+                {
+                    // A mixed array preserves the constants alongside the formulas (issue #1065).
+                    if (ctx.Capabilities.SupportsFormula2)
+                        range.Formula2 = arrayValues;
                     else
-                    {
-                        range.Value2 = arrayValues;
-                    }
+                        range.Formula = arrayValues;
+
+                    setResult.Message = $"Wrote {formulaCount} formula(s); other cells kept as values";
+                }
+                else
+                {
+                    range.Value2 = arrayValues;
                 }
 
                 setResult.Success = true;

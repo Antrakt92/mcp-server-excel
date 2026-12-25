@@ -12,6 +12,119 @@ public sealed partial class PersistentServiceRangeSearchTests
 {
     // === FIND/REPLACE OPERATIONS TESTS ===
 
+    [Theory]
+    [InlineData("x\0y", "other", false)]
+    [InlineData("x", "other\0value", false)]
+    [InlineData("x", "other\0value", true)]
+    [InlineData("x", "long", true)]
+    [InlineData("x", "long", false)]
+    public async Task Replace_RejectsTruncationBeforeChangingAnyCell(string findValue, string replacement, bool entire)
+    {
+        var batch = _fixture.BatchToken;
+        var sheetName = _fixture.CreateTestSheet(batch);
+        Assert.True(_commands.SetValues(batch, sheetName, "A1:B1", [["x", "x"]]).Success);
+        var replaceValue = replacement == "long" ? new string('b', entire ? 32768 : 32767) : replacement;
+        var response = await _fixture.SendForFailureAsync("rangeedit.replace", new
+        {
+            sheetName,
+            rangeAddress = "A1",
+            findValue,
+            replaceValue,
+            replaceOptions = new { replaceAll = true, matchEntireCell = entire }
+        });
+        Assert.Equal("InvalidInput", response.ErrorCategory);
+        Assert.Equal<object?>(["x", "x"], Assert.Single(_commands.GetValues(batch, sheetName, "A1:B1").Values));
+    }
+
+    [Theory]
+    [InlineData("a", "bc", 32767)]
+    [InlineData("a", "bc", 16384)]
+    [InlineData("a", "large", 5)]
+    [InlineData("a", "wide", 129)]
+    [InlineData("?", "bc", 32767)]
+    public async Task ReplaceAll_RejectsOverflowBeforeChangingAnEarlierHit(string pattern, string mode, int length)
+    {
+        var batch = _fixture.BatchToken;
+        var sheet = _fixture.CreateTestSheet(batch);
+        string replacement = mode switch { "large" => new string('b', 256), "wide" => new string('b', 255), _ => mode };
+        string original = length == 32767 ? "a" + new string('x', length - 1) : new string('a', length);
+        Assert.True(_commands.SetValues(batch, sheet, "A1:C1", [["a", original, "a"]]).Success);
+
+        var response = await _fixture.SendForFailureAsync("rangeedit.replace", new
+        {
+            sheetName = sheet,
+            rangeAddress = "A1:C1",
+            findValue = pattern,
+            replaceValue = replacement,
+            replaceOptions = new { replaceAll = true }
+        });
+
+        Assert.Equal("InvalidInput", response.ErrorCategory);
+        Assert.Equal<object?>(["a", original, "a"], Assert.Single(_commands.GetValues(batch, sheet, "A1:C1").Values));
+    }
+
+    [Fact]
+    public void ReplaceAll_ExactLimitAndUnrelatedLongCell_AreAccepted()
+    {
+        var batch = _fixture.BatchToken;
+        var sheet = _fixture.CreateTestSheet(batch);
+        var other = new string('x', 32767);
+        var suffix = new string('z', 32765);
+        Assert.True(_commands.SetValues(batch, sheet, "A1:C1", [["a", "a" + suffix, other]]).Success);
+        var result = _commands.Replace(batch, sheet, "A1:C1", "a", "bc", new ReplaceOptions { ReplaceAll = true });
+        Assert.True(result.Success, result.ErrorMessage);
+        Assert.Equal<object?>(["bc", "bc" + suffix, other], Assert.Single(_commands.GetValues(batch, sheet, "A1:C1").Values));
+    }
+
+    [Theory]
+    [InlineData("a?", "ab", "bc")]
+    [InlineData("a?", "ab", "bird")]
+    [InlineData("a~??", "a?b", "cat")]
+    [InlineData("a*", "ab", "bird")]
+    [InlineData("a~?", "a?", "bird")]
+    public void ReplaceAll_LongUnrelatedCell_DoesNotBlockWildcardOrEscapedMatches(string pattern, string source, string replacement)
+    {
+        var batch = _fixture.BatchToken;
+        var sheet = _fixture.CreateTestSheet(batch);
+        var other = new string('z', 32767);
+        Assert.True(_commands.SetValues(batch, sheet, "A1:C1", [[source, other, source]]).Success);
+        var result = _commands.Replace(batch, sheet, "A1:C1", pattern, replacement, new ReplaceOptions { ReplaceAll = true });
+        Assert.True(result.Success, result.ErrorMessage);
+        Assert.Equal<object?>([replacement, other, replacement], Assert.Single(_commands.GetValues(batch, sheet, "A1:C1").Values));
+    }
+
+    [Fact]
+    public async Task ReplaceAll_WildcardAfterAnUnrelatedLongCell_StillDetectsOverflow()
+    {
+        var batch = _fixture.BatchToken;
+        var sheet = _fixture.CreateTestSheet(batch);
+        var unrelated = new string('z', 32767);
+        var hit = "ab" + new string('x', 32765);
+        Assert.True(_commands.SetValues(batch, sheet, "A1:C1", [["ab", unrelated, hit]]).Success);
+        var result = await _fixture.SendForFailureAsync("rangeedit.replace", new
+        {
+            sheetName = sheet,
+            rangeAddress = "A1:C1",
+            findValue = "a?",
+            replaceValue = "bird",
+            replaceOptions = new { replaceAll = true }
+        });
+        Assert.Equal("InvalidInput", result.ErrorCategory);
+        Assert.Equal<object?>(["ab", unrelated, hit], Assert.Single(_commands.GetValues(batch, sheet, "A1:C1").Values));
+    }
+
+    [Fact]
+    public void Replace_ReachesLiteralLimitWithoutDroppingLastCharacter()
+    {
+        var batch = _fixture.BatchToken;
+        var sheet = _fixture.CreateTestSheet(batch);
+        Assert.True(_commands.SetValues(batch, sheet, "A1:B1", [["x!", "x"]]).Success);
+        string replacement = new('y', 32765);
+        var result = _commands.Replace(batch, sheet, "A1", "x", replacement, new ReplaceOptions { ReplaceAll = true });
+        Assert.True(result.Success, result.ErrorMessage);
+        Assert.Equal<object?>([replacement + "!", "x"], Assert.Single(_commands.GetValues(batch, sheet, "A1:B1").Values));
+    }
+
     [Fact]
     public void Find_DefaultLimit_ReturnsOnlyTenOfTwentyFiveMatches()
     {
@@ -279,6 +392,51 @@ public sealed partial class PersistentServiceRangeSearchTests
         Assert.Equal([1, 1, 2], matches.Select(cell => cell.Row));
         Assert.Equal([1, 3, 2], matches.Select(cell => cell.Column));
         Assert.All(matches, cell => Assert.Equal("Apple", cell.Value));
+    }
+
+    [Theory]
+    [InlineData("A1", true, "bird bird")]
+    [InlineData("A1", false, "bird cat")]
+    [InlineData("C1", true, "CAT cat")]
+    [InlineData("C1", false, "CAT cat")]
+    public void Replace_SingleCellNeverTouchesNeighbors(string address, bool replaceAll, string expected)
+    {
+        var batch = _fixture.BatchToken;
+        var sheet = _fixture.CreateTestSheet(batch);
+        Assert.True(_commands.SetValues(batch, sheet, "A1:C1", [["CAT cat", "cat", "dog"]]).Success);
+        Assert.True(_commands.SetFormulas(batch, sheet, "D1", [["=\"cat\""]]).Success);
+
+        var replaced = _commands.Replace(batch, sheet, address, "cat", "bird", new ReplaceOptions
+        {
+            ReplaceAll = replaceAll
+        });
+
+        Assert.True(replaced.Success, replaced.ErrorMessage);
+        var read = _commands.GetFormulas(batch, sheet, "A1:D1");
+        Assert.True(read.Success, read.ErrorMessage);
+        Assert.Equal([expected, "cat", "dog", "cat"], Assert.Single(read.Values));
+        Assert.Equal("=\"cat\"", Assert.Single(read.Formulas)[3]);
+    }
+
+    [Theory]
+    [InlineData("A1", 1)]
+    [InlineData("B1", 0)]
+    [InlineData("C2", 1)]
+    [InlineData("C1", 0)]
+    public void Find_SingleCellExcludesNeighboringMatches(string address, int expected)
+    {
+        var batch = _fixture.BatchToken;
+        var sheet = _fixture.CreateTestSheet(batch);
+        Assert.True(_commands.SetValues(batch, sheet, "A1:C2",
+            [["cat", "other", "other"], ["cat", "cat", "cat"]]).Success);
+        var result = _commands.Find(batch, sheet, address, "cat", new FindOptions { MatchEntireCell = true });
+
+        Assert.True(result.Success, result.ErrorMessage);
+        Assert.Equal(expected, result.TotalCount);
+        if (expected == 0)
+            Assert.Empty(result.MatchingCells);
+        else
+            Assert.Equal(address, Assert.Single(result.MatchingCells).Address.Replace("$", "", StringComparison.Ordinal));
     }
 
     [Fact]

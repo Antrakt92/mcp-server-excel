@@ -15,6 +15,38 @@ public sealed partial class PersistentServiceSheetTests
         MarkedWorkbookTemplates = new();
 
     [Theory]
+    [InlineData(false, ".csv")]
+    [InlineData(true, ".csv")]
+    [InlineData(false, ".txt")]
+    [InlineData(true, ".txt")]
+    public void CrossFile_SingleSheetTarget_RejectsBeforeChangingEitherWorkbook(bool move, string extension)
+    {
+        var sourceFile = CreateMarkedWorkbook(
+            nameof(CrossFile_SingleSheetTarget_RejectsBeforeChangingEitherWorkbook), "Source", "TransferSheet");
+        var targetFile = _fixture.CreateInputFile(extension, "keep original target\r\n");
+        var sourceBytes = File.ReadAllBytes(sourceFile);
+        var targetBytes = File.ReadAllBytes(targetFile);
+        var command = move ? "sheet.move-to-file" : "sheet.copy-to-file";
+
+        RunRetainedCrossFileFailure(command, new { sourceFile, sourceSheet = "TransferSheet", targetFile },
+            (service, response, sessionId) =>
+            {
+                Assert.Contains("cannot store multiple worksheets", response.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+                using var source = ReadCrossFileServiceResult(service, "sheet.list", sessionId, new { filePath = sourceFile });
+                Assert.Collection(source.RootElement.GetProperty("worksheets").EnumerateArray(),
+                    sheet => Assert.Equal("TransferSheet", sheet.GetProperty("name").GetString()),
+                    sheet => Assert.Equal("Sheet1", sheet.GetProperty("name").GetString()));
+                AssertCrossFileServiceCells(service, sessionId, "TransferSheet", "transferred marker", 3, 6, "=B1*2");
+                using var target = ReadCrossFileServiceResult(service, "sheet.list", sessionId, new { filePath = targetFile });
+                var existing = Assert.Single(target.RootElement.GetProperty("worksheets").EnumerateArray());
+                Assert.NotEqual("TransferSheet", existing.GetProperty("name").GetString());
+            }, nameof(OperationFailureException), "InvalidInput");
+
+        Assert.Equal(sourceBytes, File.ReadAllBytes(sourceFile));
+        Assert.Equal(targetBytes, File.ReadAllBytes(targetFile));
+    }
+
+    [Theory]
     [InlineData(false, false)]
     [InlineData(true, true)]
     [InlineData(true, false)]
