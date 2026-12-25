@@ -50,34 +50,38 @@ public partial class RangeCommands
                 };
                 var matches = new List<SpecialCellArea>();
                 areas = range.Areas;
-                int areaCount = areas.Count;
-                for (int index = 1; index <= areaCount; index++)
+                long totalCells = 0;
+                foreach (var (index, uncovered) in SpecialCellScopes(areas, ct))
                 {
                     ct.ThrowIfCancellationRequested();
                     Excel.Range? area = null;
                     try
                     {
                         area = areas[index];
+                        long count = Convert.ToInt64((object)area.CountLarge, CultureInfo.InvariantCulture);
+                        totalCells += uncovered?.Sum(CellCount) ?? count;
+                        void AddMatch(Excel.Range match) => AddSpecialCellArea(match, matches, uncovered, ct);
+
                         // SpecialCells expands a one-cell input to UsedRange.
-                        if (Convert.ToInt64((object)area.CountLarge, CultureInfo.InvariantCulture) == 1)
+                        if (count == 1)
                         {
                             if (MatchesCell(area, cellKind))
                             {
-                                AddSpecialCellArea(area, matches);
+                                AddMatch(area);
                             }
                             continue;
                         }
 
                         if (cellKind == SpecialCellKind.Blanks)
                         {
-                            CollectBlankCells(area, usedRange!, sheet, ctx.App, matches, ct);
+                            CollectBlankCells(area, usedRange!, sheet, ctx.App, AddMatch, ct);
                         }
                         else if (cellKind == SpecialCellKind.Errors)
                         {
                             CollectSpecialCells(area, Excel.XlCellType.xlCellTypeFormulas,
-                                Excel.XlSpecialCellsValue.xlErrors, cellKind, matches, ct);
+                                Excel.XlSpecialCellsValue.xlErrors, cellKind, AddMatch, ct);
                             CollectSpecialCells(area, Excel.XlCellType.xlCellTypeConstants,
-                                Excel.XlSpecialCellsValue.xlErrors, cellKind, matches, ct,
+                                Excel.XlSpecialCellsValue.xlErrors, cellKind, AddMatch, ct,
                                 formulaErrors: false);
                         }
                         else
@@ -90,7 +94,7 @@ public partial class RangeCommands
                                 _ => throw new ArgumentOutOfRangeException(nameof(cellKind))
                             };
                             CollectSpecialCells(area, nativeKind, Type.Missing,
-                                cellKind, matches, ct);
+                                cellKind, AddMatch, ct);
                         }
                     }
                     finally
@@ -104,6 +108,10 @@ public partial class RangeCommands
                     result.Areas.Add(match.Address);
                     result.CellCount += match.CellCount;
                 }
+                if (totalCells <= 0 || result.CellCount > totalCells)
+                    throw new InvalidOperationException("Excel returned inconsistent cell counts for the requested range.");
+                if (cellKind == SpecialCellKind.Visible)
+                    result.Visibility = new CellVisibilitySummary(totalCells, result.CellCount);
                 result.Success = true;
                 return result;
             }
@@ -119,7 +127,7 @@ public partial class RangeCommands
 
     private static void CollectBlankCells(
         Excel.Range scope, Excel.Range usedRange, Excel.Worksheet sheet,
-        Excel.Application app, List<SpecialCellArea> matches, CancellationToken ct)
+        Excel.Application app, Action<Excel.Range> addMatch, CancellationToken ct)
     {
         Excel.Range? inside = null;
         Excel.Range? rows = null;
@@ -132,7 +140,7 @@ public partial class RangeCommands
             inside = app.Intersect(scope, usedRange);
             if (inside is null)
             {
-                AddSpecialCellArea(scope, matches);
+                addMatch(scope);
                 return;
             }
 
@@ -140,13 +148,13 @@ public partial class RangeCommands
             {
                 if (MatchesCell(inside, SpecialCellKind.Blanks))
                 {
-                    AddSpecialCellArea(inside, matches);
+                    addMatch(inside);
                 }
             }
             else
             {
                 CollectSpecialCells(inside, Excel.XlCellType.xlCellTypeBlanks,
-                    Type.Missing, SpecialCellKind.Blanks, matches, ct);
+                    Type.Missing, SpecialCellKind.Blanks, addMatch, ct);
             }
 
             rows = scope.Rows;
@@ -193,7 +201,7 @@ public partial class RangeCommands
                 firstCell = cells[firstRow, firstColumn];
                 lastCell = cells[lastRow, lastColumn];
                 rectangle = sheet.Range[firstCell, lastCell];
-                AddSpecialCellArea(rectangle, matches);
+                addMatch(rectangle);
             }
             finally
             {
@@ -210,7 +218,7 @@ public partial class RangeCommands
     private static void CollectSpecialCells(
         Excel.Range scope, Excel.XlCellType nativeKind, object valueKind,
         SpecialCellKind cellKind,
-        List<SpecialCellArea> matches, CancellationToken ct, bool formulaErrors = true)
+        Action<Excel.Range> addMatch, CancellationToken ct, bool formulaErrors = true)
     {
         Excel.Range? selected = null;
         Excel.Areas? selectedAreas = null;
@@ -250,7 +258,7 @@ public partial class RangeCommands
                 try
                 {
                     area = selectedAreas[index];
-                    AddSpecialCellArea(area, matches);
+                    addMatch(area);
                 }
                 finally
                 {
@@ -319,12 +327,8 @@ public partial class RangeCommands
             {
                 VisibleFallbackProbeForTests?.Invoke();
                 member = members[index];
-                object? hidden = member.Hidden;
-                if (hidden is false)
+                if (IsVisibleDimension(member))
                     return true;
-
-                if (hidden is not true)
-                    throw new InvalidOperationException("Excel could not verify the visibility of a row or column.");
             }
             finally
             {
@@ -368,6 +372,11 @@ public partial class RangeCommands
         }
     }
 
+    private static bool IsVisibleDimension(Excel.Range dimension) =>
+        (object?)dimension.Hidden is bool hidden
+            ? !hidden
+            : throw new InvalidOperationException("Excel could not verify the visibility of a row or column.");
+
     private static bool MatchesCell(Excel.Range cell, SpecialCellKind cellKind)
     {
         if (cellKind == SpecialCellKind.Visible)
@@ -378,8 +387,7 @@ public partial class RangeCommands
             {
                 row = cell.EntireRow;
                 column = cell.EntireColumn;
-                return !Convert.ToBoolean((object)row.Hidden, CultureInfo.InvariantCulture)
-                    && !Convert.ToBoolean((object)column.Hidden, CultureInfo.InvariantCulture);
+                return IsVisibleDimension(row) && IsVisibleDimension(column);
             }
             finally
             {
@@ -401,10 +409,6 @@ public partial class RangeCommands
             _ => throw new ArgumentOutOfRangeException(nameof(cellKind))
         };
     }
-
-    private static void AddSpecialCellArea(Excel.Range area, List<SpecialCellArea> matches) =>
-        matches.Add(new SpecialCellArea(area.Address, area.Row, area.Column,
-            Convert.ToInt64((object)area.CountLarge, CultureInfo.InvariantCulture)));
 
     private sealed record SpecialCellArea(string Address, int Row, int Column, long CellCount);
 }

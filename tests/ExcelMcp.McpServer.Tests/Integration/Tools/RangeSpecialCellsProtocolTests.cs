@@ -29,8 +29,11 @@ public sealed class RangeSpecialCellsProtocolTests(RecordingProgramTransportFixt
             rangeAddress = "$A$1:$A$64",
             cellKind,
             cellCount = 32,
-            areas = Enumerable.Range(0, 32).Select(index => $"$A${index * 2 + 1}").ToArray()
-        });
+            areas = Enumerable.Range(0, 32).Select(index => $"$A${index * 2 + 1}").ToArray(),
+            visibility = cellKind == "visible"
+                ? new { state = "mixed", totalCellCount = 64, visibleCellCount = 32, hiddenCellCount = 32, visiblePercent = 50 }
+                : null
+        }, ServiceProtocol.JsonOptions);
         var expectedArgs = JsonSerializer.Serialize(new
         {
             sheetName = "Sheet1",
@@ -52,6 +55,8 @@ public sealed class RangeSpecialCellsProtocolTests(RecordingProgramTransportFixt
         Assert.True(output.RootElement.GetProperty("success").GetBoolean());
         Assert.Equal(32, output.RootElement.GetProperty("cellCount").GetInt64());
         Assert.Equal(32, output.RootElement.GetProperty("areas").GetArrayLength());
+        using var expected = JsonDocument.Parse(response);
+        Assert.True(JsonElement.DeepEquals(expected.RootElement, output.RootElement));
     }
 
     [Fact]
@@ -63,6 +68,8 @@ public sealed class RangeSpecialCellsProtocolTests(RecordingProgramTransportFixt
         Assert.True(tool.JsonSchema.GetProperty("properties").TryGetProperty("cell_kind", out _));
         var parameter = GeneratedToolContract.GetParameter("range_read", "cell_kind");
         Assert.Contains("formulas", parameter.GetCustomAttribute<DescriptionAttribute>()?.Description,
+            StringComparison.Ordinal);
+        Assert.Contains("visibility", parameter.GetCustomAttribute<DescriptionAttribute>()?.Description,
             StringComparison.Ordinal);
     }
 

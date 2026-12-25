@@ -53,6 +53,11 @@ retains the original project's version numbers and contributor credits.
 | [3.0.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v3.0.0) | 2026-10-29 | Audit sessions, bounded reads, guarded VBA and CLI migration |
 | [2.5.4](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v2.5.4) | 2026-10-25 | First stable fork: process lifetime and portable packages |
 
+## Unreleased
+
+- [Check range visibility](../reference/range.md#how-much-of-a-range-is-visible) with `get-special-cells`. The `visible` selector reports visible and hidden cell counts, the percentage visible and whether all, some or none of the cells are visible.
+- All five selectors now count each matching cell once, even when a selection or named range includes overlapping areas.
+
 ## 5.19.0 — 2026-12-25
 
 [Download for Windows](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.19.0) · [Compare with 5.18.0](https://github.com/Antrakt92/mcp-server-excel/compare/v5.18.0...v5.19.0) · [Verification results](https://github.com/Antrakt92/mcp-server-excel/releases/download/v5.19.0/VERIFICATION-RESULTS.json)

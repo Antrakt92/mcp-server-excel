@@ -74,6 +74,33 @@ each cell separately. An unexpected selection or verification failure remains
 an error, not an empty result. These checks do not edit cells or request a
 refresh.
 
+### How much of a range is visible?
+
+Use `range_read` with `action="get-special-cells"` and `cell_kind="visible"`.
+The CLI equivalent is `range get-special-cells --cell-kind visible`.
+Overlapping areas count each cell once. The result includes blank cells
+and excludes cells in hidden columns, hidden rows and filtered-out rows.
+Scrolling a cell out of view does not hide it.
+
+For example, if row 4 and columns D through F are hidden in `A1:N8`,
+seven rows and eleven columns remain visible. The result includes a
+`cellCount` of 77, the matching `areas` and this `visibility` object.
+
+```json
+{
+  "state": "mixed",
+  "totalCellCount": 112,
+  "visibleCellCount": 77,
+  "hiddenCellCount": 35,
+  "visiblePercent": 68.75
+}
+```
+
+Use `state` to distinguish `fullyVisible`, `mixed` and `fullyHidden` even
+when a displayed percentage rounds to 0 or 100. For the individual row
+or column flags, use `range_format_read` with `action="get-visibility"`
+and `axis="rows"` or `axis="columns"`.
+
 ## Check what Excel displays
 
 Use MCP action `inspect-cells` in `range_read` or CLI `range inspect-cells`
