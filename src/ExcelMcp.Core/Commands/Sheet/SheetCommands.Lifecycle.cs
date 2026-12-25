@@ -146,12 +146,12 @@ public partial class SheetCommands
         var existing = new HashSet<Excel.Worksheet>(ReferenceEqualityComparer.Instance);
         try
         {
+            worksheets = destination.Worksheets;
+            int count = worksheets.Count;
             if (targetName is not null)
             {
                 // Excel can insert after the last visible tab when the requested anchor is hidden.
                 // Keep the original worksheet identities alive across the native copy.
-                worksheets = destination.Worksheets;
-                int count = worksheets.Count;
                 for (int index = 1; index <= count; index++)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
@@ -173,7 +173,11 @@ public partial class SheetCommands
             else
                 source.Copy(After: anchor);
 
-            if (worksheets is not null && targetName is not null)
+            if (targetName is null)
+            {
+                VerifyWorksheetCount(worksheets, count + 1, "destination");
+            }
+            else
             {
                 string copiedName;
                 try
@@ -454,11 +458,60 @@ public partial class SheetCommands
     {
         var source = FilePathValidation.NormalizeAbsoluteWindowsPath(sourceFile);
         var target = FilePathValidation.NormalizeAbsoluteWindowsPath(targetFile);
+        // Workbooks.Open can instantiate a new workbook from a template instead of
+        // opening the requested file for editing. A save would not commit that transfer.
+        if (IsTemplate(source) || IsTemplate(target))
+            throw new ArgumentException("Cross-file transfers require saved workbooks. Open the template and save a workbook first.");
         if (!File.Exists(source))
             throw new FileNotFoundException($"Source file not found: {source}");
         if (!File.Exists(target))
             throw new FileNotFoundException($"Target file not found: {target}");
         return (source, target);
+
+        static bool IsTemplate(string path) => Path.GetExtension(path).ToUpperInvariant() is ".XLT" or ".XLTX" or ".XLTM";
+    }
+
+    private static void VerifyWorksheetCount(Excel.Sheets worksheets, int expected, string role)
+    {
+        try
+        {
+            if (worksheets.Count != expected)
+                throw new InvalidOperationException($"Excel did not update the {role} worksheet count as expected.");
+        }
+        catch (Exception ex)
+        {
+            throw new OperationCompletionUnconfirmedException(
+                $"Could not confirm the {role} worksheet count after the transfer. Inspect both workbooks before retrying.", ex);
+        }
+    }
+
+    internal static bool CanTransferVbaTo(Excel.XlFileFormat format) =>
+        format is Excel.XlFileFormat.xlOpenXMLWorkbookMacroEnabled or Excel.XlFileFormat.xlExcel12
+            or Excel.XlFileFormat.xlExcel8 or Excel.XlFileFormat.xlWorkbookNormal;
+
+    private static void EnsureCrossFileTargetFormat(Excel.Workbook source, Excel.Workbook target, string targetFile)
+    {
+        // Excel can report a successful Save after writing only the active sheet.
+        // Check the open target's format before changing either workbook.
+        var format = target.FileFormat;
+        // HasVBProject does not inspect protected code or require trust in the VBA object model.
+        if (!CanTransferVbaTo(format) && source.HasVBProject)
+        {
+            throw new OperationFailureException(OperationFailureCategory.InvalidInput,
+                "The source contains a VBA project. A macro-free or unrecognized target could lose worksheet code. " +
+                "Use a macro-enabled workbook such as XLSM. No worksheet was copied or moved.");
+        }
+        if (format is Excel.XlFileFormat.xlCSV or Excel.XlFileFormat.xlCSVUTF8 or
+            Excel.XlFileFormat.xlCSVWindows or Excel.XlFileFormat.xlCSVMac or Excel.XlFileFormat.xlCSVMSDOS or
+            Excel.XlFileFormat.xlCurrentPlatformText or Excel.XlFileFormat.xlUnicodeText or
+            Excel.XlFileFormat.xlTextWindows or Excel.XlFileFormat.xlTextMac or Excel.XlFileFormat.xlTextMSDOS or
+            Excel.XlFileFormat.xlTextPrinter or Excel.XlFileFormat.xlDIF or Excel.XlFileFormat.xlSYLK or
+            Excel.XlFileFormat.xlDBF2 or Excel.XlFileFormat.xlDBF3 or Excel.XlFileFormat.xlDBF4)
+        {
+            throw new OperationFailureException(OperationFailureCategory.InvalidInput,
+                $"The target '{Path.GetFileName(targetFile)}' uses format '{format}', which cannot store multiple worksheets. " +
+                "No worksheet was copied or moved. Choose an existing workbook that supports multiple worksheets.");
+        }
     }
 
     /// <inheritdoc />
@@ -498,6 +551,7 @@ public partial class SheetCommands
                 // Get both workbooks from the batch
                 sourceWb = batch.GetWorkbook(normalizedSource);
                 targetWb = batch.GetWorkbook(normalizedTarget);
+                EnsureCrossFileTargetFormat(sourceWb, targetWb, normalizedTarget);
 
                 // Find source sheet
                 sourceSheetObj = ComUtilities.FindSheet(sourceWb, sourceSheet);
@@ -589,6 +643,7 @@ public partial class SheetCommands
                 // Get both workbooks from the batch
                 sourceWb = batch.GetWorkbook(normalizedSource);
                 targetWb = batch.GetWorkbook(normalizedTarget);
+                EnsureCrossFileTargetFormat(sourceWb, targetWb, normalizedTarget);
 
                 // Find source sheet
                 sourceSheetObj = ComUtilities.FindSheet(sourceWb, sourceSheet);
@@ -604,7 +659,6 @@ public partial class SheetCommands
                     {
                         throw new InvalidOperationException($"Target sheet '{beforeSheet}' not found in '{Path.GetFileName(targetFile)}'");
                     }
-                    sourceSheetObj.Move(Before: targetPositionSheet);
                 }
                 else if (!string.IsNullOrWhiteSpace(afterSheet))
                 {
@@ -613,14 +667,35 @@ public partial class SheetCommands
                     {
                         throw new InvalidOperationException($"Target sheet '{afterSheet}' not found in '{Path.GetFileName(targetFile)}'");
                     }
-                    sourceSheetObj.Move(After: targetPositionSheet);
                 }
                 else
                 {
                     // The final workbook tab can be a chart sheet.
                     targetSheets = targetWb.Sheets;
                     targetPositionSheet = targetSheets[targetSheets.Count];
-                    sourceSheetObj.Move(After: targetPositionSheet);
+                }
+
+                Excel.Sheets? sourceWorksheets = null;
+                Excel.Sheets? destinationWorksheets = null;
+                try
+                {
+                    sourceWorksheets = sourceWb.Worksheets;
+                    destinationWorksheets = targetWb.Worksheets;
+                    int sourceCount = sourceWorksheets.Count;
+                    int targetCount = destinationWorksheets.Count;
+                    ct.ThrowIfCancellationRequested();
+                    if (!string.IsNullOrWhiteSpace(beforeSheet))
+                        sourceSheetObj.Move(Before: targetPositionSheet);
+                    else
+                        sourceSheetObj.Move(After: targetPositionSheet);
+
+                    VerifyWorksheetCount(destinationWorksheets, targetCount + 1, "destination");
+                    VerifyWorksheetCount(sourceWorksheets, sourceCount - 1, "source");
+                }
+                finally
+                {
+                    ComUtilities.Release(ref destinationWorksheets);
+                    ComUtilities.Release(ref sourceWorksheets);
                 }
 
                 // Persist the destination before saving the deletion in the source.
