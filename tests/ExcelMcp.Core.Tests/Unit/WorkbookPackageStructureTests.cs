@@ -956,6 +956,61 @@ public sealed class WorkbookPackageStructureTests : IDisposable
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AuditPrint_DefaultHiddenRowsOnlyAffectUnresolvedVisibilityInScope(bool summaryOnly)
+    {
+        string sheet = $"""
+            <worksheet xmlns="{SpreadsheetNamespace}">
+              <sheetFormatPr defaultRowHeight="15" zeroHeight="1"/>
+              <sheetData>
+                <row r="1"><c r="A1" t="e"><v>#N/A</v></c></row>
+                <row r="2" hidden="1"><c r="A2" t="e"><v>#REF!</v></c></row>
+                <row r="3" hidden="0" ht="15" customHeight="1"><c r="A3"><f>6*7</f><v>42</v></c></row>
+              </sheetData>
+            </worksheet>
+            """;
+        string path = Workbook(extraParts: [("xl/worksheets/sheet1.xml", sheet)]);
+
+        var unknown = WorkbookPackageComparison.AuditPrint(path, "Data", "A1", default, summaryOnly);
+        Assert.False(unknown.Complete);
+        Assert.False(unknown.ScanComplete);
+        Assert.Equal("defaultHiddenRows", Assert.Single(unknown.ReasonCodes));
+        Assert.Equal("unknown", unknown.PrintAreaStatus);
+        var unresolved = Assert.Single(unknown.Sheets);
+        Assert.Equal(1, unresolved.UnknownVisibilityErrors);
+        if (!summaryOnly)
+            Assert.False(Assert.Single(unresolved.Cells).VisibilityKnown);
+
+        var visible = WorkbookPackageComparison.AuditPrint(path, "Data", "A3", default, summaryOnly);
+        Assert.True(visible.Success);
+        Assert.True(visible.ScanComplete);
+        Assert.True(visible.Complete);
+        Assert.Empty(visible.ReasonCodes);
+        Assert.Equal("noVisibleErrors", visible.PrintAreaStatus);
+        var report = Assert.Single(visible.Sheets);
+        Assert.Equal("noVisibleErrors", report.PrintAreaStatus);
+        Assert.Equal(1, report.FormulaCount);
+        Assert.Equal(0, report.MissingCaches);
+        Assert.Equal(2, report.OutsideErrors);
+        if (summaryOnly)
+            Assert.Empty(report.Cells);
+        else
+        {
+            var cell = Assert.Single(report.Cells);
+            Assert.Equal("A3", cell.Address);
+            Assert.True(cell.VisibilityKnown);
+            Assert.False(cell.HiddenRow);
+        }
+
+        var hidden = WorkbookPackageComparison.AuditPrint(path, "Data", "A2", default, summaryOnly);
+        Assert.True(hidden.ScanComplete);
+        Assert.True(hidden.Complete);
+        Assert.Equal("noVisibleErrors", hidden.PrintAreaStatus);
+        Assert.Equal(1, Assert.Single(hidden.Sheets).HiddenErrors);
+    }
+
+    [Theory]
     [InlineData("Other!A1_Total", null)]
     [InlineData("Other!A1.Total", null)]
     [InlineData("'Other'!A1Δ", null)]
@@ -1151,6 +1206,34 @@ public sealed class WorkbookPackageStructureTests : IDisposable
         Assert.Equal("A1", Assert.Single(report.Cells).Address);
         if (alternate is "printArea" or "otherSheet")
             Assert.Throws<InvalidDataException>(() => WorkbookPackageComparison.AuditPrint(path, null, null, default));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AuditPrint_OversizedStylesDoNotBlockInspectionOrRelaxStructureLimit(bool summaryOnly)
+    {
+        string styles = Styles("<xf/>", """<cellStyle name="Normal" xfId="0"/>""", "<font/>" + new string(' ', 2 * 1024 * 1024));
+        string data = SheetXml("""<row r="1"><c r="A1" t="e"><v>#N/A</v></c></row>""");
+        string path = Workbook(styles: styles, extraParts: [("xl/worksheets/sheet1.xml", data)]);
+
+        var error = Assert.Throws<InvalidDataException>(() =>
+            WorkbookPackageComparison.Compare(path, path, null, default, includeStructure: true));
+        Assert.Contains("metadata size limit", error.Message, StringComparison.OrdinalIgnoreCase);
+
+        var result = WorkbookPackageComparison.AuditPrint(path, "Data", "A1", default, summaryOnly);
+        Assert.True(result.Success);
+        Assert.True(result.Complete);
+        Assert.True(result.ScanComplete);
+        Assert.Empty(result.ReasonCodes);
+        Assert.Equal("visibleErrors", result.PrintAreaStatus);
+        var report = Assert.Single(result.Sheets);
+        Assert.Equal("range", report.Scope);
+        Assert.Equal(1, report.VisibleErrors);
+        if (summaryOnly)
+            Assert.Empty(report.Cells);
+        else
+            Assert.Equal("A1", Assert.Single(report.Cells).Address);
     }
 
     [Fact]

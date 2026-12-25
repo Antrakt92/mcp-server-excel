@@ -605,6 +605,9 @@ Read these fields at both workbook and sheet level.
 
 - `scanComplete` indicates coverage of the selected cells and their visibility.
   Unresolved formula references and the detail limit do not reduce coverage.
+  If a sheet hides rows by default, select a range whose rows explicitly
+  set visibility. Rows without that information can cause `defaultHiddenRows`
+  unless all their selected columns are known to be hidden.
 - `printAreaStatus` is `visibleErrors` if a visible saved error was found,
   `unknown` if coverage is incomplete or a visible formula lacks a cached result,
   otherwise `noVisibleErrors`. Hidden and outside errors have separate counts.

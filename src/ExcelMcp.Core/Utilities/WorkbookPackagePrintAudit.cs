@@ -164,6 +164,7 @@ public static partial class WorkbookPackageComparison
         string ns = reader.NamespaceURI;
         var hiddenColumns = new bool[16_385];
         var uncertain = new UncertainVisibility();
+        int[]? rowsWithoutVisibility = null;
         var scalarBuffer = new char[1024];
         var cells = new List<WorkbookPrintCell>();
         var masters = new Dictionary<uint, (PrintRectangle Area, bool? Direct)>();
@@ -193,7 +194,8 @@ public static partial class WorkbookPackageComparison
                 if (reader.NamespaceURI == ns && reader.LocalName == "sheetFormatPr" && Flag(reader, "zeroHeight"))
                 {
                     uncertain.DefaultHiddenRows = true;
-                    report.MarkIncomplete("defaultHiddenRows", scanIncomplete: true);
+                    // Count each rectangle independently so omitted rows and gaps remain unresolved.
+                    rowsWithoutVisibility = [.. areas.Select(area => area.Bottom - area.Top + 1)];
                 }
                 continue;
             }
@@ -227,6 +229,14 @@ public static partial class WorkbookPackageComparison
                 lastColumn = 0;
                 hiddenRow = Flag(reader, "hidden");
                 uncertainRow = uncertain.DefaultHiddenRows && reader.GetAttribute("hidden") is null;
+                if (rowsWithoutVisibility is not null && !uncertainRow)
+                {
+                    for (int i = 0; i < areas.Length; i++)
+                    {
+                        if (areas[i].Top <= row && row <= areas[i].Bottom)
+                            rowsWithoutVisibility[i]--;
+                    }
+                }
                 if (hiddenRow && areas.Any(area => area.Top <= row && row <= area.Bottom))
                     report.HiddenRows++;
             }
@@ -365,6 +375,19 @@ public static partial class WorkbookPackageComparison
             {
                 VisibilityKnown = visibilityKnown
             });
+        }
+        if (rowsWithoutVisibility is not null)
+        {
+            for (int i = 0; i < areas.Length; i++)
+            {
+                var area = areas[i];
+                // A hidden column establishes visibility even when the row has no override.
+                if (rowsWithoutVisibility[i] > 0 && hiddenColumns.AsSpan(area.Left, area.Right - area.Left + 1).Contains(false))
+                {
+                    report.MarkIncomplete("defaultHiddenRows", scanIncomplete: true);
+                    break;
+                }
+            }
         }
         foreach (var (group, box) in extents)
         {
