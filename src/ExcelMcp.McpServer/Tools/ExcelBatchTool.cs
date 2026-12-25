@@ -69,6 +69,7 @@ public static partial class ExcelBatchTool
     /// After 8 MiB of result JSON, the batch keeps the last result intact and stops before another command.
     /// If commands remain, the reply reports stopReason:result-budget. Inspect the returned results before continuing.
     /// Results contain each executed or rejected entry's zero-based index, command, success and normal MCP JSON fields.
+    /// For session.operation-result, command names the lookup and trackedCommand names the original operation when known.
     /// totalCount, executedCount and stoppedEarly report how much of the list was processed.
     /// Any failed entry sets the batch's success:false and MCP error flag. Cancellation stops further commands.
     /// Does not roll back after failure or cancellation. Individual commands can save or discard edits.
@@ -152,6 +153,9 @@ public static partial class ExcelBatchTool
                 var item = operation is { Tool: "file" or "file_read", Action: not "process-diagnostics" } fileOperation
                     ? ExcelFileTool.ConvertSessionResult(outcome, fileOperation.Action, filePath)
                     : outcome.ToToolObject();
+                if (outcome.Success && entry.Command.Equals(OperationReceipts.LookupCommand, StringComparison.OrdinalIgnoreCase)
+                    && item.Remove("command", out var trackedCommand))
+                    item["trackedCommand"] = trackedCommand;
                 item["index"] = index;
                 item["command"] = entry.Command;
                 item.WriteTo(writer, ExcelToolsBase.JsonOptions);

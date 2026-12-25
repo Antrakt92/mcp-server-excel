@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Logging;
 using Sbroenne.ExcelMcp.McpServer.ServiceBridge;
 using Sbroenne.ExcelMcp.McpServer.Tools;
 using Sbroenne.ExcelMcp.Service;
@@ -72,6 +73,40 @@ public sealed class ServiceBridgeCancellationTests
         Assert.False(backend.Disposed);
         Assert.True(Assert.IsType<ServiceRequest>(backend.Request).CallerCancellation.IsCancellationRequested);
         Assert.False(backend.Response.Task.IsCompleted);
+    }
+
+    [Theory]
+    [InlineData("session.operation-result")]
+    [InlineData("session.process-diagnostics")]
+    public async Task CancelledControllerRead_NeverRevealsExcelEvenAfterLateFailure(string command)
+    {
+        var backend = new Backend();
+        var logger = new LateFailureLogger();
+        using var bridge = new Bridge(() => backend, logger);
+        using var cancellation = new CancellationTokenSource();
+        object args = command == "session.operation-result"
+            ? new { operationId = Guid.NewGuid() }
+            : new { includeWindows = true };
+        var request = bridge.SendAsync(command, "hidden-session", args, cancellationToken: cancellation.Token);
+        await backend.Started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        cancellation.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => request.WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.True(Assert.IsType<ServiceRequest>(backend.Request).CallerCancellation.IsCancellationRequested);
+        var immediateReveals = backend.RevealedSessions.ToArray();
+
+        backend.Response.SetResult(new ServiceResponse
+        {
+            Success = false,
+            Command = command,
+            SessionId = "hidden-session",
+            ErrorCategory = "Cancelled"
+        });
+        // The warning follows late recovery, so both assertions run after the observer handled the reply.
+        var warning = await logger.Warning.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Contains(command, warning, StringComparison.Ordinal);
+        Assert.Empty(immediateReveals);
+        Assert.Empty(backend.RevealedSessions);
+        Assert.False(backend.Disposed);
     }
 
     [Theory]
@@ -176,6 +211,19 @@ public sealed class ServiceBridgeCancellationTests
         backend.ThrowOnDispose = false;
         bridge.Dispose();
         Assert.True(backend.Disposed);
+    }
+
+    private sealed class LateFailureLogger : ILogger<Bridge>
+    {
+        internal TaskCompletionSource<string> Warning { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter)
+        {
+            if (logLevel == LogLevel.Warning)
+                Warning.TrySetResult(formatter(state, exception));
+        }
     }
 
     private sealed class Backend : IServiceBridgeBackend

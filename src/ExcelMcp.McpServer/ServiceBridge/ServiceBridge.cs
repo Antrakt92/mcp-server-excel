@@ -196,7 +196,7 @@ public sealed class ServiceBridge : IDisposable
             _ = ObserveCancelledRequestAsync(instance, processTask, command, lease);
         }
         if (lease.HasStarted && !string.IsNullOrWhiteSpace(sessionId))
-            RevealSession(instance, sessionId);
+            RevealSession(instance, command, sessionId);
         cancellationToken.ThrowIfCancellationRequested();
         return new ServiceResponse
         {
@@ -275,12 +275,12 @@ public sealed class ServiceBridge : IDisposable
                 var sessionId = result.RootElement.GetProperty("sessionId").GetString();
                 if (string.IsNullOrWhiteSpace(sessionId))
                     throw new InvalidOperationException("Session creation returned no session ID.");
-                RevealSession(instance, sessionId);
+                RevealSession(instance, command, sessionId);
             }
             else if (!response.Success)
             {
                 if (response.SessionId is { } pendingSession)
-                    RevealSession(instance, pendingSession);
+                    RevealSession(instance, command, pendingSession);
                 _logger.LogWarning("Cancelled {Command} finished with error category {ErrorCategory}.",
                     command, response.ErrorCategory);
             }
@@ -301,8 +301,12 @@ public sealed class ServiceBridge : IDisposable
 
     [System.Diagnostics.CodeAnalysis.SuppressMessage("ErrorHandling", "EXL002",
         Justification = "Failure to reveal Excel is diagnosed without replacing the caller's cancellation or disposing the Service that owns pending work.")]
-    private void RevealSession(IServiceBridgeBackend instance, string sessionId)
+    private void RevealSession(IServiceBridgeBackend instance, string command, string sessionId)
     {
+        // These controller reads never start Excel work that needs recovery.
+        if (command is OperationReceipts.LookupCommand or ExcelController.ProcessDiagnosticsCommand)
+            return;
+
         try
         {
             instance.RevealSession(sessionId);

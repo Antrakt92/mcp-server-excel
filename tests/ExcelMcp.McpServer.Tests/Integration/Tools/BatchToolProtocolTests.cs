@@ -448,6 +448,55 @@ public sealed class BatchToolProtocolTests(RecordingProgramTransportFixture fixt
     }
 
     [Theory]
+    [InlineData("session.save", "completed")]
+    [InlineData("table.append", "pending")]
+    [InlineData(null, "unknown")]
+    public async Task OperationResult_PreservesTrackedCommandAndLookupEnvelope(string? trackedCommand, string state)
+    {
+        const string session = "recording-session";
+        const string lookup = "Session.Operation-Result";
+        var id = Guid.NewGuid();
+        var receipts = new OperationReceipts();
+        if (trackedCommand is not null)
+        {
+            Assert.Equal(OperationReceipts.Admission.Accepted, receipts.TryBegin(id, trackedCommand, session, out var operation));
+            if (trackedCommand == "session.save")
+                receipts.Complete(operation, RecordingToolTest.Success(
+                    JsonSerializer.Serialize(new { success = true, sessionId = session, saved = true })));
+        }
+        var args = new { operationId = id };
+        var response = receipts.Lookup(JsonSerializer.Serialize(args), session);
+        var single = await fixture.CallSequenceAsync("file_read", new()
+        {
+            ["action"] = "operation-result",
+            ["workbook_session_id"] = session,
+            ["operation_id"] = id.ToString()
+        }, response);
+        var batch = await fixture.CallSequenceAsync("batch", Arguments(
+            JsonSerializer.Serialize(new[] { new { command = lookup, args } })), response);
+
+        RecordingToolTest.AssertRequest(Assert.Single(batch.Requests), "session.operation-result", session, JsonSerializer.Serialize(args));
+        Assert.False(single.Result.IsError == true);
+        Assert.False(batch.Result.IsError == true);
+        using var normal = Parse(single.Result);
+        using var output = Parse(batch.Result);
+        var item = Assert.Single(output.RootElement.GetProperty("results").EnumerateArray());
+        Assert.Equal(lookup, item.GetProperty("command").GetString());
+        Assert.Equal(id, item.GetProperty("operationId").GetGuid());
+        Assert.Equal(state, item.GetProperty("state").GetString());
+        var expected = System.Text.Json.Nodes.JsonNode.Parse(normal.RootElement.GetRawText())!.AsObject();
+        if (trackedCommand is not null)
+        {
+            Assert.Equal(trackedCommand, expected["command"]!.GetValue<string>());
+            Assert.Equal(trackedCommand, item.GetProperty("trackedCommand").GetString());
+            expected["trackedCommand"] = trackedCommand;
+        }
+        expected["command"] = lookup;
+        expected["index"] = 0;
+        Assert.True(JsonElement.DeepEquals(JsonSerializer.SerializeToElement(expected), item));
+    }
+
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task Close_ClearsOnlySuccessfullyClosedDefaultSession(bool success)
