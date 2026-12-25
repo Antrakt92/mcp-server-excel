@@ -289,7 +289,7 @@ public sealed class BatchToolExecutionTests
     [Fact]
     public async Task Cancellation_StopsWaitingForValidationWithoutStartingExcel()
     {
-        using var entered = new ManualResetEventSlim();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var release = new ManualResetEventSlim();
         var validationCompleted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var cancellation = new CancellationTokenSource();
@@ -299,14 +299,15 @@ public sealed class BatchToolExecutionTests
             [new() { Command = "range.get-values" }], "existing-session", false, cancellation.Token,
             (_, _) =>
             {
-                entered.Set();
+                entered.SetResult();
                 release.Wait();
                 validationCompleted.SetResult();
             },
             (_, _, _, _) => { }));
         try
         {
-            Assert.True(entered.Wait(TimeSpan.FromSeconds(5)));
+            // Only the synchronous validator should occupy a worker while the test waits.
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
             cancellation.Cancel();
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pending.WaitAsync(TimeSpan.FromSeconds(2)));
             Assert.False(validationCompleted.Task.IsCompleted);
@@ -319,6 +320,7 @@ public sealed class BatchToolExecutionTests
             try { await pending; }
             catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
         }
+        Assert.Empty(backend.Requests);
     }
 
     [Fact]
