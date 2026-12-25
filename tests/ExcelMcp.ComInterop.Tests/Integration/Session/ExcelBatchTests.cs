@@ -1333,9 +1333,11 @@ public partial class ExcelBatchTests : IAsyncLifetime, IDisposable
         _owned.AssertAllExited();
     }
 
-    [Fact]
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
     [Trait("RunType", "OnDemand")]
-    public void BeginBatch_IrmWorkbook_ShowFalse_FailsFastBeforeOpen()
+    public void BeginBatch_IrmWorkbook_ShowFalse_FailsFastBeforeOpen(bool secondFile)
     {
         string fakeIrmFile = Path.Join(Path.GetTempPath(), $"batch-irm-headless-{Guid.NewGuid():N}.xlsx");
         _temporaryFiles.Add(fakeIrmFile);
@@ -1348,7 +1350,8 @@ public partial class ExcelBatchTests : IAsyncLifetime, IDisposable
         try
         {
             var ex = Assert.Throws<InvalidOperationException>(() =>
-                ExcelSession.BeginBatch(show: false, operationTimeout: TimeSpan.FromSeconds(15), fakeIrmFile));
+                ExcelSession.BeginBatch(show: false, operationTimeout: TimeSpan.FromSeconds(15),
+                    secondFile ? [_testFileCopy!, fakeIrmFile] : [fakeIrmFile]));
 
             Assert.False(openAttempted);
             Assert.Contains("IRM/AIP-protected workbook", ex.Message, StringComparison.OrdinalIgnoreCase);
@@ -1358,7 +1361,30 @@ public partial class ExcelBatchTests : IAsyncLifetime, IDisposable
         finally
         {
             ExcelBatch.BeforeWorkbookOpenHook = null;
+        }
+    }
 
+    [Fact]
+    [Trait("RunType", "OnDemand")]
+    public void BeginBatch_IrmWorkbook_ShowTrue_ReachesExcelOpen()
+    {
+        string path = Path.Join(Path.GetTempPath(), $"batch-irm-visible-{Guid.NewGuid():N}.xlsx");
+        _temporaryFiles.Add(path);
+        OleDataSpaceTestFile.Write(path, "DRMEncryptedDataSpace");
+        var before = File.ReadAllBytes(path);
+        var stop = new InvalidOperationException("Stop before opening the synthetic workbook.");
+        var originalHook = ExcelBatch.BeforeWorkbookOpenHook;
+        ExcelBatch.BeforeWorkbookOpenHook = (_, _) => throw stop;
+        try
+        {
+            var failure = Assert.Throws<InvalidOperationException>(() =>
+                ExcelSession.BeginBatch(show: true, operationTimeout: TimeSpan.FromSeconds(15), path));
+            Assert.Same(stop, failure);
+            Assert.Equal(before, File.ReadAllBytes(path));
+        }
+        finally
+        {
+            ExcelBatch.BeforeWorkbookOpenHook = originalHook;
         }
     }
 

@@ -1,7 +1,6 @@
 // Copyright (c) Sbroenne. All rights reserved.
 // Licensed under the MIT License.
 
-using System.Text.Json;
 using Sbroenne.ExcelMcp.Tests.Helpers;
 using Xunit;
 using Xunit.Abstractions;
@@ -33,6 +32,19 @@ public sealed class ExcelFileToolProtocolRegressionTests : McpIntegrationTestBas
             : null;
     }
 
+    [Theory]
+    [InlineData("\tDRMDataSpace", false)]
+    [InlineData("DRMEncryptedDataSpace", true)]
+    public async Task FileOpen_HiddenIrmWorkbook_RequiresInteractiveOpenWithoutCreatingSession(
+        string dataSpace, bool readOnly)
+    {
+        var path = Path.Join(CreateTempDirectory("IrmPreflight"), "synthetic.xlsx");
+        OleDataSpaceTestFile.Write(path, dataSpace);
+        byte[] before = await File.ReadAllBytesAsync(path);
+        await AssertHiddenIrmRefusedAsync(path, readOnly);
+        Assert.Equal(before, await File.ReadAllBytesAsync(path));
+    }
+
     [ConfiguredIrmFact]
     [Trait("RunType", "OnDemand")]
     public async Task FileOpen_RealIrmWorkbook_ReturnsWithinTimeoutBudget_WhenConfigured()
@@ -41,61 +53,42 @@ public sealed class ExcelFileToolProtocolRegressionTests : McpIntegrationTestBas
         var irmTestFile = GetConfiguredIrmTestFilePath()
             ?? throw new InvalidOperationException("Configured IRM test fixture was unavailable after test discovery.");
 
-        var testResult = await CallToolAsync("file_read", new Dictionary<string, object?>
-        {
-            ["action"] = "test",
-            ["file_path"] = irmTestFile
-        });
-
-        using (var testJson = JsonDocument.Parse(testResult))
-        {
-            Assert.True(testJson.RootElement.GetProperty("success").GetBoolean());
-            Assert.True(testJson.RootElement.GetProperty("isIrmProtected").GetBoolean());
-        }
-
-        var stopwatch = System.Diagnostics.Stopwatch.StartNew();
-        var openResult = await CallToolAsync("file", new Dictionary<string, object?>
-        {
-            ["action"] = "open",
-            ["file_path"] = irmTestFile,
-            ["timeout_seconds"] = 15
-        }).WaitAsync(TimeSpan.FromSeconds(20));
-        stopwatch.Stop();
-
-        Output.WriteLine($"IRM open result after {stopwatch.Elapsed.TotalSeconds:F1}s: {openResult}");
-
-        using var openJson = JsonDocument.Parse(openResult);
-        Assert.True(stopwatch.Elapsed < TimeSpan.FromSeconds(20),
-            "MCP file.open must return within the requested timeout budget for protected workbooks.");
-        Assert.True(openJson.RootElement.TryGetProperty("success", out var successProp));
-
-        string? sessionId = null;
-        if (successProp.GetBoolean())
-        {
-            sessionId = openJson.RootElement.GetProperty("workbook_session_id").GetString();
-            Assert.False(string.IsNullOrWhiteSpace(sessionId));
-        }
-        else
-        {
-            var errorMessage = openJson.RootElement.GetProperty("errorMessage").GetString();
-            Assert.False(string.IsNullOrWhiteSpace(errorMessage));
-        }
-
-        var listResult = await CallToolAsync("file_read", new Dictionary<string, object?>
-        {
-            ["action"] = "list"
-        });
-
-        using (var listJson = JsonDocument.Parse(listResult))
-        {
-            Assert.True(listJson.RootElement.GetProperty("success").GetBoolean());
-        }
-
-        if (!string.IsNullOrWhiteSpace(sessionId))
-        {
-            TrackSession(sessionId);
-            await CloseSessionAsync(sessionId, save: false);
-        }
+        await AssertHiddenIrmRefusedAsync(irmTestFile, readOnly: false);
     }
 
+    private async Task AssertHiddenIrmRefusedAsync(string path, bool readOnly)
+    {
+        using var validation = ParseJsonResult(await CallToolAsync("file_read", new()
+        {
+            ["action"] = "test",
+            ["file_path"] = path
+        }), "file test");
+        Assert.False(validation.RootElement.GetProperty("success").GetBoolean());
+        Assert.True(validation.RootElement.GetProperty("isIrmProtected").GetBoolean());
+        Assert.True(validation.RootElement.GetProperty("requiresVisibleSession").GetBoolean());
+        Assert.False(validation.RootElement.GetProperty("canOpen").GetBoolean());
+
+        var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+        var reply = await CallToolAsync("file", new()
+        {
+            ["action"] = "open",
+            ["file_path"] = path,
+            ["read_only"] = readOnly,
+            ["timeout_seconds"] = 15
+        }, TimeSpan.FromSeconds(20));
+        Assert.True(stopwatch.Elapsed < TimeSpan.FromSeconds(20));
+        using var result = ParseJsonResult(reply, "file open");
+        var root = result.RootElement;
+        var sessionId = root.TryGetProperty("workbook_session_id", out var session) ? session.GetString() : null;
+        if (!string.IsNullOrEmpty(sessionId))
+            TrackSession(sessionId);
+        Assert.False(root.GetProperty("success").GetBoolean());
+        var message = root.GetProperty("errorMessage").GetString();
+        Assert.Contains("IRM/AIP-protected workbook", message, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("show=true", message, StringComparison.OrdinalIgnoreCase);
+        Assert.True(string.IsNullOrEmpty(sessionId));
+        using var list = ParseJsonResult(await CallToolAsync("file_read", new() { ["action"] = "list" }), "file list");
+        Assert.True(list.RootElement.GetProperty("success").GetBoolean());
+        Assert.Empty(list.RootElement.GetProperty("sessions").EnumerateArray());
+    }
 }

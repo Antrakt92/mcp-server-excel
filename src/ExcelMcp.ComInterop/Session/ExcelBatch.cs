@@ -662,6 +662,21 @@ internal sealed partial class ExcelBatch : IExcelBatch, IExcelBatchTeardownState
                 }
                 else
                 {
+                    // Stay inside the startup timeout, but reject known interactive-only
+                    // files before launching Excel or opening the first file of a batch.
+                    if (!_showExcel && !_createNewFile)
+                    {
+                        foreach (var location in _allWorkbookPaths)
+                        {
+                            _shutdownCts.Token.ThrowIfCancellationRequested();
+                            if (!WorkbookLocation.IsRemote(location) && FileAccessValidator.IsIrmProtected(location))
+                                throw new InvalidOperationException(
+                                    "An IRM/AIP-protected workbook requires interactive Excel authentication. " +
+                                    "Open it with show=true (CLI: --show). Excel determines editing permissions after sign-in.");
+                        }
+                        _shutdownCts.Token.ThrowIfCancellationRequested();
+                    }
+
                     // Create Excel and workbook ON THIS STA THREAD
                     Type? excelType = Type.GetTypeFromProgID("Excel.Application");
                     if (excelType == null)

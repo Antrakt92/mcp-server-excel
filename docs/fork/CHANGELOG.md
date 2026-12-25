@@ -57,6 +57,7 @@ retains the original project's version numbers and contributor credits.
 ### Keep edits within the selected cells and files
 
 - Single-cell find and replace stay within the requested address. For a fill or series, include the source and at least one destination. A selection containing only the source is rejected before writing.
+- Hidden opens of recognized local IRM/AIP workbooks again stop before launching Excel and explain how to open the file interactively. Excel still determines permissions.
 - Range writes reject embedded NUL characters and overlong entries before writing any cells in the grid. See [text limits and partial replacements](../reference/range.md#bulk-text-and-formulas).
 - Copying or moving a sheet into a CSV or text file now stops before either workbook changes. Save templates as workbooks before transferring sheets. A source with a VBA project needs a supported macro-enabled target (XLSM, XLSB or XLS), even if the selected sheet has no code. Excel can silently skip a transfer. The service now checks the worksheet counts before saving and reports unconfirmed transfers for inspection.
 

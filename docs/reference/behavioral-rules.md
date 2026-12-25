@@ -98,7 +98,10 @@ expiry, inspect the workbook if the previous outcome is still in doubt.
 Use MCP `file_read` with action `test` (CLI: `excelcli session test`) when access
 or protection is uncertain.
 Ordinary files are briefly opened read-only for this check. IRM/AIP workbooks
-require interactive Excel authentication; do not work around protection.
+require interactive Excel authentication. Open a protected local workbook with
+`show=true` (CLI `--show`). Hidden opens stop when the local IRM metadata is
+recognized, even for read-only access. Excel determines permissions after
+sign-in. Remote locations still go to Excel without a local file check.
 
 ## Opening notices and blocked content
 

@@ -4,7 +4,7 @@ using System.Text;
 namespace Sbroenne.ExcelMcp.ComInterop;
 
 /// <summary>
-/// Reads IRM/AIP protection metadata for the explicit file test action.
+/// Reads IRM/AIP protection metadata for file tests and hidden workbook opens.
 /// </summary>
 public static class FileAccessValidator
 {
