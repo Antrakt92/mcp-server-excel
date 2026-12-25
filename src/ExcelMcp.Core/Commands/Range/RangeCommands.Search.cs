@@ -187,6 +187,11 @@ public partial class RangeCommands
     {
         ArgumentException.ThrowIfNullOrEmpty(findValue);
         ArgumentNullException.ThrowIfNull(replaceValue);
+        ArgumentNullException.ThrowIfNull(replaceOptions);
+        if (!replaceOptions.SearchValues || !replaceOptions.SearchFormulas || replaceOptions.SearchComments)
+            throw new ArgumentException(
+                "Replace edits cell contents including formulas. Search scopes are only configurable for find. " +
+                "Use matchCase, matchEntireCell and replaceAll for replace.", nameof(replaceOptions));
         ValidateSearchPattern(findValue);
         RangeHelpers.ValidateCellInput(replaceValue, mayBeFormula: replaceOptions.MatchEntireCell);
         string? firstLiteral = !replaceOptions.ReplaceAll && !replaceOptions.MatchEntireCell

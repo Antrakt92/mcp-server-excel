@@ -1673,6 +1673,7 @@ public class ServiceRegistryGenerator : IIncrementalGenerator
         sb.AppendLine("    /// </summary>");
         sb.AppendLine("    internal static readonly System.Text.Json.JsonSerializerOptions DispatchJsonOptions = new()");
         sb.AppendLine("    {");
+        sb.AppendLine("        AllowDuplicateProperties = false,");
         sb.AppendLine("        PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.CamelCase,");
         sb.AppendLine("        DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull,");
         sb.AppendLine("        Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter() }");
