@@ -38,14 +38,35 @@ const status = document.getElementById("copy-status");
 if (copy && navigator.clipboard?.writeText) {
   copy.hidden = false;
   copy.addEventListener("click", async () => {
+    const text = prompt.textContent.trim();
     try {
-      await navigator.clipboard.writeText(prompt.textContent.trim());
+      await navigator.clipboard.writeText(text);
+      if (text !== prompt.textContent.trim()) return;
       status.textContent = "Copied.";
       window.dispatchEvent(new Event("prompt-copied"));
     } catch {
+      if (text !== prompt.textContent.trim()) return;
       status.textContent = "Select the prompt to copy it.";
     }
   });
+}
+
+const questions = document.getElementById("sample-questions");
+if (questions) {
+  const response = document.getElementById("expected-answer");
+  const buttons = questions.querySelectorAll("button");
+  const request = document.getElementById("sample-request");
+  questions.hidden = false;
+  for (const button of buttons) {
+    button.addEventListener("click", () => {
+      for (const choice of buttons) {
+        choice.setAttribute("aria-pressed", String(choice === button));
+      }
+      request.textContent = button.dataset.request;
+      response.textContent = button.dataset.answer;
+      status.textContent = "";
+    });
+  }
 }
 
 const demo = document.getElementById("audit-demo");

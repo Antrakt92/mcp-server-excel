@@ -3,3 +3,9 @@ contact_links:
   - name: Report a security vulnerability privately
     url: https://github.com/Antrakt92/mcp-server-excel/security/advisories/new
     about: Do not disclose vulnerabilities or confidential data in public issues.
+  - name: Install Excel MCP and try a sample workbook
+    url: https://excelmcp-antrakt.vercel.app/quickstart/
+    about: Choose a package, check the connection and verify your first read-only result.
+  - name: Recover after an interrupted edit
+    url: https://github.com/Antrakt92/mcp-server-excel/blob/main/docs/fork/RECOVERY.md
+    about: Check the original operation and workbook before retrying a write.

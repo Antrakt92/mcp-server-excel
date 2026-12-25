@@ -1,5 +1,17 @@
 # Fork overview
 
+This Windows fork connects MCP clients and scripts to desktop Excel. Start with
+the [sample audit](https://excelmcp-antrakt.vercel.app/quickstart/#first-audit),
+[browse the command catalogue](../../FEATURES.md), or check the [fork changelog](CHANGELOG.md).
+
+[Version 5.19.0](CHANGELOG.md#5190--2026-12-25) builds on upstream 2.6.13.
+It adds controller identity to session lists and discovery, checks for lossy
+numeric inputs and improves worksheet transfer checks. See
+[recovery after a disconnect](RECOVERY.md#when-an-mcp-connection-closes)
+before resuming an interrupted edit.
+
+## Earlier release lines
+
 ExcelMCP — Antrakt Fork is maintained at [Antrakt92/mcp-server-excel](https://github.com/Antrakt92/mcp-server-excel). The 3.0.0 release line starts from upstream [v2.6.0](https://github.com/sbroenne/mcp-server-excel/tree/v2.6.0). Fork 2.5.4 was based on upstream 2.5.3. The major version reflects incompatible CLI JSON output and removed options inherited in this upgrade; see [migration](../../README.md#migrate-from-fork-254).
 
 Fork 3.0.1 integrates upstream 2.6.1 and the subsequent chart-label maintenance fix (`efd33740`) while preserving fork lifecycle and workbook fixes. It is a patch release for fixes, dependency updates and guidance; it introduces no new public capability or migration. Published 3.0.0 packages and their verification receipts identify their original 2.6.0 source base.

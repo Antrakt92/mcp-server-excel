@@ -3,9 +3,11 @@
         xmlns:video="http://www.google.com/schemas/sitemap-video/1.1">
   <url>
     <loc>https://excelmcp-antrakt.vercel.app/</loc>
+    <lastmod>2026-12-25</lastmod>
   </url>
   <url>
     <loc>https://excelmcp-antrakt.vercel.app/demo/</loc>
+    <lastmod>2026-12-25</lastmod>
     <video:video>
       <video:thumbnail_loc>https://excelmcp-antrakt.vercel.app/demo-poster.png</video:thumbnail_loc>
       <video:title>Excel workbook audit with Excel MCP</video:title>
@@ -17,5 +19,6 @@
   </url>
   <url>
     <loc>https://excelmcp-antrakt.vercel.app/quickstart/</loc>
+    <lastmod>2026-12-25</lastmod>
   </url>
 </urlset>

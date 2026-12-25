@@ -1,18 +1,31 @@
 # Privacy Policy
 
-**Last Updated:** October 29, 2026
+Updated December 25, 2026
 
 ## Overview
 
 This policy describes the [Antrakt ExcelMCP fork](https://github.com/Antrakt92/mcp-server-excel),
 which lets agents use installed desktop Excel through MCP or the CLI. See
-[FORK-NOTICE.md](FORK-NOTICE.md) for upstream attribution and distribution scope.
+[FORK-NOTICE.md](https://github.com/Antrakt92/mcp-server-excel/blob/main/FORK-NOTICE.md) for upstream attribution and distribution scope.
 
 The fork's portable release builder does not embed an Application Insights
 connection string, so those packages default to telemetry **off**. You can also
 set `EXCELMCP_TELEMETRY_MODE=off` explicitly. The optional inherited telemetry
 implementation is described below; packages from other distribution channels
 must be checked against their own build configuration and policy.
+
+## Project website
+
+The [project website](https://excelmcp-antrakt.vercel.app/) asks before loading
+Google Analytics. You can use the guides, sample and video with analytics off.
+Choose **Analytics preferences** in the footer to change your decision. The site
+stores that choice in your browser for up to 180 days when storage is available.
+
+If you opt in, Google Analytics uses cookies. The site records page views,
+release link clicks, video playback and prompt copy events. The copy event
+contains no prompt text. A release click does not establish that someone
+installed the tool. See [how Google uses data](https://policies.google.com/technologies/partner-sites).
+Website preferences and the telemetry setting in the Windows packages are independent.
 
 ## Data Collection Summary
 
@@ -106,7 +119,7 @@ telemetry above to a loopback OpenTelemetry receiver on your own machine. It
 overrides the embedded Azure destination and does not create an Azure telemetry
 client. It does not enable framework logs, raw exception details, or additional
 workbook data collection. Access to the local dashboard and any data it retains
-is your responsibility. See [local telemetry setup](docs/DEVELOPMENT.md#local-development-with-telemetry).
+is your responsibility. See [local telemetry setup](https://github.com/Antrakt92/mcp-server-excel/blob/main/docs/DEVELOPMENT.md#local-development-with-telemetry).
 
 Disabled reporting does not create the ID or a migration link. In local mode,
 the link goes only to the local receiver and

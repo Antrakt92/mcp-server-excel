@@ -1,28 +1,34 @@
 # Security Policy
 
-This policy covers the independently maintained
-[Antrakt ExcelMCP fork](https://github.com/Antrakt92/mcp-server-excel).
-Upstream ExcelMcp is maintained separately by
-[Stefan Broenner and contributors](https://github.com/sbroenne/mcp-server-excel).
+[**Report a vulnerability privately**](https://github.com/Antrakt92/mcp-server-excel/security/advisories/new) · [Ordinary bugs](https://github.com/Antrakt92/mcp-server-excel/issues/new/choose) · [Privacy](PRIVACY.md)
+
+This policy covers the [Antrakt Excel MCP fork](https://github.com/Antrakt92/mcp-server-excel) for Windows.
+[Stefan Broenner and contributors](https://github.com/sbroenne/mcp-server-excel)
+maintain the original distribution separately.
 
 ## Supported releases and reporting
 
-**[Report a suspected vulnerability privately on GitHub](https://github.com/Antrakt92/mcp-server-excel/security/advisories/new).**
-Sign in to GitHub to open the form. Use the private advisory discussion for
-follow-up and disclosure coordination. Keep report details and diagnostic
-attachments out of public issues and pull requests. If the form is unavailable,
-ask for a private reporting channel without including details of the issue.
+| Distribution | Support |
+| --- | --- |
+| [Latest stable fork release](https://github.com/Antrakt92/mcp-server-excel/releases/latest) | Current line for fixes to the MCP server, bundle and CLI |
+| Previous fork releases | Retained for rollback and reproducibility |
+| Upstream packages | Contact the upstream project through its own reporting channel |
 
-Security fixes are delivered through the [latest stable fork release](https://github.com/Antrakt92/mcp-server-excel/releases/latest).
-Older packages are available for rollback and reproducibility. Security fixes
-are developed on the current line. The portable fork packages and upstream
-distributions are maintained separately.
-
-Include the distribution, affected version, entry point, synthetic reproduction,
-expected boundary, observed impact and sanitized diagnostics. Exclude credentials,
-connection strings, customer workbooks and personal data. For installation, Excel
-or CLI bugs without a security impact, use the [ordinary issue templates](https://github.com/Antrakt92/mcp-server-excel/issues/new/choose).
+Sign in to GitHub and use the [private reporting form](https://github.com/Antrakt92/mcp-server-excel/security/advisories/new).
+Use that discussion for follow-up and disclosure coordination. If the form is
+unavailable, ask for a private channel without disclosing details publicly.
 There is no promised response or remediation deadline.
+
+**Include** the affected fork version, package, client, starting workbook state,
+expected boundary, observed impact and a minimal example with synthetic data.
+**Exclude** credentials, connection strings, customer workbooks, personal data and
+unredacted logs. Keep details and attachments out of public issues and pull requests.
+
+## Before opening your first workbook
+
+1. Verify the [unsigned download](https://github.com/Antrakt92/mcp-server-excel/blob/main/docs/fork/RECOVERY.md) against the checksum for the exact release and filename.
+2. Start with a [synthetic sample in read-only mode](https://excelmcp-antrakt.vercel.app/quickstart/#first-audit). Check which client receives the tool results.
+3. For edits, confirm the target and use a writable session. Keep macros disabled unless you trust the code and intend to run it. After a lost reply, [inspect the operation](https://github.com/Antrakt92/mcp-server-excel/blob/main/docs/fork/RECOVERY.md#when-an-mcp-connection-closes) before retrying.
 
 ## System and trust boundaries
 
@@ -75,25 +81,23 @@ Telemetry is a separate data flow described in [PRIVACY.md](PRIVACY.md).
   guarantee a total memory, execution-time or resource bound for every inherited
   Excel operation. Diagnostic output is not a complete durable security audit log.
 
-See [agent workflows](docs/fork/AGENT-WORKFLOWS.md),
-[recovery](docs/fork/RECOVERY.md) and
+See [agent workflows](https://github.com/Antrakt92/mcp-server-excel/blob/main/docs/fork/AGENT-WORKFLOWS.md),
+[recovery](https://github.com/Antrakt92/mcp-server-excel/blob/main/docs/fork/RECOVERY.md) and
 [workbook opening notices](docs/reference/behavioral-rules.md#opening-notices-and-blocked-content)
 for the implemented workflows and their limits.
 
 ## Validation and repository safeguards
 
-The repository contains compiler/analyzer checks, dependency review, Dependabot
-configuration and CodeQL workflows. Configuration files describe intended checks;
-they do not prove that a particular run succeeded, that repository protection is
-active, or that there are no vulnerabilities. Fork publication uses the local
-portable build and verification workflow; inherited hosted Actions publication
-routes are disabled.
+The repository contains compiler checks, dependency review, Dependabot and CodeQL workflows.
+Check the results for the specific revision. The fork uses a local Windows build and acceptance checks.
+Stable GitHub releases trigger a separate [MCP Registry workflow](https://github.com/Antrakt92/mcp-server-excel/blob/main/.github/workflows/publish-fork-mcp-registry.yml)
+that checks the bundle URL and SHA-256. Inherited upstream publication workflows stay disabled.
 
 Required checks and branch protection are repository settings that must be
 verified separately. Passing compilation or static analysis does not establish
 native Excel correctness, complete COM cleanup, workbook integrity or runtime
 acceptance. Release receipts bind actual package checks to source and executable
-hashes; see [the release verification route](docs/fork/OVERVIEW.md#distribution).
+hashes; see [the release verification route](https://github.com/Antrakt92/mcp-server-excel/blob/main/docs/fork/OVERVIEW.md#distribution).
 
 Report reproducible defects in these boundaries with their actual caller,
 workbook state and impact. Do not include private workbook data in public

@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Excel Workbook Audit Demo | Excel MCP for Windows</title>
   <meta name="description" content="A 35-second Excel MCP demo showing a refused write in read-only mode, a guarded VBA edit, and a comparison of the saved XLSM files.">
-  <meta name="theme-color" content="#101b22">
+  <meta name="theme-color" content="#071b21">
   <meta name="color-scheme" content="dark">
   <meta name="robots" content="max-image-preview:large">
   <link rel="canonical" href="https://excelmcp-antrakt.vercel.app/demo/">
@@ -53,24 +53,15 @@
       <nav aria-label="Main navigation">
         <a href="#content" aria-current="page">Demo</a>
         <a href="/quickstart/">Install</a>
-        <a href="/#agents">For agents</a>
+        <a href="/#agents">Samples</a>
         <a href="https://github.com/Antrakt92/mcp-server-excel"><span>GitHub <span aria-hidden="true">↗</span></span></a>
       </nav>
     </div>
   </header>
-  <aside id="analytics-preferences" class="frame analytics-panel" aria-labelledby="analytics-heading" hidden>
-    <h2 id="analytics-heading" tabindex="-1">Optional website analytics</h2>
-    <p>Google Analytics uses cookies to count visits, video plays, release clicks and prompt copies. Your choice stays in this browser for up to 180 days.</p>
-    <p id="analytics-status" role="status"></p>
-    <p><a href="https://policies.google.com/technologies/partner-sites">How Google uses data</a>. Change your choice in the footer.</p>
-    <div class="analytics-actions">
-      <button id="allow-analytics" type="button">Allow analytics</button>
-      <button id="decline-analytics" type="button">Decline analytics</button>
-    </div>
-  </aside>
   <main id="content" tabindex="-1">
     <div class="frame watch">
-      <h1 id="headline">Excel workbook audit with Excel MCP</h1>
+      <p class="eyebrow">Excel MCP · Demo</p>
+      <h1 id="headline">Audit a workbook and verify a VBA edit</h1>
       <p class="watch-intro">35 seconds · Desktop Excel · Recorded with Excel MCP 5.13.0</p>
       <div class="watch-layout">
         <figure id="demo" class="demo watch-demo" aria-labelledby="headline">
@@ -80,7 +71,7 @@
             <a href="/audit-demo.mp4">Download the demonstration video</a>
           </video>
           <figcaption class="demo-caption">
-            <p>An Excel example and a visual walkthrough of a verified audit on a synthetic workbook.</p>
+            <p>Follow a read-only check, a VBA edit and a comparison of the saved files.</p>
             <div class="link-row">
               <button class="caption-toggle" type="button" aria-controls="audit-demo" aria-pressed="false" hidden>Captions</button>
               <a href="#demo-transcript">Transcript</a>
@@ -90,13 +81,25 @@
           </figcaption>
         </figure>
         <section class="watch-next" aria-labelledby="try-heading">
-          <h2 id="try-heading">Try it on a test workbook</h2>
-          <p>Install Excel MCP, then run your first audit in a read-only session.</p>
+          <h2 id="try-heading">Try a read-only audit</h2>
+          <p>Download the sample sales workbook. Ask for the top region and check the answer against the three rows.</p>
           <a class="primary" href="/quickstart/">Follow the quick start</a>
           <a href="#demo-transcript">Read what was verified</a>
+          <a href="/#agents">Preview the sales example</a>
         </section>
       </div>
     </div>
+    <aside id="analytics-preferences" class="frame analytics-panel" aria-labelledby="analytics-heading" hidden>
+      <h2 id="analytics-heading" tabindex="-1">Optional website analytics</h2>
+      <p>Allow cookies to count visits, video plays, release clicks and prompt copies? We remember your choice for up to 180 days.</p>
+      <p id="analytics-status" role="status"></p>
+      <p><a href="https://policies.google.com/technologies/partner-sites">How Google uses data</a> · <a href="https://github.com/Antrakt92/mcp-server-excel/blob/main/PRIVACY.md#project-website">Site privacy</a></p>
+      <div class="analytics-actions">
+        <button id="allow-analytics" type="button">Allow analytics</button>
+        <button id="decline-analytics" type="button">Decline analytics</button>
+      </div>
+    </aside>
+
     <section class="frame section" id="demo-transcript" aria-labelledby="workflow-heading">
       <h2 id="workflow-heading">What the demo verifies</h2>
       <ol class="cards workflow" role="list">
@@ -110,7 +113,10 @@
     <p>Independent MIT-licensed fork of <a href="https://github.com/sbroenne/mcp-server-excel">Stefan Broenner’s ExcelMcp</a>.</p>
     <nav aria-label="Project links">
       <a href="https://github.com/Antrakt92/mcp-server-excel/blob/main/docs/fork/CHANGELOG.md">Changelog</a>
-      <a href="https://github.com/Antrakt92/mcp-server-excel/issues">Report an issue</a>
+      <a href="https://github.com/Antrakt92/mcp-server-excel/blob/main/CONTRIBUTING.md">Contribute</a>
+      <a href="https://github.com/Antrakt92/mcp-server-excel/blob/main/SECURITY.md">Security</a>
+      <a href="https://github.com/Antrakt92/mcp-server-excel/blob/main/PRIVACY.md">Privacy</a>
+      <a href="https://github.com/Antrakt92/mcp-server-excel/issues/new/choose">Report an issue</a>
       <button id="open-analytics-preferences" class="footer-button" type="button" aria-controls="analytics-preferences" aria-expanded="false" hidden>Analytics preferences</button>
     </nav>
   </footer>
