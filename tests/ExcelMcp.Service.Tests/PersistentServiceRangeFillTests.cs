@@ -47,6 +47,62 @@ public sealed class PersistentServiceRangeFillTests(
         Assert.Equal("keep", read.Values[2][0]);
     }
 
+    [Theory]
+    [InlineData("columns", "A1", "reject-nonempty")]
+    [InlineData("columns", "A1:B1", "allow")]
+    [InlineData("rows", "A1", "allow")]
+    [InlineData("rows", "A1:A2", "reject-nonempty")]
+    public async Task Series_RejectsSeedOnlyRangeBeforeExcelCanExtendIt(string orientation,
+        string rangeAddress, string overwritePolicy)
+    {
+        var batch = _fixture.BatchToken;
+        var sheetName = _fixture.CreateTestSheet(batch);
+        Assert.True(_commands.SetValues(batch, sheetName, "A1:B2", [[1, 1], [1, "keep"]]).Success);
+        Assert.True(_commands.SetFormulas(batch, sheetName, "C1", [["=42"]]).Success);
+        Assert.True(_commands.SetFormulas(batch, sheetName, "A3", [["=43"]]).Success);
+
+        var failure = await _fixture.SendForFailureAsync("rangeedit.create-series", new
+        {
+            sheetName,
+            rangeAddress,
+            orientation,
+            stopValue = 4,
+            overwritePolicy
+        });
+        Assert.Equal("InvalidInput", failure.ErrorCategory);
+        var read = _commands.GetFormulas(batch, sheetName, "A1:C3");
+        Assert.True(read.Success, read.ErrorMessage);
+        Assert.Equal([1, 1, 42], read.Values[0]);
+        Assert.Equal([1, "keep", null], read.Values[1]);
+        Assert.Equal("=42", read.Formulas[0][2]);
+        Assert.Equal("=43", read.Formulas[2][0]);
+    }
+
+    [Theory]
+    [InlineData("left", "B2")]
+    [InlineData("right", "B2:B3")]
+    [InlineData("down", "B2:C2")]
+    [InlineData("up", "B2")]
+    public async Task Fill_RejectsMissingSourceEdgeInsteadOfReadingOutside(string direction, string rangeAddress)
+    {
+        var batch = _fixture.BatchToken;
+        var sheetName = _fixture.CreateTestSheet(batch);
+        Assert.True(_commands.SetValues(batch, sheetName, "A1:C3",
+            [[1, 2, 3], [4, "keep", 6], [7, 8, 9]]).Success);
+        var failure = await _fixture.SendForFailureAsync("rangeedit.fill", new
+        {
+            sheetName,
+            rangeAddress,
+            direction
+        });
+        Assert.Equal("InvalidInput", failure.ErrorCategory);
+        var read = _commands.GetValues(batch, sheetName, "A1:C3");
+        Assert.True(read.Success, read.ErrorMessage);
+        Assert.Equal([1, 2, 3], read.Values[0]);
+        Assert.Equal([4, "keep", 6], read.Values[1]);
+        Assert.Equal([7, 8, 9], read.Values[2]);
+    }
+
     [Fact]
     public void CreateSeries_UsesNativeLinearSteps()
     {
@@ -267,25 +323,21 @@ public sealed class PersistentServiceRangeFillTests(
     }
 
     [Theory]
-    [InlineData("rangeedit.fill", "A1,A3")]
-    [InlineData("rangeedit.create-series", "A1,A3")]
+    [InlineData("rangeedit.fill", "A1:A2,A4:A5")]
+    [InlineData("rangeedit.create-series", "A1:A2,A4:A5")]
     public async Task FillOperations_RejectDisjointRangesEvenWithAllow(string command, string rangeAddress)
     {
         var sheetName = _fixture.CreateTestSheet(_fixture.BatchToken);
         Assert.True(_commands.SetValues(_fixture.BatchToken, sheetName, "A1", [[1]]).Success);
-        var failure = await _fixture.SendForFailureAsync(command, new
-        {
-            sheetName,
-            rangeAddress,
-            direction = "down",
-            orientation = "columns",
-            overwritePolicy = "allow"
-        });
+        object args = command == "rangeedit.fill"
+            ? new { sheetName, rangeAddress, direction = "down", overwritePolicy = "allow" }
+            : new { sheetName, rangeAddress, orientation = "columns", overwritePolicy = "allow" };
+        var failure = await _fixture.SendForFailureAsync(command, args);
         Assert.Equal("InvalidInput", failure.ErrorCategory);
-        var unchanged = _commands.GetValues(_fixture.BatchToken, sheetName, "A1:A3");
+        Assert.Contains("single rectangular range", failure.ErrorMessage, StringComparison.Ordinal);
+        var unchanged = _commands.GetValues(_fixture.BatchToken, sheetName, "A1:A5");
         Assert.True(unchanged.Success);
         Assert.Equal(1d, Convert.ToDouble(unchanged.Values[0][0], CultureInfo.InvariantCulture));
-        Assert.Null(unchanged.Values[1][0]);
-        Assert.Null(unchanged.Values[2][0]);
+        Assert.All(unchanged.Values.Skip(1), row => Assert.Null(row[0]));
     }
 }

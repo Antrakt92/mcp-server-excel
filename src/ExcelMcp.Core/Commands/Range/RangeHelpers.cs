@@ -578,18 +578,68 @@ public static class RangeHelpers
         {
             throw new ArgumentException("Excel cell values must use finite numbers.", nameof(value));
         }
-        if (!literalText || cellValue is not string { Length: > 0 } text)
+        if (cellValue is not string { Length: > 0 } text)
             return cellValue;
+        if (!literalText)
+        {
+            ValidateCellInput(text);
+            return text;
+        }
 
         ValidateLiteralCellText(text);
         return "'" + text;
+    }
+
+    // Build the one-based SAFEARRAY before accessing Excel. A late invalid cell
+    // must not toggle calculation or leave part of the target changed.
+    internal static object[,] PrepareCellMatrix<T>(List<List<T>> input, string parameterName,
+        bool literalText, out int formulaCount)
+    {
+        int rows = input.Count;
+        int columns = rows > 0 ? input[0].Count : 0;
+        if (rows is 0 or > ExcelMaxRows || columns is 0 or > ExcelMaxColumns ||
+            (long)rows * columns > Array.MaxLength)
+            throw new ArgumentException("Expected a nonempty matrix within Excel's worksheet limits.", parameterName);
+        for (int row = 1; row < rows; row++)
+        {
+            if (input[row].Count != columns)
+                throw new ArgumentException(
+                    $"Array row {row + 1} column count ({input[row].Count}) doesn't match the required range column count ({columns}) " +
+                    $"based on the first row. Provide {columns} columns per row.", parameterName);
+        }
+
+        var cells = (object[,])Array.CreateInstance(typeof(object), [rows, columns], [1, 1]);
+        formulaCount = 0;
+        for (int row = 0; row < rows; row++)
+        {
+            for (int column = 0; column < columns; column++)
+            {
+                object value = ConvertToCellValue(input[row][column], literalText);
+                if (value is string text && text.StartsWith('='))
+                    formulaCount++;
+                cells[row + 1, column + 1] = value;
+            }
+        }
+        return cells;
+    }
+
+    internal const int FormulaTextLimit = 8192;
+    internal const int CellTextLimit = 32767;
+
+    internal static void ValidateCellInput(string text, bool mayBeFormula = true)
+    {
+        // Excel may report success after truncating an overlong string or stopping at NUL.
+        if (text.Length > CellTextLimit || text.Contains('\0'))
+            throw new ArgumentException("Cell text supports up to 32,767 UTF-16 code units and cannot contain NUL.");
+        if (mayBeFormula && text.StartsWith('=') && text.Length > FormulaTextLimit)
+            throw new ArgumentException("Excel formulas support up to 8,192 UTF-16 code units.");
     }
 
     internal static void ValidateLiteralCellText(string text)
     {
         // Excel reserves one character for the entry apostrophe. At 32,768 input
         // characters it can store the prefix instead of consuming it.
-        if (text.Length > 32766 || text.Contains('\0'))
+        if (text.Length >= CellTextLimit || text.Contains('\0'))
             throw new ArgumentException("Literal cell text supports up to 32,766 UTF-16 code units and cannot contain NUL.");
     }
 

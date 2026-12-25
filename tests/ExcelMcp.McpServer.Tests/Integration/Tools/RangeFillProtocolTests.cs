@@ -129,6 +129,8 @@ public sealed class RangeFillProtocolTests(RecordingProgramTransportFixture fixt
         var edit = Assert.Single(tools, tool => tool.Name == "range_edit");
         Assert.Contains("exactly one direction", edit.Description, StringComparison.Ordinal);
         Assert.Contains("requires allow", edit.Description, StringComparison.Ordinal);
+        Assert.Contains("destination beyond the source edge", edit.Description, StringComparison.Ordinal);
+        Assert.Contains("single-cell or first-only", edit.Description, StringComparison.Ordinal);
         var properties = edit.JsonSchema.GetProperty("properties");
         Assert.True(properties.TryGetProperty("direction", out _));
         Assert.True(properties.TryGetProperty("source_range", out _));

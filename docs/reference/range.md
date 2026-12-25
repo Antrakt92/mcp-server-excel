@@ -14,7 +14,10 @@ fields made entirely of spaces. Empty fields remain blank.
 Nonempty strings keep their leading zeros, apostrophes, and any initial
 `=`. Numbers and Booleans keep their types. Empty strings and null write
 blank cells. Literal text supports up to 32,766 UTF-16 code units and cannot
-contain NUL. Use `set-formulas` for formulas.
+contain NUL. For ordinary writes the limits are 32,767 UTF-16 code units for
+text and 8,192 for a formula starting with `=`. Check long entries before
+submitting a grid. A single overlong entry or NUL stops the entire grid
+before Excel writes it. Use `set-formulas` for formulas.
 
 When sourcing a CSV file, quote fields whose surrounding spaces matter.
 Use JSON for unambiguous strings and typed numbers or Booleans.
@@ -246,7 +249,27 @@ Preflight uses a short-lived, unsaved calculation workbook containing the
 requested data, not a saved recovery copy. Native failures do not promise
 rollback or bypass protection.
 
+## Find and replace in a single cell
+
+To change every occurrence of `cat` in A1, select A1 and set
+`replaceAll` to true. To change only the first occurrence, use false.
+For partial matches in a single cell or a first-only replacement, use
+literal text in a string or formula. Escape a literal `*` or `?` with
+`~`. For a numeric cell or a wildcard pattern, use `matchEntireCell`
+and supply the full replacement. Partial text replacements use Excel's
+literal entry prefix, leaving 32,766 UTF-16 code units for the result.
+
+Excel accepts up to 255 UTF-16 code units in a search pattern and
+in the replacement text for a multi-cell Replace All. Long cells can
+cause Excel to stop midway through a replacement. The server checks
+for expansion before writing. If a wildcard could overflow a long cell,
+narrow the range or use `matchEntireCell` with the full replacement.
+
 ## Native fill and series
+
+Include both the source and at least one destination. For example, to
+extend A1 down to A5, select A1:A5. Selecting only A1 for a fill or a
+series is rejected before Excel can use a neighboring cell.
 
 Copying a source edge and extending a pattern are different tasks. Pattern
 extension includes the source and grows in one direction on the same sheet.

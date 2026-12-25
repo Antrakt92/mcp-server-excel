@@ -13,6 +13,32 @@ public sealed partial class PersistentServiceRangeValuesTests
 {
     // === VALUE OPERATIONS TESTS ===
 
+    [Theory]
+    [InlineData(false, "nul")]
+    [InlineData(true, "nul")]
+    [InlineData(false, "text")]
+    [InlineData(true, "text")]
+    [InlineData(false, "formula")]
+    [InlineData(true, "formula")]
+    public async Task SetMatrix_RejectsTruncationBeforeWritingAnyCell(bool formulas, string input)
+    {
+        var sheetName = _fixture.CreateTestSheet(_fixture.BatchToken);
+        var invalid = input switch
+        {
+            "nul" => "=1+2\0+8",
+            "text" => new string('x', 32768),
+            _ => "=1+" + new string(' ', 8189) + "1"
+        };
+        var matrix = new[] { new[] { "First", invalid } };
+        var result = formulas
+            ? await _fixture.SendForFailureAsync("range.set-formulas", new { sheetName, rangeAddress = "A1:B1", formulas = matrix })
+            : await _fixture.SendForFailureAsync("range.set-values", new { sheetName, rangeAddress = "A1:B1", values = matrix });
+
+        Assert.Equal("InvalidInput", result.ErrorCategory);
+        Assert.All(RequireSuccess(_commands.GetValues(_fixture.BatchToken, sheetName, "A1:B1")).Values[0],
+            value => Assert.Null(value));
+    }
+
     [Fact]
     public void SetValues_LiteralTextPreservesValuesAndFormats()
     {

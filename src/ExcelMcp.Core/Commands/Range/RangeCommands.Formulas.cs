@@ -140,6 +140,7 @@ public partial class RangeCommands
         // Resolve cells from inline parameter or file; constants become invariant text Excel's Formula property parses
         var resolvedFormulas = ParameterTransforms.ResolveFormulaCellsOrFile(formulas, formulasFile);
 
+        object[,] arrayFormulas = RangeHelpers.PrepareCellMatrix(resolvedFormulas, nameof(formulas), literalText: false, out _);
         var result = new OperationResult { FilePath = batch.WorkbookPath, Action = "set-formulas" };
 
         return batch.Execute((ctx, ct) =>
@@ -160,6 +161,7 @@ public partial class RangeCommands
                 ValidateMergedCellsForWrite(range, rangeAddress, ct);
                 ValidateContentWriteDimensions(range, resolvedFormulas, nameof(formulas), "Formula");
                 EnsureDestinationWritable(ctx, range, overwritePolicy, ct);
+                ct.ThrowIfCancellationRequested();
 
                 // Calculation suppressed here (not in ExcelWriteGuard) because Data Model ops need it enabled
                 originalCalculation = (int)ctx.App.Calculation;
@@ -169,42 +171,20 @@ public partial class RangeCommands
                     calculationChanged = true;
                 }
 
-                // Convert List<List<string>> to 2D array
-                // Excel COM requires 1-based arrays for multi-cell ranges
-                int rows = resolvedFormulas.Count;
-                int cols = resolvedFormulas.Count > 0 ? resolvedFormulas[0].Count : 0;
-
-                if (rows > 0 && cols > 0)
+                // Choose before writing. Retrying a failed write through the legacy API is unsafe.
+                if (ctx.Capabilities.SupportsFormula2)
                 {
-                    // Create 1-based array for Excel COM compatibility
-                    object[,] arrayFormulas = (object[,])Array.CreateInstance(typeof(object), [rows, cols], [1, 1]);
-
-                    for (int r = 1; r <= rows; r++)
-                    {
-                        for (int c = 1; c <= cols; c++)
-                        {
-                            // Convert JsonElement to proper C# type for COM interop
-                            // MCP framework deserializes JSON to JsonElement, not primitives
-                            arrayFormulas[r, c] = RangeHelpers.ConvertToCellValue(resolvedFormulas[r - 1][c - 1]);
-                        }
-                    }
-
-                    // Select before writing: a write failure can mean invalid input or protection,
-                    // not missing API support, and must never trigger a legacy retry.
-                    if (ctx.Capabilities.SupportsFormula2)
-                    {
-                        if (referenceStyle == FormulaReferenceStyle.R1C1)
-                            range.Formula2R1C1 = arrayFormulas;
-                        else
-                            range.Formula2 = arrayFormulas;
-                    }
+                    if (referenceStyle == FormulaReferenceStyle.R1C1)
+                        range.Formula2R1C1 = arrayFormulas;
                     else
-                    {
-                        if (referenceStyle == FormulaReferenceStyle.R1C1)
-                            range.FormulaR1C1 = arrayFormulas;
-                        else
-                            range.Formula = arrayFormulas;
-                    }
+                        range.Formula2 = arrayFormulas;
+                }
+                else
+                {
+                    if (referenceStyle == FormulaReferenceStyle.R1C1)
+                        range.FormulaR1C1 = arrayFormulas;
+                    else
+                        range.Formula = arrayFormulas;
                 }
 
                 result.Success = true;

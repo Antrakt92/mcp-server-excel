@@ -127,7 +127,7 @@ public partial class RangeCommands
         if (state.Formula is not null)
         {
             if (state.Value.ValueKind != JsonValueKind.Undefined || !state.Formula.StartsWith('=')
-                || state.Formula.Length is < 2 or > 8192 || state.Formula.Contains('\0'))
+                || state.Formula.Length is < 2 or > RangeHelpers.FormulaTextLimit || state.Formula.Contains('\0'))
                 throw new ArgumentException("Specify one valid A1 formula or a value for each state.");
             return new(true, state.Formula);
         }
@@ -138,7 +138,7 @@ public partial class RangeCommands
             JsonValueKind.True => new(false, true),
             JsonValueKind.False => new(false, false),
             JsonValueKind.Number when state.Value.TryGetDouble(out double number) && double.IsFinite(number) => new(false, number),
-            JsonValueKind.String when state.Value.GetString() is { Length: <= 32767 } text && !text.Contains('\0') => new(false, text),
+            JsonValueKind.String when state.Value.GetString() is { Length: <= RangeHelpers.CellTextLimit } text && !text.Contains('\0') => new(false, text),
             _ => throw new ArgumentException("A value must be null, a boolean, a finite number, or Excel text.")
         };
     }

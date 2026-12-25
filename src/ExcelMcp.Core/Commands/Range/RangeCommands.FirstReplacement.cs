@@ -7,8 +7,8 @@ namespace Sbroenne.ExcelMcp.Core.Commands.Range;
 
 public partial class RangeCommands
 {
-    private static void ReplaceFirst(ExcelContext context, Excel.Range range, string findValue,
-        string replaceValue, string? firstLiteral, ReplaceOptions options, CancellationToken ct)
+    private static void ReplaceInMatchingCell(ExcelContext context, Excel.Range range, string findValue,
+        string replaceValue, ReplaceOptions options, string? literal, CancellationToken ct)
     {
         Excel.Range? cell = null;
         try
@@ -19,24 +19,28 @@ public partial class RangeCommands
 
             bool hasFormula = cell.HasFormula is true;
             string updated = replaceValue;
-            if (firstLiteral is not null)
+            if (literal is not null)
             {
                 object? original = hasFormula ? ReadFormulas(context, cell) : cell.Value2;
                 if (original is not string text)
                 {
                     throw new ArgumentException(
-                        "Partial first replacement requires stored text or a formula. Use matchEntireCell for a number or other non-text value.");
+                        "Partial replacement in one cell requires stored text or a formula. Use matchEntireCell for a number or other non-text value.");
                 }
 
                 var comparison = options.MatchCase ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
-                int index = text.IndexOf(firstLiteral, comparison);
+                int index = text.IndexOf(literal, comparison);
                 if (index < 0)
                 {
                     throw new InvalidOperationException(
                         "Excel found a match that could not be located unambiguously in the stored text or formula.");
                 }
 
-                updated = string.Concat(text.AsSpan(0, index), replaceValue, text.AsSpan(index + firstLiteral.Length));
+                updated = ReplaceLiteralMatches(text, literal, replaceValue, index, comparison, options.ReplaceAll);
+                if (hasFormula)
+                    RangeHelpers.ValidateCellInput(updated);
+                else
+                    RangeHelpers.ValidateLiteralCellText(updated);
             }
 
             ct.ThrowIfCancellationRequested();
@@ -78,19 +82,19 @@ public partial class RangeCommands
                 {
                     area = areas[index];
                     var (rows, columns) = RangeHelpers.GetDimensions(area);
-                    cells = area.Cells;
-                    last = cells[rows, columns];
-                    // Find starts after the supplied cell and wraps, so start after the bottom-right.
-                    candidate = area.Find(
-                        What: findValue,
-                        After: last,
-                        LookIn: Excel.XlFindLookIn.xlFormulas,
-                        LookAt: options.MatchEntireCell ? Excel.XlLookAt.xlWhole : Excel.XlLookAt.xlPart,
-                        SearchOrder: Excel.XlSearchOrder.xlByRows,
-                        SearchDirection: Excel.XlSearchDirection.xlNext,
-                        MatchCase: options.MatchCase,
-                        MatchByte: false,
-                        SearchFormat: false);
+                    if (rows == 1 && columns == 1)
+                    {
+                        candidate = FindSingleCell(area, findValue, Excel.XlFindLookIn.xlFormulas,
+                            options.MatchEntireCell, options.MatchCase);
+                    }
+                    else
+                    {
+                        cells = area.Cells;
+                        last = cells[rows, columns];
+                        // Find starts after the supplied cell and wraps, so start after the bottom-right.
+                        candidate = FindAfter(area, findValue, last, Excel.XlFindLookIn.xlFormulas,
+                            options.MatchEntireCell, options.MatchCase);
+                    }
                     if (candidate is null)
                         continue;
 
@@ -130,21 +134,48 @@ public partial class RangeCommands
         }
     }
 
-    private static string DecodeFirstReplacementLiteral(string pattern)
+    private static string ReplaceLiteralMatches(string text, string literal, string replacement, int index,
+        StringComparison comparison, bool replaceAll)
     {
+        var result = new StringBuilder();
+        int start = 0;
+        do
+        {
+            if ((long)result.Length + index - start + replacement.Length > RangeHelpers.CellTextLimit)
+                throw new ArgumentException("Replacement would exceed Excel's cell length limit.");
+            result.Append(text, start, index - start).Append(replacement);
+            start = index + literal.Length;
+            index = replaceAll ? text.IndexOf(literal, start, comparison) : -1;
+        } while (index >= 0);
+        if (result.Length + text.Length - start > RangeHelpers.CellTextLimit)
+            throw new ArgumentException("Replacement would exceed Excel's cell length limit.");
+        return result.Append(text, start, text.Length - start).ToString();
+    }
+
+    private static string DecodeReplacementLiteral(string pattern) =>
+        ParseReplacementPattern(pattern).Literal ?? throw new ArgumentException(
+            "Partial replacement in one cell requires literal text. Escape wildcard characters with '~' or use matchEntireCell.");
+
+    private static (string? Literal, int MinimumLength) ParseReplacementPattern(string pattern)
+    {
+        bool wildcard = false;
+        int minimumLength = 0;
         var literal = new StringBuilder(pattern.Length);
         for (int index = 0; index < pattern.Length; index++)
         {
             char character = pattern[index];
             if (character is '*' or '?')
             {
-                throw new ArgumentException(
-                    "Partial first replacement requires literal text. Escape wildcard characters with '~' or use matchEntireCell.");
+                wildcard = true;
+                if (character == '?')
+                    minimumLength++;
+                continue;
             }
             if (character == '~' && index + 1 < pattern.Length && pattern[index + 1] is '*' or '?' or '~')
                 character = pattern[++index];
             literal.Append(character);
+            minimumLength++;
         }
-        return literal.ToString();
+        return (wildcard ? null : literal.ToString(), Math.Max(1, minimumLength));
     }
 }
