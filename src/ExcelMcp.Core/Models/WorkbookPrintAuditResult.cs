@@ -58,6 +58,8 @@ public sealed class WorkbookPrintSheetAudit
     public int VisibleErrors { get; internal set; }
     /// <summary>Cells with a saved error in a hidden row or column in scope.</summary>
     public int HiddenErrors { get; internal set; }
+    /// <summary>Saved errors in scope whose row or column visibility could not be established.</summary>
+    public int UnknownVisibilityErrors { get; internal set; }
     /// <summary>Saved error cells outside the requested rectangles.</summary>
     public int OutsideErrors { get; internal set; }
     /// <summary>Detail limit reached. Counts still cover the whole scope.</summary>
@@ -72,4 +74,8 @@ public sealed record WorkbookPrintCell(
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.Never)]
     bool? DirectSheetReference,
     bool HiddenRow,
-    bool HiddenColumn);
+    bool HiddenColumn)
+{
+    /// <summary>False when neither a hidden nor a visible cell can be confirmed from saved markup.</summary>
+    public bool VisibilityKnown { get; init; } = true;
+}

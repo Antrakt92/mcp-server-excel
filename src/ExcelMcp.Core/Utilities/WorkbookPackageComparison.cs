@@ -223,7 +223,8 @@ public static partial class WorkbookPackageComparison
         PackageZipEntry? VbaPart, string? VbaUnavailable, Dictionary<string, PackageZipEntry> Entries);
 
     private static PackageInventory ReadInventory(
-        FileStream stream, string extension, CancellationToken cancellationToken, bool includeStructure, bool includeVbaProject)
+        FileStream stream, string extension, CancellationToken cancellationToken, bool includeStructure, bool includeVbaProject,
+        bool printAudit = false)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var entries = ReadZipDirectory(stream, cancellationToken);
@@ -280,7 +281,7 @@ public static partial class WorkbookPackageComparison
             if (includeStructure && captured is not null)
                 metadata.Add(entry.Name, captured);
             if (includeStructure && IsSheetContentType(contentType))
-                codeNames.Add(entry.Name, ReadSheetCodeName(stream, entry, cancellationToken));
+                codeNames.Add(entry.Name, ReadSheetCodeName(stream, entry, cancellationToken, printAudit));
         }
 
         string workbookPart = ValidateWorkbookIdentity(types, root!, equivalentNames, extension);
@@ -412,7 +413,8 @@ public static partial class WorkbookPackageComparison
         "application/vnd.ms-excel.macrosheet+xml" or
         "application/vnd.ms-excel.intlmacrosheet+xml";
 
-    private static string? ReadSheetCodeName(FileStream file, PackageZipEntry entry, CancellationToken cancellationToken)
+    private static string? ReadSheetCodeName(FileStream file, PackageZipEntry entry, CancellationToken cancellationToken,
+        bool printAudit)
     {
         try
         {
@@ -435,11 +437,30 @@ public static partial class WorkbookPackageComparison
                 throw new InvalidDataException("A sheet part has an unexpected XML root.");
             if (reader.IsEmptyElement)
                 return null;
+            bool inspectVisibility = printAudit && reader.LocalName == "worksheet";
             while (reader.Read())
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 if (reader.NodeType != XmlNodeType.Element)
                     continue;
+                if (inspectVisibility && reader.Depth == 1 && reader.LocalName == "AlternateContent" &&
+                    reader.NamespaceURI == WorkbookPackageStructure.MarkupCompatibility)
+                {
+                    // A leading visibility choice is handled by the worksheet audit. Never skip
+                    // a possible sheetPr or claim to know the CodeName in a structure report.
+                    using var branch = reader.ReadSubtree();
+                    while (branch.Read())
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        if (branch.NodeType != XmlNodeType.Element ||
+                            branch.NamespaceURI == WorkbookPackageStructure.MarkupCompatibility &&
+                            branch.LocalName is "AlternateContent" or "Choice" or "Fallback" ||
+                            branch.NamespaceURI == ns && branch.LocalName is "cols" or "col" or "sheetFormatPr")
+                            continue;
+                        throw new InvalidDataException("The sheet has unsupported leading extension metadata.");
+                    }
+                    continue;
+                }
                 if (reader.NamespaceURI != ns)
                     throw new InvalidDataException("The sheet has unsupported leading extension metadata.");
                 // sheetPr is the first optional child. Stop before reading sheet cells.

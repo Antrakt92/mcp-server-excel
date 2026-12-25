@@ -28,30 +28,35 @@ public static partial class WorkbookPackageComparison
 
         string path = NormalizePackagePath(filePath);
         using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
-        var inventory = ReadInventory(file, Path.GetExtension(path), cancellationToken, includeStructure: true, includeVbaProject: false);
-        // As in cell comparison, skipping alternate tabs would invalidate coverage and localSheetId positions.
-        var snapshot = WorkbookPackageStructure.ReadSnapshot(
-            inventory.Metadata, inventory.Hashes.Keys, inventory.CodeNames, cancellationToken, requireExplicitTabs: true);
-        var book = WorkbookPackageStructure.ReadXml(inventory.Metadata, snapshot.WorkbookPart, "workbook", cancellationToken);
+        var inventory = ReadInventory(file, Path.GetExtension(path), cancellationToken,
+            includeStructure: true, includeVbaProject: false, printAudit: true);
+        var layout = WorkbookPackageStructure.ReadLayout(
+            inventory.Metadata, inventory.Hashes.Keys, inventory.CodeNames, cancellationToken, includeParentStyles: false);
+        var book = layout.Workbook;
         XNamespace ns = book.Name.Namespace;
         var tabs = book.Element(ns + "sheets")!.Elements(ns + "sheet").ToArray();
-        // Name scopes and uniqueness were validated against the workbook's saved tab order.
-        var printAreas = book.Elements(ns + "definedNames").Elements(ns + "definedName")
-            .Where(item => string.Equals((string?)item.Attribute("name"), "_xlnm.Print_Area", StringComparison.OrdinalIgnoreCase)
-                && item.Attribute("localSheetId") is not null)
-            .ToDictionary(item => (int)item.Attribute("localSheetId")!, item => item.Value);
+        bool Selected(WorkbookPackageSheet sheet) => sheet.SheetType == "worksheet" &&
+            (sheetName is null || string.Equals(sheetName, sheet.Name, StringComparison.OrdinalIgnoreCase));
+        bool Hidden(int position) => (string?)tabs[position].Attribute("state") is not (null or "visible");
+        bool SelectedArea(string name, int? scope) => scope is int position &&
+            name.Equals("_xlnm.Print_Area", StringComparison.OrdinalIgnoreCase) &&
+            Selected(layout.Sheets[position]) && !Hidden(position);
+        var printAreas = requested.HasValue ? null :
+            WorkbookPackageStructure.ReadNameRecords(book, layout.Sheets.Count, cancellationToken, SelectedArea)
+                .ToDictionary(item => item.Scope!.Value, item => item.Record.HasElements
+                    ? throw new InvalidDataException("The selected print area has unsupported formula markup.")
+                    : item.Record.Value);
         var reports = new List<WorkbookPrintSheetAudit>();
         int remaining = 1024;
-        foreach (var sheet in snapshot.Sheets)
+        foreach (var sheet in layout.Sheets)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (sheet.SheetType != "worksheet" ||
-                sheetName is not null && !string.Equals(sheetName, sheet.Name, StringComparison.OrdinalIgnoreCase))
+            if (!Selected(sheet))
                 continue;
-            bool hidden = (string?)tabs[sheet.Position].Attribute("state") is not (null or "visible");
+            bool hidden = Hidden(sheet.Position);
             if (hidden && sheetName is null)
                 continue;
-            var savedArea = printAreas.GetValueOrDefault(sheet.Position);
+            var savedArea = printAreas?.GetValueOrDefault(sheet.Position);
             PrintRectangle[] areas = requested.HasValue ? [requested.Value] : ParsePrintAreas(sheet.Name, savedArea);
             string scope = hidden ? "hiddenSheet" : requested.HasValue ? "range" : savedArea is null ? "noPrintArea"
                 : areas.Length == 0 ? "unsupportedPrintArea" : "printArea";
@@ -158,11 +163,12 @@ public static partial class WorkbookPackageComparison
             throw new InvalidDataException("A worksheet relationship has an unexpected target.");
         string ns = reader.NamespaceURI;
         var hiddenColumns = new bool[16_385];
+        var uncertain = new UncertainVisibility();
         var scalarBuffer = new char[1024];
         var cells = new List<WorkbookPrintCell>();
         var masters = new Dictionary<uint, (PrintRectangle Area, bool? Direct)>();
         var shared = new List<(int Index, uint Group, int Column, int Row)>();
-        bool inSheetData = false, inColumns = false, foundData = false, hiddenRow = false;
+        bool inSheetData = false, inColumns = false, foundData = false, hiddenRow = false, uncertainRow = false;
         int row = 0, lastColumn = 0, lastColumnDefinition = 0;
         // A shared master can follow its members. One bounding box per group keeps
         // validation independent of the detail budget, including in summary mode.
@@ -173,7 +179,7 @@ public static partial class WorkbookPackageComparison
             if (reader.NodeType != XmlNodeType.Element)
                 continue;
             if (reader.NamespaceURI != ns && (reader.Depth == 1 || inSheetData || inColumns) &&
-                HasAlternatePrintData(reader, ns, token))
+                HasAlternatePrintData(reader, ns, token, foundData ? null : uncertain))
                 report.MarkIncomplete("alternateMarkup", scanIncomplete: true);
             if (reader.Depth == 1)
             {
@@ -182,8 +188,13 @@ public static partial class WorkbookPackageComparison
                 if (inSheetData && foundData || inColumns && foundData)
                     throw new InvalidDataException("Unexpected worksheet layout order.");
                 foundData |= inSheetData;
-                if (reader.LocalName == "sheetFormatPr" && Flag(reader, "zeroHeight"))
+                if (inSheetData)
+                    uncertain.ResolveColumnRanges();
+                if (reader.NamespaceURI == ns && reader.LocalName == "sheetFormatPr" && Flag(reader, "zeroHeight"))
+                {
+                    uncertain.DefaultHiddenRows = true;
                     report.MarkIncomplete("defaultHiddenRows", scanIncomplete: true);
+                }
                 continue;
             }
             if (reader.NamespaceURI != ns)
@@ -215,6 +226,7 @@ public static partial class WorkbookPackageComparison
                 row = next;
                 lastColumn = 0;
                 hiddenRow = Flag(reader, "hidden");
+                uncertainRow = uncertain.DefaultHiddenRows && reader.GetAttribute("hidden") is null;
                 if (hiddenRow && areas.Any(area => area.Top <= row && row <= area.Bottom))
                     report.HiddenRows++;
             }
@@ -297,19 +309,24 @@ public static partial class WorkbookPackageComparison
                     report.OutsideErrors++;
                 continue;
             }
+            // A confirmed hidden row or column suffices, even if the other axis is uncertain.
+            bool hidden = hiddenRow || hiddenColumns[column];
+            bool visibilityKnown = hidden || !(uncertainRow || uncertain.ContainsColumn(column));
             if (kind is not null)
             {
                 report.FormulaCount++;
                 if (!cached)
                 {
                     report.MissingCaches++;
-                    report.MissingVisibleCache |= !hiddenRow && !hiddenColumns[column];
+                    report.MissingVisibleCache |= visibilityKnown && !hidden;
                 }
             }
             if (error)
             {
-                if (hiddenRow || hiddenColumns[column])
+                if (hidden)
                     report.HiddenErrors++;
+                else if (!visibilityKnown)
+                    report.UnknownVisibilityErrors++;
                 else
                     report.VisibleErrors++;
                 if (!cached)
@@ -344,7 +361,10 @@ public static partial class WorkbookPackageComparison
                 _ => "unknown"
             };
             cells.Add(new WorkbookPrintCell(address, formulaKind, error ? "error" : cached ? "present" : "missing",
-                direct, hiddenRow, hiddenColumns[column]));
+                direct, hiddenRow, hiddenColumns[column])
+            {
+                VisibilityKnown = visibilityKnown
+            });
         }
         foreach (var (group, box) in extents)
         {
@@ -364,12 +384,43 @@ public static partial class WorkbookPackageComparison
         report.Cells = cells;
     }
 
+    private sealed class UncertainVisibility
+    {
+        private int[]? _columnEnds;
+        internal bool DefaultHiddenRows { get; set; }
+
+        internal void Observe(XmlReader reader)
+        {
+            if (reader.LocalName == "sheetFormatPr")
+                DefaultHiddenRows |= Flag(reader, "zeroHeight");
+            if (reader.LocalName != "col" || !Flag(reader, "hidden"))
+                return;
+            int start = Index(reader, "min", 16_384);
+            int end = Index(reader, "max", 16_384);
+            if (start > end)
+                throw new InvalidDataException("Invalid worksheet column range.");
+            _columnEnds ??= new int[16_385];
+            _columnEnds[start] = Math.Max(_columnEnds[start], end);
+        }
+
+        // Merge overlapping ranges from all alternate branches in one bounded pass before sheetData.
+        internal void ResolveColumnRanges()
+        {
+            if (_columnEnds is null)
+                return;
+            for (int i = 1; i < _columnEnds.Length; i++)
+                _columnEnds[i] = Math.Max(_columnEnds[i], _columnEnds[i - 1]);
+        }
+
+        internal bool ContainsColumn(int column) => _columnEnds is not null && column <= _columnEnds[column];
+    }
+
     // Do not guess which markup-compatibility branch Excel will use. Drawings and
     // other unrelated alternatives do not affect the saved formula or visibility audit.
-    private static bool HasAlternatePrintData(XmlReader reader, string ns, CancellationToken token)
+    private static bool HasAlternatePrintData(XmlReader reader, string ns, CancellationToken token,
+        UncertainVisibility? uncertain = null)
     {
-        if (reader.LocalName != "AlternateContent" ||
-            reader.NamespaceURI != "http://schemas.openxmlformats.org/markup-compatibility/2006")
+        if (reader.LocalName != "AlternateContent" || reader.NamespaceURI != WorkbookPackageStructure.MarkupCompatibility)
             return false;
 
         bool relevant = false;
@@ -379,7 +430,10 @@ public static partial class WorkbookPackageComparison
             token.ThrowIfCancellationRequested();
             if (branches.NodeType == XmlNodeType.Element && branches.NamespaceURI == ns &&
                 branches.LocalName is "sheetFormatPr" or "cols" or "col" or "sheetData" or "row" or "c" or "f" or "v")
+            {
                 relevant = true;
+                uncertain?.Observe(branches);
+            }
         }
         return relevant;
     }

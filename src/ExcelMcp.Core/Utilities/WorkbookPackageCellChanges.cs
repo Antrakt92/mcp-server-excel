@@ -115,8 +115,8 @@ public static partial class WorkbookPackageComparison
             _file = file;
             _inventory = inventory;
             _token = token;
-            var snapshot = WorkbookPackageStructure.ReadSnapshot(inventory.Metadata, inventory.Hashes.Keys,
-                inventory.CodeNames, token, requireExplicitTabs: true);
+            var snapshot = WorkbookPackageStructure.ReadLayout(inventory.Metadata, inventory.Hashes.Keys,
+                inventory.CodeNames, token, includeParentStyles: true);
             Sheets = snapshot.Sheets.Where(s => s.SheetType == "worksheet")
                 .ToDictionary(s => s.Name, s => s.PartName, StringComparer.Ordinal);
             string? Related(string kind)

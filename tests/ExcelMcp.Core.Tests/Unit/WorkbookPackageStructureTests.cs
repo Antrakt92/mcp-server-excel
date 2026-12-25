@@ -625,6 +625,7 @@ public sealed class WorkbookPackageStructureTests : IDisposable
             Assert.Equal(1, report.OutsideErrors);
             Assert.Equal(visible, report.VisibleErrors);
             Assert.Equal(hidden, report.HiddenErrors);
+            Assert.Equal(0, report.UnknownVisibilityErrors);
             Assert.Equal(missing, report.MissingCaches);
             Assert.False(report.Truncated);
             if (summaryOnly || scenario.Length == 0)
@@ -678,6 +679,7 @@ public sealed class WorkbookPackageStructureTests : IDisposable
         Assert.Contains(scope, result.ReasonCodes);
         Assert.Equal(scope, Assert.Single(result.Sheets).Scope);
         Assert.Contains(scope, result.Sheets[0].ReasonCodes);
+        Assert.Equal(0, result.Sheets[0].UnknownVisibilityErrors);
         Assert.Empty(result.Sheets[0].Cells);
         var explicitRange = WorkbookPackageComparison.AuditPrint(path, "Data", "$A$1:$B$3", default);
         Assert.True(explicitRange.Complete);
@@ -813,6 +815,144 @@ public sealed class WorkbookPackageStructureTests : IDisposable
         Assert.Equal(complete, report.Complete);
         if (complete)
             Assert.Equal("present", Assert.Single(report.Cells).CacheState);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AuditPrint_AlternateColumnsCannotCertifyVisibleErrors(bool summaryOnly)
+    {
+        const string columns = """<cols><col min="1" max="1" hidden="1"/></cols>""";
+        string sheet = $"""
+            <worksheet xmlns="{SpreadsheetNamespace}" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+                       xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main">
+              <sheetPr/>
+              <mc:AlternateContent>
+                <mc:Choice Requires="x14">{columns}</mc:Choice>
+                <mc:Fallback>{columns}</mc:Fallback>
+              </mc:AlternateContent>
+              <sheetData>
+                <row r="1"><c r="A1" t="e"><v>#N/A</v></c><c r="B1" t="e"><v>#DIV/0!</v></c></row>
+                <row r="2" hidden="1"><c r="A2" t="e"><v>#REF!</v></c></row>
+              </sheetData>
+            </worksheet>
+            """;
+        string path = Workbook(extraParts: [("xl/worksheets/sheet1.xml", sheet)]);
+        var result = WorkbookPackageComparison.AuditPrint(path, "Data", "A1:A2", default, summaryOnly);
+        Assert.True(result.Success);
+        Assert.False(result.Complete);
+        Assert.False(result.ScanComplete);
+        Assert.Equal("alternateMarkup", Assert.Single(result.ReasonCodes));
+        Assert.Equal("unknown", result.PrintAreaStatus);
+        var report = Assert.Single(result.Sheets);
+        Assert.Equal("unknown", report.PrintAreaStatus);
+        Assert.Equal(0, report.VisibleErrors);
+        Assert.Equal(1, report.HiddenErrors);
+        Assert.Equal(1, report.OutsideErrors);
+        Assert.Equal(1, report.UnknownVisibilityErrors);
+        if (summaryOnly)
+            Assert.Empty(report.Cells);
+        else
+        {
+            Assert.Equal(["A1", "A2"], report.Cells.Select(cell => cell.Address));
+            Assert.False(report.Cells[0].VisibilityKnown);
+            Assert.True(report.Cells[1].VisibilityKnown);
+        }
+
+        var wider = WorkbookPackageComparison.AuditPrint(path, "Data", "A1:B2", default, summaryOnly);
+        Assert.Equal("visibleErrors", wider.PrintAreaStatus);
+        var widerSheet = Assert.Single(wider.Sheets);
+        Assert.Equal(1, widerSheet.VisibleErrors);
+        Assert.Equal(1, widerSheet.HiddenErrors);
+        Assert.Equal(1, widerSheet.UnknownVisibilityErrors);
+        Assert.Equal(0, widerSheet.OutsideErrors);
+    }
+
+    [Fact]
+    public void AuditPrint_OverlappingAlternateColumnRangesLeaveNeighborsVisible()
+    {
+        string row = string.Concat("ABCDEFG".Select(column => $"<c r='{column}1' t='e'><v>#N/A</v></c>"));
+        string sheet = $"""
+            <worksheet xmlns="{SpreadsheetNamespace}" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+                       xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main">
+              <cols>
+                <mc:AlternateContent>
+                  <mc:Choice Requires="x14"><col min="2" max="4" hidden="1"/></mc:Choice>
+                  <mc:Fallback><col min="4" max="6" hidden="true"/></mc:Fallback>
+                </mc:AlternateContent>
+              </cols>
+              <sheetData><row r="1">{row}</row></sheetData>
+            </worksheet>
+            """;
+        string path = Workbook(extraParts: [("xl/worksheets/sheet1.xml", sheet)]);
+        var result = WorkbookPackageComparison.AuditPrint(path, "Data", "A1:G1", default);
+        Assert.False(result.ScanComplete);
+        Assert.Equal("visibleErrors", result.PrintAreaStatus);
+        var report = Assert.Single(result.Sheets);
+        Assert.Equal(2, report.VisibleErrors);
+        Assert.Equal(5, report.UnknownVisibilityErrors);
+        Assert.Equal(0, report.HiddenErrors);
+        Assert.Equal(["A1", "G1"], report.Cells.Where(cell => cell.VisibilityKnown).Select(cell => cell.Address));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AuditPrint_IgnoredExtensionCannotSetDefaultRowVisibility(bool summaryOnly)
+    {
+        string sheet = $"""
+            <worksheet xmlns="{SpreadsheetNamespace}" xmlns:x="urn:other"
+                       xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" mc:Ignorable="x">
+              <sheetPr/>
+              <x:sheetFormatPr zeroHeight="1"/>
+              <sheetData><row r="1"><c r="A1" t="e"><v>#N/A</v></c></row></sheetData>
+            </worksheet>
+            """;
+        string path = Workbook(extraParts: [("xl/worksheets/sheet1.xml", sheet)]);
+        var result = WorkbookPackageComparison.AuditPrint(path, "Data", "A1", default, summaryOnly);
+        Assert.True(result.ScanComplete);
+        Assert.Equal("visibleErrors", result.PrintAreaStatus);
+        var report = Assert.Single(result.Sheets);
+        Assert.Equal(1, report.VisibleErrors);
+        Assert.Equal(0, report.UnknownVisibilityErrors);
+        if (!summaryOnly)
+            Assert.True(Assert.Single(report.Cells).VisibilityKnown);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AuditPrint_DefaultHiddenRowsRequireVisibleOverride(bool summaryOnly)
+    {
+        string sheet = $"""
+            <worksheet xmlns="{SpreadsheetNamespace}">
+              <sheetFormatPr defaultRowHeight="15" zeroHeight="1"/>
+              <sheetData>
+                <row r="1"><c r="A1" t="e"><v>#N/A</v></c></row>
+                <row r="2" hidden="1"><c r="A2" t="e"><v>#REF!</v></c></row>
+                <row r="3" hidden="0" ht="15" customHeight="1"><c r="A3" t="e"><v>#DIV/0!</v></c></row>
+              </sheetData>
+            </worksheet>
+            """;
+        string path = Workbook(extraParts: [("xl/worksheets/sheet1.xml", sheet)]);
+        var result = WorkbookPackageComparison.AuditPrint(path, "Data", "A1:A2", default, summaryOnly);
+        Assert.False(result.ScanComplete);
+        Assert.Equal("defaultHiddenRows", Assert.Single(result.ReasonCodes));
+        Assert.Equal("unknown", result.PrintAreaStatus);
+        var report = Assert.Single(result.Sheets);
+        Assert.Equal(0, report.VisibleErrors);
+        Assert.Equal(1, report.HiddenErrors);
+        Assert.Equal(1, report.OutsideErrors);
+
+        var wider = WorkbookPackageComparison.AuditPrint(path, "Data", "A1:A3", default, summaryOnly);
+        Assert.Equal("visibleErrors", wider.PrintAreaStatus);
+        var widerSheet = Assert.Single(wider.Sheets);
+        Assert.Equal(1, widerSheet.VisibleErrors);
+        Assert.Equal(1, widerSheet.HiddenErrors);
+        Assert.Equal(1, widerSheet.UnknownVisibilityErrors);
+        Assert.Equal(0, widerSheet.OutsideErrors);
+        if (!summaryOnly)
+            Assert.Equal([false, true, true], widerSheet.Cells.Select(cell => cell.VisibilityKnown));
     }
 
     [Theory]
@@ -972,6 +1112,180 @@ public sealed class WorkbookPackageStructureTests : IDisposable
         Assert.True(result.CellChanges!.Unsupported);
     }
 
+    private static string AlternateRecords(string entry) => $"""
+        <mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+                             xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main">
+          <mc:Choice Requires="x14">{entry}</mc:Choice>
+          <mc:Fallback>{entry}</mc:Fallback>
+        </mc:AlternateContent>
+        """;
+
+    [Theory]
+    [InlineData("styles", false)]
+    [InlineData("styles", true)]
+    [InlineData("name", false)]
+    [InlineData("name", true)]
+    [InlineData("printArea", true)]
+    [InlineData("otherSheet", false)]
+    public void AuditPrint_ProjectionDoesNotDependOnUnrelatedMetadata(string alternate, bool explicitRange)
+    {
+        const string area = """<definedName name="_xlnm.Print_Area" localSheetId="0">Data!$A$1</definedName>""";
+        string names = alternate switch
+        {
+            "printArea" => AlternateRecords(area),
+            "name" => area + AlternateRecords("""<definedName name="Total">Data!$B$1</definedName>"""),
+            "otherSheet" => area + AlternateRecords("""<definedName name="_xlnm.Print_Area" localSheetId="1">Other!$B$1</definedName>"""),
+            _ => area
+        };
+        string? styles = alternate == "styles" ? Styles("<xf/>", """<cellStyle name="Normal" xfId="0"/>""",
+            AlternateRecords("<font><b/></font>") + "<font/>") : null;
+        string data = SheetXml("""<row r="1"><c r="A1" t="e"><v>#N/A</v></c></row>""");
+        string path = Workbook([new("Data", 4, "xl/one.xml", null), new("Other", 6, "xl/two.xml", null)],
+            names, styles, extraParts: [("xl/one.xml", data)]);
+
+        var result = WorkbookPackageComparison.AuditPrint(path, "Data", explicitRange ? "A1" : null, default);
+        Assert.True(result.Complete);
+        var report = Assert.Single(result.Sheets);
+        Assert.Equal(explicitRange ? "range" : "printArea", report.Scope);
+        Assert.Equal(1, report.VisibleErrors);
+        Assert.Equal("A1", Assert.Single(report.Cells).Address);
+        if (alternate is "printArea" or "otherSheet")
+            Assert.Throws<InvalidDataException>(() => WorkbookPackageComparison.AuditPrint(path, null, null, default));
+    }
+
+    [Fact]
+    public void CompareCells_ProjectionDoesNotDependOnDefinedNames()
+    {
+        string names = AlternateRecords("""<definedName name="_xlnm.Print_Area" localSheetId="0">Data!$A$1</definedName>""");
+        string Create(int value) => Workbook(names: names, extraParts:
+            [("xl/worksheets/sheet1.xml", SheetXml($"<row r='1'><c r='A1'><v>{value}</v></c></row>"))]);
+        var result = WorkbookPackageComparison.Compare(Create(1), Create(2), null, default, includeCellChanges: true);
+        Assert.False(result.MatchesAllowlist);
+        Assert.True(result.CellChanges!.Complete);
+        Assert.Equal(1, result.CellChanges.Constants);
+        Assert.Equal("A1", Assert.Single(result.CellChanges.Samples).Address);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AuditPrint_ProjectionHandlesLeadingAlternateColumnsWithoutClaimingACodeName(bool summaryOnly)
+    {
+        string columns = AlternateRecords("""<cols><col min="1" max="1" hidden="1"/></cols>""");
+        string sheet = $"""
+            <worksheet xmlns="{SpreadsheetNamespace}">{columns}
+              <sheetData><row r="1"><c r="A1" t="e"><v>#N/A</v></c></row></sheetData>
+            </worksheet>
+            """;
+        string path = Workbook(extraParts: [("xl/worksheets/sheet1.xml", sheet)]);
+        Assert.Throws<InvalidDataException>(() =>
+            WorkbookPackageComparison.Compare(path, path, null, default, includeStructure: true));
+
+        var result = WorkbookPackageComparison.AuditPrint(path, "Data", "A1", default, summaryOnly);
+        Assert.Equal("unknown", result.PrintAreaStatus);
+        Assert.Equal("alternateMarkup", Assert.Single(result.ReasonCodes));
+        var report = Assert.Single(result.Sheets);
+        Assert.Equal(1, report.UnknownVisibilityErrors);
+        if (summaryOnly)
+            Assert.Empty(report.Cells);
+        else
+            Assert.False(Assert.Single(report.Cells).VisibilityKnown);
+    }
+
+    [Fact]
+    public void AuditPrint_ProjectionStillRejectsInvalidSheetIdentitiesAndAmbiguousAreas()
+    {
+        string invalidNamespace = Workbook(extraParts: [("xl/worksheets/sheet1.xml",
+            "<worksheet xmlns='urn:unknown'><sheetData/></worksheet>")]);
+        string longName = Workbook([new("Data", 1, "xl/one.xml", new string('A', 513))]);
+        string properties = AlternateRecords("""<sheetPr codeName="Choice"/>""");
+        string alternateName = Workbook(extraParts: [("xl/worksheets/sheet1.xml",
+            $"<worksheet xmlns='{SpreadsheetNamespace}'>{properties}<sheetData/></worksheet>")]);
+        const string area = """<definedName name="_xlnm.Print_Area" localSheetId="0">Data!$A$1</definedName>""";
+        string duplicate = Workbook(names: area + area);
+        string alternate = Workbook(names: AlternateRecords(area));
+        string collection = AlternateRecords($"<definedNames>{area}</definedNames>");
+        string alternateCollection = Workbook(extraParts: [("xl/workbook.xml", $"""
+            <workbook xmlns="{SpreadsheetNamespace}" xmlns:r="{DocumentRelationships.TrimEnd('/')}">
+              <sheets><sheet name="Data" sheetId="9" r:id="sheet1"/></sheets>{collection}
+            </workbook>
+            """)]);
+        foreach (string path in new[] { invalidNamespace, longName, alternateName })
+            Assert.Throws<InvalidDataException>(() => WorkbookPackageComparison.AuditPrint(path, "Data", "A1", default));
+        foreach (string path in new[] { duplicate, alternate, alternateCollection })
+            Assert.Throws<InvalidDataException>(() => WorkbookPackageComparison.AuditPrint(path, "Data", null, default));
+        var explicitRange = WorkbookPackageComparison.AuditPrint(alternateCollection, "Data", "B2", default);
+        Assert.True(explicitRange.Complete);
+        Assert.Equal("range", Assert.Single(explicitRange.Sheets).Scope);
+    }
+
+    [Theory]
+    [InlineData("alternateOnly")]
+    [InlineData("alternateAlongside")]
+    [InlineData("duplicate")]
+    public void PackageReads_RejectAmbiguousTabCollections(string scenario)
+    {
+        const string first = """<sheets><sheet name="Data" sheetId="4" r:id="sheet1"/></sheets>""";
+        const string second = """<sheets><sheet name="Other" sheetId="6" r:id="sheet2"/></sheets>""";
+        string collections = scenario switch
+        {
+            "alternateOnly" => AlternateRecords(first),
+            "alternateAlongside" => first + AlternateRecords(second),
+            _ => first + second
+        };
+        string workbook = $"""
+            <workbook xmlns="{SpreadsheetNamespace}" xmlns:r="{DocumentRelationships.TrimEnd('/')}">
+              {collections}
+            </workbook>
+            """;
+        string path = Workbook([new("Data", 4, "xl/one.xml", null), new("Other", 6, "xl/two.xml", null)],
+            extraParts: [("xl/workbook.xml", workbook)]);
+        var cells = WorkbookPackageComparison.Compare(path, path, null, default, includeCellChanges: true);
+        Assert.True(cells.MatchesAllowlist);
+        Assert.True(cells.CellChanges!.Unsupported);
+        Assert.Throws<InvalidDataException>(() =>
+            WorkbookPackageComparison.Compare(path, path, null, default, includeStructure: true));
+        Assert.Throws<InvalidDataException>(() => WorkbookPackageComparison.AuditPrint(path, "Data", "A1", default));
+    }
+
+    [Theory]
+    [InlineData("definedNames")]
+    [InlineData("fonts")]
+    [InlineData("cellStyleXfs")]
+    public void CompareStructure_AlternateDefinitionsCannotDisappearOrShiftIndexes(string collection)
+    {
+        string names = collection == "definedNames" ? AlternateRecords("""<definedName name="Total">Data!$A$1</definedName>""") : "";
+        string fonts = collection == "fonts" ? AlternateRecords("<font><b/></font>") : "";
+        string parents = collection == "cellStyleXfs" ? AlternateRecords("""<xf fontId="0" applyFont="1"/>""") : "";
+        string styles = Styles(parents + """<xf fontId="0"/>""", """<cellStyle name="Normal" xfId="0"/>""", fonts + "<font/>");
+        string path = Workbook(names: names, styles: styles);
+
+        Assert.True(WorkbookPackageComparison.Compare(path, path, null, default).MatchesAllowlist);
+        var error = Assert.Throws<InvalidDataException>(() =>
+            WorkbookPackageComparison.Compare(path, path, null, default, includeStructure: true));
+        Assert.Contains("unsupported", error.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void CompareStructure_UnrelatedAlternateStylesLeaveParentMappingsAvailable()
+    {
+        string styles = $"""
+            <styleSheet xmlns="{SpreadsheetNamespace}" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+                        xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main">
+              <cellStyleXfs><xf/></cellStyleXfs>
+              <cellStyles><cellStyle name="Normal" xfId="0"/></cellStyles>
+              <mc:AlternateContent>
+                <mc:Choice Requires="x14"><dxfs count="1"><dxf/></dxfs></mc:Choice>
+                <mc:Fallback><dxfs count="0"/></mc:Fallback>
+              </mc:AlternateContent>
+            </styleSheet>
+            """;
+        string path = Workbook(styles: styles);
+        var result = WorkbookPackageComparison.Compare(path, path, null, default, includeStructure: true);
+        Assert.True(result.MatchesAllowlist);
+        AssertMapping(Assert.Single(result.Structure!.ParentStyleMappings), "Normal", 0, 0, "matched", [0]);
+    }
+
     private string WorkbookWithAlternateTab(string value) =>
         Workbook([new("One", 1, "xl/one.xml", null), new("Two", 2, "xl/two.xml", null)],
             extraParts: [("xl/workbook.xml", $"""
@@ -997,6 +1311,21 @@ public sealed class WorkbookPackageStructureTests : IDisposable
         string path = WorkbookWithAlternateTab("1");
         var error = Assert.Throws<InvalidDataException>(() =>
             WorkbookPackageComparison.AuditPrint(path, null, null, default, summaryOnly));
+        Assert.Contains("worksheet collection", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void CompareStructure_AlternateTabsCannotSilentlyChangeTabPositions()
+    {
+        string before = WorkbookWithAlternateTab("1");
+        string after = WorkbookWithAlternateTab("2");
+        var bytes = WorkbookPackageComparison.Compare(before, after, null, default);
+        Assert.False(bytes.MatchesAllowlist);
+        Assert.Equal("xl/two.xml", Assert.Single(bytes.Changes).PartName);
+        Assert.True(WorkbookPackageComparison.Compare(before, after, ["xl/two.xml"], default).MatchesAllowlist);
+
+        var error = Assert.Throws<InvalidDataException>(() =>
+            WorkbookPackageComparison.Compare(before, after, ["xl/two.xml"], default, includeStructure: true));
         Assert.Contains("worksheet collection", error.Message, StringComparison.Ordinal);
     }
 
