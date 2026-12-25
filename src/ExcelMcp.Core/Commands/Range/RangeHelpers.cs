@@ -576,7 +576,7 @@ public static class RangeHelpers
         if (cellValue is double doubleValue && (!double.IsFinite(doubleValue) || double.IsSubnormal(doubleValue)) ||
             cellValue is float floatValue && !float.IsFinite(floatValue))
         {
-            throw new ArgumentException("Excel cell numbers must be finite and cannot be subnormal.", nameof(value));
+            throw new ArgumentException(ExcelCellNumber.Requirements, nameof(value));
         }
         if (cellValue is not string { Length: > 0 } text)
             return cellValue;

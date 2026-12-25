@@ -6,6 +6,10 @@ namespace Sbroenne.ExcelMcp.Core.Utilities;
 /// <summary>Validate numeric cell inputs before a write or an optimistic comparison.</summary>
 internal static class ExcelCellNumber
 {
+    internal const string Requirements =
+        "Excel cell values must use finite numbers that round-trip without losing precision or underflowing. " +
+        "Use literal text for identifiers or digits that must be preserved exactly.";
+
     internal static double Read(JsonElement token)
     {
         // The entire safe integer range has a unique representation. Avoid allocating
@@ -30,9 +34,7 @@ internal static class ExcelCellNumber
             !TrySignificand(source, out ulong input) ||
             !TrySignificand(formatted[..length], out ulong output) || input != output)
         {
-            throw new ArgumentException(
-                "Excel needs a finite number that round-trips without losing precision or underflowing. " +
-                "Use literal text for identifiers or digits that must be preserved exactly.");
+            throw new ArgumentException(Requirements);
         }
         return number;
     }
