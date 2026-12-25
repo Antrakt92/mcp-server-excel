@@ -6,7 +6,7 @@ Updated December 25, 2026
 
 This policy describes the [Antrakt ExcelMCP fork](https://github.com/Antrakt92/mcp-server-excel),
 which lets agents use installed desktop Excel through MCP or the CLI. See
-[FORK-NOTICE.md](FORK-NOTICE.md) for upstream attribution and distribution scope.
+[FORK-NOTICE.md](https://github.com/Antrakt92/mcp-server-excel/blob/main/FORK-NOTICE.md) for upstream attribution and distribution scope.
 
 The fork's portable release builder does not embed an Application Insights
 connection string, so those packages default to telemetry **off**. You can also
@@ -119,7 +119,7 @@ telemetry above to a loopback OpenTelemetry receiver on your own machine. It
 overrides the embedded Azure destination and does not create an Azure telemetry
 client. It does not enable framework logs, raw exception details, or additional
 workbook data collection. Access to the local dashboard and any data it retains
-is your responsibility. See [local telemetry setup](docs/DEVELOPMENT.md#local-development-with-telemetry).
+is your responsibility. See [local telemetry setup](https://github.com/Antrakt92/mcp-server-excel/blob/main/docs/DEVELOPMENT.md#local-development-with-telemetry).
 
 Disabled reporting does not create the ID or a migration link. In local mode,
 the link goes only to the local receiver and

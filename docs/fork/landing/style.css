@@ -256,7 +256,7 @@ button { font: inherit; font-weight: 690; cursor: pointer; }
   .footer-button:hover { color: var(--accent); }
 }
 .analytics-panel {
-  margin-top: .85rem;
+  margin-bottom: 1.5rem;
   font-size: .9rem;
   background: var(--surface);
   border: 1px solid var(--line);

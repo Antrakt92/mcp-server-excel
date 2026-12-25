@@ -92,7 +92,7 @@ MCP and CLI provide the same underlying Excel capabilities through different int
 <details>
 <summary>PowerShell example · list the worksheets and verify the file hash</summary>
 
-Run this in the extracted CLI folder. Update the path to your closed test copy.
+Run this in the extracted CLI folder. Set the path to the downloaded sample and leave it closed.
 
 ```powershell
 $path = (Resolve-Path 'C:\Work\ExcelMcp-Sample-Sales.xlsx' -ErrorAction Stop).Path
@@ -180,7 +180,7 @@ Normal file opens disable VBA macros. Running a macro does not enable them: the 
 
 ## Workbook safety
 
-**Already have the workbook open?** Discover it and attach to the intended workbook when supported. Use a disposable copy for a first edit. Ordinary opens disable VBA macros. Authorize macro execution separately and only for code you trust.
+**Already have the workbook open?** Discover it and attach to the intended workbook when supported. For edits, confirm the target and use a writable session. Ordinary opens disable VBA macros. Authorize macro execution separately and only for code you trust.
 
 **Privacy** · Excel runs under your Windows account. Tool results can include data and paths sent to your chosen assistant. The portable fork packages default to telemetry off. See [privacy](PRIVACY.md) and [operating boundaries](SECURITY.md#system-and-trust-boundaries).
 

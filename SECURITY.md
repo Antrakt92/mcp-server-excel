@@ -26,9 +26,9 @@ unredacted logs. Keep details and attachments out of public issues and pull requ
 
 ## Before opening your first workbook
 
-1. Verify the [unsigned download](docs/fork/RECOVERY.md) against the checksum for the exact release and filename.
+1. Verify the [unsigned download](https://github.com/Antrakt92/mcp-server-excel/blob/main/docs/fork/RECOVERY.md) against the checksum for the exact release and filename.
 2. Start with a [synthetic sample in read-only mode](https://excelmcp-antrakt.vercel.app/quickstart/#first-audit). Check which client receives the tool results.
-3. For edits, use a copy and keep macros disabled unless you trust the code and intend to run it. After a lost reply, [inspect the operation](docs/fork/RECOVERY.md#when-an-mcp-connection-closes) before retrying.
+3. For edits, confirm the target and use a writable session. Keep macros disabled unless you trust the code and intend to run it. After a lost reply, [inspect the operation](https://github.com/Antrakt92/mcp-server-excel/blob/main/docs/fork/RECOVERY.md#when-an-mcp-connection-closes) before retrying.
 
 ## System and trust boundaries
 
@@ -81,8 +81,8 @@ Telemetry is a separate data flow described in [PRIVACY.md](PRIVACY.md).
   guarantee a total memory, execution-time or resource bound for every inherited
   Excel operation. Diagnostic output is not a complete durable security audit log.
 
-See [agent workflows](docs/fork/AGENT-WORKFLOWS.md),
-[recovery](docs/fork/RECOVERY.md) and
+See [agent workflows](https://github.com/Antrakt92/mcp-server-excel/blob/main/docs/fork/AGENT-WORKFLOWS.md),
+[recovery](https://github.com/Antrakt92/mcp-server-excel/blob/main/docs/fork/RECOVERY.md) and
 [workbook opening notices](docs/reference/behavioral-rules.md#opening-notices-and-blocked-content)
 for the implemented workflows and their limits.
 
@@ -90,14 +90,14 @@ for the implemented workflows and their limits.
 
 The repository contains compiler checks, dependency review, Dependabot and CodeQL workflows.
 Check the results for the specific revision. The fork uses a local Windows build and acceptance checks.
-Stable GitHub releases trigger a separate [MCP Registry workflow](.github/workflows/publish-fork-mcp-registry.yml)
+Stable GitHub releases trigger a separate [MCP Registry workflow](https://github.com/Antrakt92/mcp-server-excel/blob/main/.github/workflows/publish-fork-mcp-registry.yml)
 that checks the bundle URL and SHA-256. Inherited upstream publication workflows stay disabled.
 
 Required checks and branch protection are repository settings that must be
 verified separately. Passing compilation or static analysis does not establish
 native Excel correctness, complete COM cleanup, workbook integrity or runtime
 acceptance. Release receipts bind actual package checks to source and executable
-hashes; see [the release verification route](docs/fork/OVERVIEW.md#distribution).
+hashes; see [the release verification route](https://github.com/Antrakt92/mcp-server-excel/blob/main/docs/fork/OVERVIEW.md#distribution).
 
 Report reproducible defects in these boundaries with their actual caller,
 workbook state and impact. Do not include private workbook data in public

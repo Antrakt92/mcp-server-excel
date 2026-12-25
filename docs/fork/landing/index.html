@@ -86,16 +86,6 @@
       </nav>
     </div>
   </header>
-  <aside id="analytics-preferences" class="frame analytics-panel" aria-labelledby="analytics-heading" hidden>
-    <h2 id="analytics-heading" tabindex="-1">Optional website analytics</h2>
-    <p>Allow cookies to count visits, video plays, release clicks and prompt copies? We remember your choice for up to 180 days.</p>
-    <p id="analytics-status" role="status"></p>
-    <p><a href="https://policies.google.com/technologies/partner-sites">How Google uses data</a> · <a href="https://github.com/Antrakt92/mcp-server-excel/blob/main/PRIVACY.md#project-website">Site privacy</a></p>
-    <div class="analytics-actions">
-      <button id="allow-analytics" type="button">Allow analytics</button>
-      <button id="decline-analytics" type="button">Decline analytics</button>
-    </div>
-  </aside>
   <main id="content" tabindex="-1">
     <section class="frame hero" aria-labelledby="headline">
       <div class="hero-copy">
@@ -128,6 +118,17 @@
         </figcaption>
       </figure>
     </section>
+
+    <aside id="analytics-preferences" class="frame analytics-panel" aria-labelledby="analytics-heading" hidden>
+      <h2 id="analytics-heading" tabindex="-1">Optional website analytics</h2>
+      <p>Allow cookies to count visits, video plays, release clicks and prompt copies? We remember your choice for up to 180 days.</p>
+      <p id="analytics-status" role="status"></p>
+      <p><a href="https://policies.google.com/technologies/partner-sites">How Google uses data</a> · <a href="https://github.com/Antrakt92/mcp-server-excel/blob/main/PRIVACY.md#project-website">Site privacy</a></p>
+      <div class="analytics-actions">
+        <button id="allow-analytics" type="button">Allow analytics</button>
+        <button id="decline-analytics" type="button">Decline analytics</button>
+      </div>
+    </aside>
 
     <nav class="frame facts" aria-label="Explore the project">
       <a href="https://github.com/Antrakt92/mcp-server-excel/blob/main/FEATURES.md"><b>453</b> Excel operations</a>
@@ -253,7 +254,7 @@
       </details>
       <details class="quickstart-details">
         <summary>Can I inspect a file without saving changes?</summary>
-        <p>Use a read-only audit session for a closed workbook. The server blocks edits, macro execution, explicit calculation and saves in that session. Excel can still perform background work. Start with a copy and <a href="/quickstart/#first-audit">try the sample</a>.</p>
+        <p>Use a read-only audit session for a closed workbook. The server blocks edits, macro execution, explicit calculation and saves in that session. Excel can still perform background work. <a href="/quickstart/#first-audit">Try a read-only check on the supplied sample</a>.</p>
       </details>
       <details class="quickstart-details">
         <summary>What should I do if the connection drops during an edit?</summary>
