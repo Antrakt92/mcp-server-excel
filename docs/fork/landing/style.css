@@ -235,10 +235,10 @@ button { font: inherit; font-weight: 690; cursor: pointer; }
   .demo-header, .demo-caption { padding-inline: .75rem; }
   .demo-caption .link-row {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 6em), 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: .15rem .5rem;
   }
-  .demo-caption .link-row > * { justify-content: center; }
+  .demo-caption .link-row > * { justify-content: center; text-align: center; overflow-wrap: anywhere; }
   .caption-toggle { padding-inline: .2rem; }
 }
 
