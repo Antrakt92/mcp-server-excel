@@ -58,6 +58,7 @@ internal sealed partial class ExcelBatch : IExcelBatch, IExcelBatchTeardownState
     private long? _revealRequestRevision;
     private string? _windowReveal;
     private Task _startupCompletion = Task.CompletedTask;
+    private bool _rejectedBeforeActivation;
     private readonly TaskCompletionSource _teardownCompletion = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly object _statusLock = new();
     private readonly Lock _readinessLock = new();
@@ -666,15 +667,23 @@ internal sealed partial class ExcelBatch : IExcelBatch, IExcelBatchTeardownState
                     // files before launching Excel or opening the first file of a batch.
                     if (!_showExcel && !_createNewFile)
                     {
-                        foreach (var location in _allWorkbookPaths)
+                        try
                         {
+                            foreach (var location in _allWorkbookPaths)
+                            {
+                                _shutdownCts.Token.ThrowIfCancellationRequested();
+                                if (!WorkbookLocation.IsRemote(location) && FileAccessValidator.IsIrmProtected(location))
+                                    throw new InvalidOperationException(
+                                        "An IRM/AIP-protected workbook requires interactive Excel authentication. " +
+                                        "Open it separately with show=true (CLI: --show). Excel determines editing permissions after sign-in.");
+                            }
                             _shutdownCts.Token.ThrowIfCancellationRequested();
-                            if (!WorkbookLocation.IsRemote(location) && FileAccessValidator.IsIrmProtected(location))
-                                throw new InvalidOperationException(
-                                    "An IRM/AIP-protected workbook requires interactive Excel authentication. " +
-                                    "Open it with show=true (CLI: --show). Excel determines editing permissions after sign-in.");
                         }
-                        _shutdownCts.Token.ThrowIfCancellationRequested();
+                        catch
+                        {
+                            _rejectedBeforeActivation = true;
+                            throw;
+                        }
                     }
 
                     // Create Excel and workbook ON THIS STA THREAD
@@ -2501,9 +2510,15 @@ internal sealed partial class ExcelBatch : IExcelBatch, IExcelBatchTeardownState
 
     private bool TryConfirmOwnedProcessTeardown()
     {
-        if (_staThread.IsAlive
-            || _excelProcessIdentity is not { } identity
-            || !OwnedProcessGuard.TryConfirmExited(identity))
+        if (_staThread.IsAlive)
+            return false;
+
+        // A temporary batch may already hold both file claims when preflight rejects it.
+        // A missing PID alone never proves that Excel was not launched.
+        if (_rejectedBeforeActivation && _excelProcessIdentity is null)
+            return true;
+
+        if (_excelProcessIdentity is not { } identity || !OwnedProcessGuard.TryConfirmExited(identity))
         {
             return false;
         }

@@ -7,6 +7,46 @@ namespace Sbroenne.ExcelMcp.Service.Tests;
 public sealed partial class ServiceWorkbookLifecycleTests
 {
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CrossFile_IrmPreflight_ReleasesBothClaimsWithoutExcel(bool move)
+    {
+        await RunWithCleanupAsync(async (service, directory, sessions) =>
+        {
+            string sourceFile = Path.Join(directory, "source.xlsx");
+            string targetFile = Path.Join(directory, "target.xlsx");
+            string source = await CreateSessionAsync(service, sourceFile);
+            sessions[source] = 0;
+            await CreateSheetAsync(service, source, "Keep");
+            await CloseSessionAsync(service, source, save: true);
+            sessions.TryRemove(source, out _);
+            Sbroenne.ExcelMcp.Tests.Helpers.OleDataSpaceTestFile.Write(targetFile, "DRMEncryptedDataSpace");
+            var beforeSource = await File.ReadAllBytesAsync(sourceFile);
+            var beforeTarget = await File.ReadAllBytesAsync(targetFile);
+            for (int attempt = 0; attempt < 2; attempt++)
+            {
+                var response = await service.ProcessAsync(new ServiceRequest
+                {
+                    Command = move ? "sheet.move-to-file" : "sheet.copy-to-file",
+                    Args = JsonSerializer.Serialize(new { sourceFile, sourceSheet = "Sheet1", targetFile })
+                });
+                if (response.SessionId is { } retained)
+                    sessions[retained] = 0;
+                Assert.False(response.Success);
+                Assert.Contains("IRM/AIP", response.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+                Assert.Null(response.SessionId);
+                await AssertSessionIdsAsync(service);
+            }
+            Assert.Equal(beforeSource, await File.ReadAllBytesAsync(sourceFile));
+            Assert.Equal(beforeTarget, await File.ReadAllBytesAsync(targetFile));
+            string reopened = await OpenSessionAsync(service, sourceFile);
+            sessions[reopened] = 0;
+            await CloseSessionAsync(service, reopened, save: false);
+            sessions.TryRemove(reopened, out _);
+        });
+    }
+
+    [Theory]
     [InlineData(false, ".xlsx")]
     [InlineData(true, ".xlsx")]
     [InlineData(false, ".xlsm")]
