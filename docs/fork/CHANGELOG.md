@@ -54,6 +54,17 @@ retains the original project's version numbers and contributor credits.
 
 ## Unreleased
 
+### Keep edits within the selected cells and files
+
+- Single-cell find and replace stay within the requested address. For a fill or series, include the source and at least one destination. A selection containing only the source is rejected before writing.
+- Range writes reject embedded NUL characters and overlong entries before writing any cells in the grid. See [text limits and partial replacements](../reference/range.md#bulk-text-and-formulas).
+- Copying or moving a sheet into a CSV or text file now stops before either workbook changes. Save templates as workbooks before transferring sheets. A source with a VBA project needs a supported macro-enabled target (XLSM, XLSB or XLS), even if the selected sheet has no code. Excel can silently skip a transfer. The service now checks the worksheet counts before saving and reports unconfirmed transfers for inspection.
+
+### Interpret saved files and operation results
+
+- Print audits count errors with uncertain visibility separately. Check [the print audit fields](../reference/workbook.md) before relying on the absence of visible errors. Ambiguous worksheet lists, definitions or style records can no longer silently change the scope or indexes in a structure comparison.
+- A successful MCP batch receipt lookup keeps the original operation in `trackedCommand` when known. Cancelling a receipt or process diagnostic lookup no longer asks Excel to show its window.
+
 ### Recover after an interrupted connection
 
 - Compare `controllerId` in session lists and discovery results before reusing a session ID. A new controller can have an empty list while a previous controller still owns the workbook.
