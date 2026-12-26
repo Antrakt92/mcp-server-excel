@@ -164,28 +164,77 @@ public sealed class ProgramTestTransportLifecycleTests(ITestOutputHelper output)
             var vba = structuralResponse.StructuredContent!.Value.GetProperty("vbaProject");
             Assert.Equal("absent", vba.GetProperty("status").GetString());
 
-            var cells = Path.Join(directory.FullName, "cells.xlsx");
-            CreateComparisonPackage(cells, """
+            const string sheetPart = "xl/worksheets/report.xml";
+            const string cellBook = """
                 <workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
                   <sheets><sheet name="Demo" sheetId="1" r:id="rId1"/></sheets>
                 </workbook>
-                """, """
+                """;
+            static string Sheet(int hiddenFlag, string extraCells = "") => $"""
                 <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
-                  <sheetData><row r="2"><c r="A2"><v>123456789</v></c></row></sheetData>
+                  <sheetData><row r="2" hidden="{hiddenFlag}"><c r="A2"><v>123456789</v></c>{extraCells}</row></sheetData>
                 </worksheet>
-                """);
-            var cellResponse = await host.Client.CallToolAsync("file_read", new Dictionary<string, object?>
+                """;
+
+            var cells = Path.Join(directory.FullName, "cells.xlsx");
+            var hidden = Path.Join(directory.FullName, "hidden.xlsx");
+            var shared = Path.Join(directory.FullName, "shared.xlsx");
+            CreateComparisonPackage(cells, cellBook, Sheet(0));
+            CreateComparisonPackage(hidden, cellBook, Sheet(1));
+            CreateComparisonPackage(shared, cellBook, Sheet(1, """
+                <c r="B2"><f t="shared" si="1" ref="B2:C2">PrivateFormula(A2)</f><v>987654321</v></c>
+                <c r="C2"><f t="shared" si="1"/></c>
+                """));
+
+            static JsonElement ReadComparison(CallToolResult result)
+            {
+                string json = McpResponseAssertions.ReadText(result, expectedError: false);
+                Assert.DoesNotContain("123456789", json, StringComparison.Ordinal);
+                Assert.DoesNotContain("987654321", json, StringComparison.Ordinal);
+                Assert.DoesNotContain("PrivateFormula", json, StringComparison.Ordinal);
+                return result.StructuredContent!.Value;
+            }
+
+            static void AssertSharedFormula(JsonElement report, string side, bool allowed)
+            {
+                Assert.True(report.GetProperty("success").GetBoolean());
+                Assert.Equal(allowed, report.GetProperty("matchesAllowlist").GetBoolean());
+                var entry = Assert.Single(report.GetProperty("changes").EnumerateArray());
+                Assert.Equal(sheetPart, entry.GetProperty("partName").GetString());
+                Assert.Equal(allowed, entry.GetProperty("allowed").GetBoolean());
+                var summary = report.GetProperty("cellChanges");
+                Assert.False(summary.GetProperty("complete").GetBoolean());
+                Assert.True(summary.GetProperty("unsupported").GetBoolean());
+                Assert.Equal(1, summary.GetProperty("matchedSheets").GetInt32());
+                Assert.Equal(0, summary.GetProperty("comparedSheets").GetInt32());
+                Assert.Equal("sharedFormula", summary.GetProperty("reasonCode").GetString());
+                Assert.Equal(side, summary.GetProperty("side").GetString());
+                Assert.Equal(sheetPart, summary.GetProperty("part").GetString());
+            }
+
+            var cellArguments = new Dictionary<string, object?>
             {
                 ["action"] = "compare-packages",
                 ["before_path"] = cells,
-                ["after_path"] = cells,
+                ["after_path"] = hidden,
                 ["include_cell_changes"] = true
-            }, cancellationToken: cancellation.Token);
-            Assert.False(cellResponse.IsError, cellResponse.StructuredContent?.GetRawText());
-            var cellPayload = cellResponse.StructuredContent!.Value;
-            Assert.True(cellPayload.GetProperty("cellChanges").GetProperty("complete").GetBoolean());
+            };
+            var cellPayload = ReadComparison(await host.Client.CallToolAsync("file_read", cellArguments,
+                cancellationToken: cancellation.Token));
+            Assert.False(cellPayload.GetProperty("matchesAllowlist").GetBoolean());
             Assert.False(cellPayload.TryGetProperty("structure", out _));
-            Assert.DoesNotContain("123456789", cellPayload.GetRawText(), StringComparison.Ordinal);
+            var cellChanges = cellPayload.GetProperty("cellChanges");
+            Assert.True(cellChanges.GetProperty("complete").GetBoolean());
+            Assert.Equal(1, cellChanges.GetProperty("matchedSheets").GetInt32());
+            Assert.Equal(1, cellChanges.GetProperty("comparedSheets").GetInt32());
+            Assert.Equal(1, cellChanges.GetProperty("rowVisibilityChanges").GetInt32());
+            Assert.Equal(0, cellChanges.GetProperty("constants").GetInt32());
+
+            cellArguments["after_path"] = shared;
+            cellArguments["allowed_parts"] = new[] { sheetPart };
+            var unsupported = ReadComparison(await host.Client.CallToolAsync("file_read", cellArguments,
+                cancellationToken: cancellation.Token));
+            AssertSharedFormula(unsupported, "after", allowed: true);
 
             var malformedMetadata = Path.Join(directory.FullName, "malformed-metadata.xlsx");
             CreateComparisonPackage(malformedMetadata,
@@ -212,13 +261,14 @@ public sealed class ProgramTestTransportLifecycleTests(ITestOutputHelper output)
                 ["commands"] = new object[]
                 {
                     new { command = "session.compare-packages", args = new { beforePath = before, afterPath = after, includeVbaProject = true } },
-                    new { command = "session.compare-packages", args = new { beforePath = cells, afterPath = cells, includeCellChanges = true } }
+                    new { command = "session.compare-packages", args = new { beforePath = cells, afterPath = hidden, includeCellChanges = true } },
+                    new { command = "session.compare-packages", args = new { beforePath = shared, afterPath = cells, includeCellChanges = true } }
                 }
             }, cancellationToken: cancellation.Token);
-            Assert.False(batch.IsError, batch.StructuredContent?.GetRawText());
-            var results = batch.StructuredContent!.Value.GetProperty("results");
-            Assert.Equal(2, results.GetArrayLength());
-            Assert.True(results[1].GetProperty("cellChanges").GetProperty("complete").GetBoolean());
+            var results = ReadComparison(batch).GetProperty("results");
+            Assert.Equal(3, results.GetArrayLength());
+            Assert.True(JsonElement.DeepEquals(cellChanges, results[1].GetProperty("cellChanges")));
+            AssertSharedFormula(results[2], "before", allowed: false);
             var item = results[0];
             Assert.Equal("session.compare-packages", item.GetProperty("command").GetString());
             Assert.Equal("absent", item.GetProperty("vbaProject").GetProperty("status").GetString());

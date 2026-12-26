@@ -11,14 +11,53 @@ namespace Sbroenne.ExcelMcp.Core.Utilities;
 
 public static partial class WorkbookPackageComparison
 {
+    // Keep diagnostic labels separate from exception messages and workbook content.
+    private sealed class CellReadContext(string side)
+    {
+        internal string Side { get; set; } = side;
+        private string? _part;
+        private string _reason = "unsupportedMetadata";
+
+        internal void Enter(string reason, string? part = null)
+        {
+            _reason = reason;
+            _part = part;
+        }
+
+        internal InvalidDataException Invalid(string reason)
+        {
+            _reason = reason;
+            return new InvalidDataException();
+        }
+
+        internal WorkbookCellChanges Failure(Exception error, CancellationToken token, WorkbookCellChanges? progress = null)
+        {
+            token.ThrowIfCancellationRequested();
+            return new WorkbookCellChanges
+            {
+                Unsupported = true,
+                ReasonCode = error is XmlException || error.InnerException is XmlException ? "xmlReadFailure" : _reason,
+                Side = Side,
+                Part = _part,
+                MatchedSheets = progress?.MatchedSheets,
+                ComparedSheets = progress?.ComparedSheets ?? 0
+            };
+        }
+    }
+
     private static WorkbookCellChanges CompareCells(FileStream beforeFile, PackageInventory before,
         FileStream afterFile, PackageInventory after, CancellationToken token)
     {
+        var result = new WorkbookCellChanges();
+        var context = new CellReadContext("before");
         try
         {
-            var left = new CellBook(beforeFile, before, token);
-            var right = new CellBook(afterFile, after, token);
-            var result = new WorkbookCellChanges();
+            var left = new CellBook(beforeFile, before, token, context);
+            context.Side = "after";
+            var right = new CellBook(afterFile, after, token, context);
+            result.MatchedSheets = left.Sheets.Keys.Count(right.Sheets.ContainsKey);
+            left.ReadLookups();
+            right.ReadLookups();
             foreach (string name in left.Sheets.Keys.Union(right.Sheets.Keys, StringComparer.Ordinal))
             {
                 token.ThrowIfCancellationRequested();
@@ -35,25 +74,21 @@ public static partial class WorkbookPackageComparison
                 else
                 {
                     CompareSheet(name, left.Read(a), right.Read(b), result, token);
+                    result.ComparedSheets++;
                 }
             }
             return result;
         }
-        catch (InvalidDataException) { return Unsupported(); }
-        catch (XmlException) { return Unsupported(); }
-
-        WorkbookCellChanges Unsupported()
-        {
-            // Discard partial counts and parser messages (they can contain workbook data).
-            token.ThrowIfCancellationRequested();
-            return new WorkbookCellChanges { Unsupported = true };
-        }
+        // Coverage survives, but change counts and samples are valid only after the full scan.
+        catch (InvalidDataException error) { return context.Failure(error, token, result); }
+        catch (XmlException error) { return context.Failure(error, token, result); }
     }
 
     private sealed record SavedCell(string? Formula, string? Value, string Style);
     private sealed class CellSheet(string defaultStyle)
     {
-        internal readonly HashSet<int> Rows = [];
+        internal readonly Dictionary<int, bool?> Rows = [];
+        internal bool ZeroHeight;
         internal readonly Dictionary<string, SavedCell> Cells = new(StringComparer.Ordinal);
         internal readonly string DefaultStyle = defaultStyle;
     }
@@ -61,15 +96,31 @@ public static partial class WorkbookPackageComparison
     private static void CompareSheet(string name, CellSheet left, CellSheet right, WorkbookCellChanges result,
         CancellationToken token)
     {
-        foreach (int row in left.Rows.Except(right.Rows))
+        if (left.ZeroHeight != right.ZeroHeight)
         {
-            result.RemovedRows++;
-            result.Sample("removedRow", name, row.ToString(CultureInfo.InvariantCulture));
+            result.DefaultRowVisibilityChanges++;
+            result.Sample("defaultRowVisibility", name);
         }
-        foreach (int row in right.Rows.Except(left.Rows))
+        foreach (int row in left.Rows.Keys.Union(right.Rows.Keys))
         {
-            result.AddedRows++;
-            result.Sample("addedRow", name, row.ToString(CultureInfo.InvariantCulture));
+            token.ThrowIfCancellationRequested();
+            if (!left.Rows.TryGetValue(row, out bool? wasHidden))
+            {
+                result.AddedRows++;
+                result.Sample("addedRow", name, row.ToString(CultureInfo.InvariantCulture));
+            }
+            if (!right.Rows.TryGetValue(row, out bool? hidden))
+            {
+                result.RemovedRows++;
+                result.Sample("removedRow", name, row.ToString(CultureInfo.InvariantCulture));
+            }
+            // With a hidden default, an explicit false can override the default. Do not
+            // multiply a single default change across all the rows that omit the flag.
+            if (left.ZeroHeight || right.ZeroHeight ? wasHidden != hidden : wasHidden.GetValueOrDefault() != hidden.GetValueOrDefault())
+            {
+                result.RowVisibilityChanges++;
+                result.Sample("rowVisibility", name, row.ToString(CultureInfo.InvariantCulture));
+            }
         }
         foreach (string address in left.Cells.Keys.Union(right.Cells.Keys, StringComparer.Ordinal))
         {
@@ -105,50 +156,72 @@ public static partial class WorkbookPackageComparison
         private readonly PackageInventory _inventory;
         private readonly CancellationToken _token;
         private readonly List<string> _strings = [];
-        private readonly string[] _styles;
+        private readonly CellReadContext _context;
+        private readonly string _side;
+        private readonly string? _relationshipsPart;
+        private readonly WorkbookPackageRelationship[] _relationships;
+        private string[] _styles = [""];
         private int _remainingRecords = 500_000;
         private long _remainingBytes = 64 * 1024 * 1024;
         internal Dictionary<string, string> Sheets { get; }
 
-        internal CellBook(FileStream file, PackageInventory inventory, CancellationToken token)
+        internal CellBook(FileStream file, PackageInventory inventory, CancellationToken token, CellReadContext context)
         {
+            _context = context;
+            _side = context.Side;
             _file = file;
             _inventory = inventory;
             _token = token;
+            context.Enter("unsupportedLayout");
             var snapshot = WorkbookPackageStructure.ReadLayout(inventory.Metadata, inventory.Hashes.Keys,
-                inventory.CodeNames, token, includeParentStyles: true);
+                inventory.CodeNames, token, includeParentStyles: false,
+                inspectingPart: part => context.Enter("unsupportedLayout", part));
             Sheets = snapshot.Sheets.Where(s => s.SheetType == "worksheet")
                 .ToDictionary(s => s.Name, s => s.PartName, StringComparer.Ordinal);
-            string? Related(string kind)
-            {
-                var links = snapshot.Relationships.Where(r => r.OwnerPart == snapshot.WorkbookPart &&
-                    WorkbookPackageStructure.IsRelationship(r.Type, kind)).ToArray();
-                if (links.Length == 0)
-                    return null;
-                if (links.Length != 1 || links[0].TargetExists != true)
-                    throw new InvalidDataException();
-                return links[0].TargetPart;
-            }
+            _relationshipsPart = snapshot.WorkbookRelationshipsPart;
+            _relationships = snapshot.Relationships.Where(r => r.OwnerPart == snapshot.WorkbookPart).ToArray();
+        }
 
-            _styles = Related("styles") is string styles ? WorkbookPackageStructure.CellStyleHashes(
-                WorkbookPackageStructure.ReadXml(inventory.Metadata, styles, "styleSheet", token), token) : [""];
-            if (_styles.Length == 0)
+        private string? Related(string kind)
+        {
+            _context.Enter("unsupportedRelationship", _relationshipsPart);
+            var links = _relationships.Where(r => WorkbookPackageStructure.IsRelationship(r.Type, kind)).ToArray();
+            if (links.Length == 0)
+                return null;
+            if (links.Length != 1 || links[0].External || links[0].TargetExists != true)
                 throw new InvalidDataException();
+            return links[0].TargetPart;
+        }
+
+        internal void ReadLookups()
+        {
+            _context.Side = _side;
+            if (Related("styles") is string styles)
+            {
+                _context.Enter("unsupportedStyles", styles);
+                _styles = WorkbookPackageStructure.CellStyleHashes(
+                    WorkbookPackageStructure.ReadXml(_inventory.Metadata, styles, "styleSheet", _token), _token);
+                if (_styles.Length == 0)
+                    throw new InvalidDataException();
+            }
             if (Related("sharedStrings") is string strings)
+            {
+                _context.Enter("unsupportedSharedStrings", strings);
                 Scan(strings, "sst", (reader, ns) =>
                 {
                     if (reader.LocalName == "AlternateContent")
-                        throw new InvalidDataException();
+                        throw _context.Invalid("alternateContent");
                     if (reader.Depth == 1 && reader.LocalName == "si" && reader.NamespaceURI == ns.NamespaceName)
                         _strings.Add(Text(Record(reader), ns));
                 });
+            }
         }
 
         private void Scan(string part, string root, Action<XmlReader, XNamespace> visit)
         {
             var entry = _inventory.Entries[part];
             if ((_remainingBytes -= entry.Length) < 0)
-                throw new InvalidDataException();
+                throw _context.Invalid("xmlByteLimit");
             using var payload = new ZipPayloadStream(_file, entry.DataOffset, entry.CompressedLength,
                 entry.Method == Deflated, _token);
             using var inflated = entry.Method == Deflated ? new DeflateStream(payload, CompressionMode.Decompress) : null;
@@ -174,23 +247,34 @@ public static partial class WorkbookPackageComparison
         private XElement Record(XmlReader reader)
         {
             if (--_remainingRecords < 0)
-                throw new InvalidDataException();
+                throw _context.Invalid("recordLimit");
             using var subtree = reader.ReadSubtree();
             var record = XElement.Load(subtree, LoadOptions.PreserveWhitespace);
             if (record.Descendants().Any(e => e.Name.LocalName == "AlternateContent"))
-                throw new InvalidDataException();
+                throw _context.Invalid("alternateContent");
             return record;
         }
 
         internal CellSheet Read(string part)
         {
+            _context.Side = _side;
+            _context.Enter("unsupportedWorksheet", part);
             var sheet = new CellSheet(_styles[0]);
-            bool found = false, inData = false;
+            bool found = false, inData = false, foundFormat = false;
             int row = 0;
             Scan(part, "worksheet", (reader, ns) =>
             {
                 bool opening = reader.NodeType == XmlNodeType.Element;
-                if (reader.Depth == 1 && reader.LocalName == "sheetData" && reader.NamespaceURI == ns.NamespaceName)
+                if (opening && reader.NamespaceURI == ns.NamespaceName && reader.LocalName is "sheetData" or "sheetFormatPr" && reader.Depth != 1)
+                    throw _context.Invalid("unsupportedWorksheet");
+                if (opening && reader.Depth == 1 && reader.LocalName == "sheetFormatPr" && reader.NamespaceURI == ns.NamespaceName)
+                {
+                    if (foundFormat)
+                        throw _context.Invalid("duplicateSheetFormat");
+                    foundFormat = true;
+                    sheet.ZeroHeight = Flag(reader, "zeroHeight");
+                }
+                else if (reader.Depth == 1 && reader.LocalName == "sheetData" && reader.NamespaceURI == ns.NamespaceName)
                 {
                     if (opening && found)
                         throw new InvalidDataException();
@@ -205,9 +289,14 @@ public static partial class WorkbookPackageComparison
                     {
                         if (opening)
                         {
+                            if (--_remainingRecords < 0)
+                                throw _context.Invalid("recordLimit");
+                            _context.Enter("invalidRow", part);
                             row = Index(reader, "r", 1048576);
-                            if (--_remainingRecords < 0 || !sheet.Rows.Add(row))
-                                throw new InvalidDataException();
+                            bool? hidden = reader.GetAttribute("hidden") is null ? null : Flag(reader, "hidden");
+                            if (!sheet.Rows.TryAdd(row, hidden))
+                                throw _context.Invalid("duplicateRow");
+                            _context.Enter("unsupportedWorksheet", part);
                         }
                     }
                     else if (reader.Depth == 3 && reader.LocalName == "c" && opening)
@@ -215,9 +304,10 @@ public static partial class WorkbookPackageComparison
                         string address = reader.GetAttribute("r") ?? "";
                         if (address.Length is 0 or > 10 || address.Any(c => !char.IsAsciiLetterUpper(c) && !char.IsAsciiDigit(c)) ||
                             !RangeHelpers.TryParseCellReference(address, out _, out int cellRow) || cellRow != row ||
-                            address.AsSpan().TrimStart("ABCDEFGHIJKLMNOPQRSTUVWXYZ").StartsWith("0", StringComparison.Ordinal) ||
-                            !sheet.Cells.TryAdd(address, Parse(Record(reader), ns)))
-                            throw new InvalidDataException();
+                            address.AsSpan().TrimStart("ABCDEFGHIJKLMNOPQRSTUVWXYZ").StartsWith("0", StringComparison.Ordinal))
+                            throw _context.Invalid("invalidCellAddress");
+                        if (!sheet.Cells.TryAdd(address, Parse(Record(reader), ns)))
+                            throw _context.Invalid("duplicateCell");
                     }
                     else
                         throw new InvalidDataException();
@@ -228,40 +318,47 @@ public static partial class WorkbookPackageComparison
             return sheet;
         }
 
-        private static string Text(XElement element, XNamespace ns)
+        private string Text(XElement element, XNamespace ns)
         {
             // Resolve once, keeping comparisons bounded even for frequently reused long strings.
             string text = string.Concat(element.Elements().Select(e => e.Name == ns + "t" ? e.Value :
                 e.Name == ns + "r" ? e.Element(ns + "t")?.Value : null));
             if (text.Length > 65534)
-                throw new InvalidDataException();
+                throw _context.Invalid("textLimit");
             return "s:" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
         }
 
-        private static string Lookup(IReadOnlyList<string> values, string? raw) =>
+        private string Lookup(IReadOnlyList<string> values, string? raw, string reason) =>
             int.TryParse(raw, NumberStyles.None, CultureInfo.InvariantCulture, out int index) && index < values.Count
-                ? values[index] : throw new InvalidDataException();
+                ? values[index] : throw _context.Invalid(reason);
 
         private SavedCell Parse(XElement cell, XNamespace ns)
         {
             var f = cell.Element(ns + "f");
-            if (f is not null && ((string?)f.Attribute("t") is not (null or "normal") || f.Value.Length == 0) ||
-                cell.Elements(ns + "f").Skip(1).Any() || cell.Elements(ns + "v").Skip(1).Any() ||
-                cell.Elements(ns + "is").Skip(1).Any())
-                throw new InvalidDataException();
+            if ((string?)f?.Attribute("t") is { } kind and not "normal")
+                throw _context.Invalid(kind switch
+                {
+                    "shared" => "sharedFormula",
+                    "array" => "arrayFormula",
+                    "dataTable" => "dataTableFormula",
+                    _ => "unsupportedFormula"
+                });
+            if (f?.Value.Length == 0 || cell.Elements(ns + "f").Skip(1).Any() ||
+                cell.Elements(ns + "v").Skip(1).Any() || cell.Elements(ns + "is").Skip(1).Any())
+                throw _context.Invalid("invalidCell");
             string? raw = cell.Element(ns + "v")?.Value;
             string type = (string?)cell.Attribute("t") ?? "n";
             var inline = cell.Element(ns + "is");
             string? value = type switch
             {
                 "inlineStr" when inline is not null && raw is null => Text(inline, ns),
-                _ when inline is not null => throw new InvalidDataException(),
-                "s" => Lookup(_strings, raw),
+                _ when inline is not null => throw _context.Invalid("invalidCell"),
+                "s" => Lookup(_strings, raw, "invalidSharedStringIndex"),
                 "n" when raw == "" => null,
                 "str" or "n" or "b" or "d" or "e" => raw is null ? null : type + ":" + raw,
-                _ => throw new InvalidDataException()
+                _ => throw _context.Invalid("unsupportedCellType")
             };
-            return new SavedCell(f?.Value, value, Lookup(_styles, (string?)cell.Attribute("s") ?? "0"));
+            return new SavedCell(f?.Value, value, Lookup(_styles, (string?)cell.Attribute("s") ?? "0", "invalidStyleIndex"));
         }
     }
 }

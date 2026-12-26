@@ -61,24 +61,26 @@ public static partial class WorkbookPackageComparison
         HashSet<string> allowlist, CancellationToken cancellationToken, bool includeStructure = false,
         bool includeVbaProject = false, bool includeCellChanges = false)
     {
-        bool cellsAvailable = includeCellChanges;
-        PackageInventory Inventory(FileStream stream, string file)
+        WorkbookCellChanges? cellFailure = null;
+        PackageInventory Inventory(FileStream stream, string file, string side)
         {
             string extension = Path.GetExtension(file);
+            var optional = includeCellChanges && !includeStructure && cellFailure is null ? new CellReadContext(side) : null;
             try
             {
-                return ReadInventory(stream, extension, cancellationToken, includeStructure || cellsAvailable, includeVbaProject);
+                return ReadInventory(stream, extension, cancellationToken, includeStructure || optional is not null,
+                    includeVbaProject, cellContext: optional);
             }
-            catch (InvalidDataException) when (cellsAvailable && !includeStructure)
+            catch (InvalidDataException error) when (optional is not null)
             {
                 // Retry only the mandatory inventory. Its validation failures still propagate.
-                cellsAvailable = false;
+                cellFailure = optional.Failure(error, cancellationToken);
                 return ReadInventory(stream, extension, cancellationToken, false, includeVbaProject);
             }
         }
 
-        var beforeInventory = Inventory(beforeStream, beforeFile);
-        var afterInventory = Inventory(afterStream, afterFile);
+        var beforeInventory = Inventory(beforeStream, beforeFile, "before");
+        var afterInventory = Inventory(afterStream, afterFile, "after");
         var before = beforeInventory.Hashes;
         var after = afterInventory.Hashes;
         var changes = new List<WorkbookPackagePartChange>();
@@ -120,7 +122,7 @@ public static partial class WorkbookPackageComparison
             MatchesAllowlist = changes.All(part => part.Allowed),
             Changes = changes,
             Structure = structure,
-            CellChanges = !includeCellChanges ? null : !cellsAvailable ? new WorkbookCellChanges { Unsupported = true } : CompareCells(
+            CellChanges = !includeCellChanges ? null : cellFailure ?? CompareCells(
                 beforeStream, beforeInventory, afterStream, afterInventory, cancellationToken),
             VbaProject = includeVbaProject ? CompareVbaProjects(
                 beforeStream, beforeInventory, afterStream, afterInventory, cancellationToken) : null
@@ -224,7 +226,7 @@ public static partial class WorkbookPackageComparison
 
     private static PackageInventory ReadInventory(
         FileStream stream, string extension, CancellationToken cancellationToken, bool includeStructure, bool includeVbaProject,
-        bool printAudit = false)
+        bool printAudit = false, CellReadContext? cellContext = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var entries = ReadZipDirectory(stream, cancellationToken);
@@ -252,6 +254,7 @@ public static partial class WorkbookPackageComparison
         var codeNames = new Dictionary<string, string?>(StringComparer.Ordinal);
         var typesBytes = new byte[contentTypes.Length];
         hashes.Add(contentTypes.Name, HashEntry(stream, contentTypes, digest, buffer, typesBytes, cancellationToken));
+        cellContext?.Enter("unsupportedMetadata", contentTypes.Name);
         var types = ReadMetadata(contentTypes, ContentTypesNamespace + "Types", typesBytes);
         (Dictionary<string, string> Overrides, Dictionary<string, string> Defaults)? partTypes =
             includeStructure ? ReadContentTypes(types) : null;
@@ -263,6 +266,7 @@ public static partial class WorkbookPackageComparison
         {
             if (entry == contentTypes)
                 continue;
+            cellContext?.Enter("unsupportedMetadata", entry.Name);
             string? contentType = partTypes?.Overrides.GetValueOrDefault("/" + entry.Name) ??
                 partTypes?.Defaults.GetValueOrDefault(Path.GetExtension(entry.Name).TrimStart('.'));
             bool isMetadata = entry == relationships || includeStructure &&
@@ -272,7 +276,10 @@ public static partial class WorkbookPackageComparison
             if (isMetadata)
             {
                 if (entry.Length > 2 * MaxMetadataBytes || includeStructure && metadataBytes + entry.Length > 16 * MaxMetadataBytes)
+                {
+                    cellContext?.Enter("metadataLimit", entry.Name);
                     throw new InvalidDataException("The package exceeds the structural metadata size limit.");
+                }
                 captured = new byte[entry.Length];
                 metadataBytes += entry.Length;
             }
@@ -298,8 +305,7 @@ public static partial class WorkbookPackageComparison
     {
         const string relationshipType = "http://schemas.microsoft.com/office/2006/relationships/vbaProject";
         const string vbaContentType = "application/vnd.ms-office.vbaProject";
-        int separator = workbook.LastIndexOf('/') + 1;
-        string relationshipPart = workbook[..separator] + "_rels/" + workbook[separator..] + ".rels";
+        string relationshipPart = WorkbookPackageStructure.RelationshipPart(workbook);
         var relationshipEntry = entries.Values.FirstOrDefault(entry => entry.Name.Equals(relationshipPart, StringComparison.OrdinalIgnoreCase));
         if (relationshipEntry is null)
             return (null, null);

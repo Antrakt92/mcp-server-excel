@@ -116,10 +116,112 @@ public sealed class WorkbookPackageVbaComparisonTests : IDisposable
         Assert.True(difference.AttributesChanged);
         Assert.Equal(["VB_Base", "VB_Control"], difference.ChangedAttributes);
         Assert.Equal(control == "PrivateButton" ? "secondFieldOnly" : "changed", difference.ControlChange);
+        Assert.Equal("guidOnly", SourceLabel(difference, "baseChange"));
+        Assert.Null(SourceLabel(difference, "controlOrderChange"));
         string json = JsonSerializer.Serialize(vba);
         Assert.DoesNotContain("Private", json, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("11111111", json);
         Assert.DoesNotContain("22222222", json);
+    }
+
+    private static string? SourceLabel(WorkbookVbaSourceDifference difference, string key) =>
+        JsonSerializer.SerializeToElement(difference, JsonSerializerOptions.Web).TryGetProperty(key, out var value)
+            ? value.GetString() : null;
+
+    [Theory]
+    [InlineData("1{22222222-2222-2222-2222-222222222222}")]
+    [InlineData("0{22222222-2222-2222-2222-22222222222Z}")]
+    [InlineData("0{0x222222-2222-2222-2222-222222222222}")]
+    [InlineData("0{22222222-2222-2222-2222-222222222222}PrivateSuffix")]
+    [InlineData("0{aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa}")]
+    public void CompareVbaProject_RequiresAnIsolatedGuidChangeInTheBaseAttribute(string edited)
+    {
+        string Fixture(string value) => Workbook(Project(source: $"Attribute VB_Base = \"{value}\"\r\nOption Explicit\r\n"));
+        var result = WorkbookPackageComparison.Compare(Fixture("0{AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA}"),
+            Fixture(edited), null, default, includeVbaProject: true);
+        var difference = Assert.Single(result.VbaProject!.SourceDifferences);
+        Assert.Equal("unchanged", difference.TextChange);
+        Assert.Equal("VB_Base", Assert.Single(difference.ChangedAttributes));
+        Assert.Equal("changed", SourceLabel(difference, "baseChange"));
+        Assert.DoesNotContain(edited, JsonSerializer.Serialize(difference));
+    }
+
+    private const string Button = "PrivateButton, 1, 0, MSForms, CommandButton";
+    private const string Label = "PrivateLabel, 2, 0, MSForms, Label";
+    private const string Duplicate = "PrivateButton, 2, 0, MSForms, Label";
+    private const string DuplicateCase = "privatebutton, 2, 0, MSForms, Label";
+    private const string Malformed = "PrivateLabel, x, 0, MSForms, Label";
+
+    [Theory]
+    [InlineData(Button, Label, Label, Button, "orderOnly")]
+    [InlineData(Button, Label, "PrivateLabel, 1, 0, MSForms, Label", "PrivateButton, 2, 0, MSForms, CommandButton", "orderAndSecondField")]
+    [InlineData(Button, Label, Label, "PrivateRenamed, 1, 0, MSForms, CommandButton", null)]
+    [InlineData(Button, Label, Label, "privateButton, 1, 0, MSForms, CommandButton", null)]
+    [InlineData(Button, Label, Label, "PrivateButton, 1, 0, MSForms, TextBox", null)]
+    [InlineData(Button, Label, Label, "PrivateButton, 1, 1, MSForms, CommandButton", null)]
+    [InlineData(Button, Label, Label, Label, null)]
+    [InlineData(Button, Duplicate, Duplicate, Button, null)]
+    [InlineData(Button, DuplicateCase, DuplicateCase, Button, null)]
+    [InlineData(Button, Malformed, Malformed, Button, null)]
+    public void CompareVbaProject_OnlyLabelsVerifiedControlPermutations(
+        string first, string second, string newFirst, string newSecond, string? expected)
+    {
+        string Fixture(string a, string b) => Workbook(Project(source:
+            $"Attribute VB_Control = \"{a}\"\r\nAttribute VB_Control = \"{b}\"\r\nOption Explicit\r\n"));
+
+        var result = WorkbookPackageComparison.Compare(Fixture(first, second), Fixture(newFirst, newSecond),
+            null, default, includeVbaProject: true);
+        Assert.False(result.MatchesAllowlist);
+        Assert.Equal(ProjectPart, Assert.Single(result.Changes).PartName);
+        var vba = Assert.IsType<WorkbookVbaProjectComparison>(result.VbaProject);
+        Assert.Equal(new WorkbookVbaProjectItemChange("module-source", "FixtureForm", "changed"), Assert.Single(vba.Changes));
+        var difference = Assert.Single(vba.SourceDifferences);
+        Assert.Equal("unchanged", difference.TextChange);
+        Assert.Equal("VB_Control", Assert.Single(difference.ChangedAttributes));
+        Assert.Equal("changed", difference.ControlChange);
+        Assert.Null(SourceLabel(difference, "baseChange"));
+        Assert.Equal(expected, SourceLabel(difference, "controlOrderChange"));
+        Assert.DoesNotContain("Private", JsonSerializer.Serialize(vba), StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Theory]
+    [InlineData("Attribute VB_Control = \"PrivateThird, 3, 0, MSForms, Label\"\r\n", "unchanged")]
+    [InlineData("Attribute VB_Control = \"PrivateThird, 3, 0, MSForms, Label\" ' PrivateNote\r\n", "changed")]
+    public void CompareVbaProject_MissingOrCommentedRecordsPreventAnOrderOnlyLabel(string extra, string textChange)
+    {
+        const string first = "Attribute VB_Control = \"" + Button + "\"\r\n";
+        const string second = "Attribute VB_Control = \"" + Label + "\"\r\n";
+        var result = WorkbookPackageComparison.Compare(Workbook(Project(source: first + second + extra)),
+            Workbook(Project(source: second + first)), null, default, includeVbaProject: true);
+        var difference = Assert.Single(result.VbaProject!.SourceDifferences);
+        Assert.Equal(textChange, difference.TextChange);
+        Assert.Equal("changed", difference.ControlChange);
+        Assert.Null(SourceLabel(difference, "controlOrderChange"));
+        Assert.DoesNotContain("Private", JsonSerializer.Serialize(difference), StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Theory]
+    [InlineData(false, " ")]
+    [InlineData(true, " ")]
+    [InlineData(false, "\t")]
+    public void CompareVbaProject_ContinuedCommentsAreTextEvenWhenTheyLookLikeAttributes(bool controls, string space)
+    {
+        string Fixture(bool edited)
+        {
+            string note = $"' note{space}_\r\n";
+            string guid = edited ? "22222222-2222-2222-2222-222222222222" : "11111111-1111-1111-1111-111111111111";
+            string text = controls
+                ? $"{note}Attribute VB_Control = \"{(edited ? Label : Button)}\"\r\n{note}Attribute VB_Control = \"{(edited ? Button : Label)}\""
+                : $"{note}Attribute VB_Base = \"0{{{guid}}}\"";
+            return Workbook(Project(source: $"Private Sub Demo()\r\n{text}\r\nEnd Sub\r\n"));
+        }
+
+        var result = WorkbookPackageComparison.Compare(Fixture(false), Fixture(true), null, default, includeVbaProject: true);
+        var difference = Assert.Single(result.VbaProject!.SourceDifferences);
+        Assert.Equal("changed", difference.TextChange);
+        Assert.Empty(difference.ChangedAttributes);
+        Assert.Null(difference.BaseChange);
+        Assert.Null(difference.ControlOrderChange);
     }
 
     [Theory]
@@ -420,7 +522,49 @@ public sealed class WorkbookPackageVbaComparisonTests : IDisposable
         return content.ToArray();
     }
 
-    private string Workbook(byte[]? project, bool external = false, bool relationship = true)
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void ComparePackages_SeparatesRowVisibilityFromDrawingVbaAndConstantEdits(bool moveAndEdit, bool editCell)
+    {
+        const string sheet = "xl/worksheets/report.xml", drawing = "xl/drawings/drawing1.xml";
+        string before = Workbook(Project(source: "Private Sub Button_Click()\r\nEnd Sub\r\n"), report: (false, 42, 1));
+        string after = Workbook(Project(source: moveAndEdit
+            ? "Private Sub Button_Click()\r\nPrivateAction\r\nEnd Sub\r\n"
+            : "Private Sub Button_Click()\r\nEnd Sub\r\n"), report: (true, editCell ? 123456789 : 42, moveAndEdit ? 2 : 1));
+
+        string[] allowed = moveAndEdit ? [sheet, drawing, ProjectPart] : [sheet];
+        var result = WorkbookPackageComparison.Compare(before, after, allowed, default,
+            includeStructure: true, includeVbaProject: true, includeCellChanges: true);
+        Assert.True(result.MatchesAllowlist);
+        Assert.Equal(allowed.Order(StringComparer.Ordinal), result.Changes.Select(item => item.PartName));
+        var cells = result.CellChanges!;
+        Assert.True(cells.Complete);
+        Assert.Equal(1, cells.RowVisibilityChanges);
+        Assert.Equal(editCell ? 1 : 0, cells.Constants);
+        Assert.Equal(new WorkbookCellChangeSample("rowVisibility", "Report", "7"), cells.Samples[0]);
+        if (editCell)
+            Assert.Equal(new WorkbookCellChangeSample("constant", "Report", "A7"), cells.Samples[1]);
+        var vba = result.VbaProject!;
+        if (moveAndEdit)
+        {
+            Assert.Equal("module-source", Assert.Single(vba.Changes).Category);
+            Assert.Equal("changed", Assert.Single(vba.SourceDifferences).TextChange);
+            var rejected = WorkbookPackageComparison.Compare(before, after, [sheet, ProjectPart], default,
+                includeVbaProject: true, includeCellChanges: true);
+            Assert.False(rejected.MatchesAllowlist);
+            Assert.Equal(drawing, Assert.Single(rejected.Changes, item => !item.Allowed).PartName);
+        }
+        else
+            Assert.Empty(vba.Changes);
+        string json = JsonSerializer.Serialize(result);
+        Assert.DoesNotContain("PrivateAction", json);
+        Assert.DoesNotContain("123456789", json);
+    }
+
+    private string Workbook(byte[]? project, bool external = false, bool relationship = true,
+        (bool Hidden, int Value, int Anchor)? report = null)
     {
         string path = Path.Combine(Path.GetTempPath(), $"ExcelMcp_VbaPackage_{Guid.NewGuid():N}.xlsm");
         _fixtures.Add(path);
@@ -436,6 +580,8 @@ public sealed class WorkbookPackageVbaComparisonTests : IDisposable
             <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
               <Override PartName="/xl/workbook.xml" ContentType="application/vnd.ms-excel.sheet.macroEnabled.main+xml"/>
               <Override PartName="/{ProjectPart}" ContentType="application/vnd.ms-office.vbaProject"/>
+              {(report is null ? "" : """<Override PartName="/xl/worksheets/report.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>""")}
+              {(report is null ? "" : """<Override PartName="/xl/drawings/drawing1.xml" ContentType="application/vnd.openxmlformats-officedocument.drawing+xml"/>""")}
             </Types>
             """);
         Add("_rels/.rels", """
@@ -443,7 +589,31 @@ public sealed class WorkbookPackageVbaComparisonTests : IDisposable
               <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
             </Relationships>
             """);
-        Add("xl/workbook.xml", "<workbook/>");
+        const string ns = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+        const string rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+        if (report is { } data)
+        {
+            Add("xl/workbook.xml", $"""
+                <workbook xmlns="{ns}" xmlns:r="{rel}"><sheets><sheet name="Report" sheetId="1" r:id="report"/></sheets></workbook>
+                """);
+            Add("xl/worksheets/report.xml", $"""
+                <worksheet xmlns="{ns}" xmlns:r="{rel}"><sheetData>
+                <row r="7" hidden="{(data.Hidden ? 1 : 0)}"><c r="A7"><v>{data.Value}</v></c></row>
+                </sheetData><drawing r:id="draw"/></worksheet>
+                """);
+            Add("xl/worksheets/_rels/report.xml.rels", $"""
+                <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+                  <Relationship Id="draw" Type="{rel}/drawing" Target="../drawings/drawing1.xml"/>
+                </Relationships>
+                """);
+            Add("xl/drawings/drawing1.xml", $"""
+                <wsDr xmlns="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing">
+                  <oneCellAnchor><from><col>0</col><colOff>0</colOff><row>{data.Anchor}</row><rowOff>0</rowOff></from></oneCellAnchor>
+                </wsDr>
+                """);
+        }
+        else
+            Add("xl/workbook.xml", "<workbook/>");
         if (project is not null)
         {
             if (relationship)
@@ -451,6 +621,7 @@ public sealed class WorkbookPackageVbaComparisonTests : IDisposable
                     <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
                       <Relationship Id="vba" Type="http://schemas.microsoft.com/office/2006/relationships/vbaProject"
                         Target="macros/fixture.bin" TargetMode="{(external ? "External" : "Internal")}"/>
+                      {(report is null ? "" : $"""<Relationship Id="report" Type="{rel}/worksheet" Target="worksheets/report.xml"/>""")}
                     </Relationships>
                     """);
             using var entry = archive.CreateEntry(ProjectPart).Open();

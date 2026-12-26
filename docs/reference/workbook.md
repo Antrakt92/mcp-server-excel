@@ -193,18 +193,39 @@ Only common worksheets contribute cell counts. Matching uses exact tab names.
 Values use their saved types and text, resolving shared string indexes.
 Styles compare direct cell formats, excluding conditional formatting, theme
 rendering and rich text runs. Cache differences count only where both cells
-contain formulas. Unsupported formula types (including shared and array
-formulas), missing addresses or limits discard the entire cell summary.
-The cell scan allows 64 MiB of expanded worksheet and shared string XML
-and 500,000 combined rows, cells and shared strings per input.
+contain formulas.
 
-Check `complete` before relying on counts. `unsupported` flags gaps in
-coverage. `truncated` indicates that the address sample reached its limit
-of 128 entries. Counts can still be complete. Added and removed rows
-describe the presence of saved row elements. A renamed sheet can appear
-as a removal and an addition. These differences do not establish who
-edited a workbook or how. `matchesAllowlist` still checks every changed
-part, even when the cell counts show no differences.
+**Check `cellChanges.complete` first.** On an incomplete scan, `unsupported` is
+true. The report discards partial change counts and samples. Zeroes in that
+case cannot establish that the sheets match. `matchedSheets` counts common
+worksheets once both layouts are known. `comparedSheets` counts pairs checked
+in full before the first failure. A scan that stops before matching may omit
+`matchedSheets`. If only `truncated` is true, the 128-entry sample is shortened
+and the totals are still valid.
+
+For example, `reasonCode: sharedFormula`, `side: after`,
+`part: xl/worksheets/sheet2.xml`, `comparedSheets: 1` and `matchedSheets: 3`
+mean that the scanner encountered a shared formula in the second input after
+one successful pair. The formula itself may be unchanged. The diagnostic uses
+a ZIP part name when available and excludes XML text and parser messages.
+
+| Example reason codes | What to check |
+| --- | --- |
+| `sharedFormula`, `arrayFormula`, `dataTableFormula`, `unsupportedFormula` | Formula representations outside the supported normal form |
+| `invalidCellAddress`, `invalidRow`, `duplicateCell`, `invalidStyleIndex`, `invalidSharedStringIndex` | Saved record addresses, flags and lookup tables |
+| `xmlReadFailure`, `alternateContent`, `unsupportedLayout`, `unsupportedRelationship`, `unsupportedWorksheet` | XML reader limits, invalid XML, relationships or unsupported markup in the indicated part |
+| `metadataLimit`, `xmlByteLimit`, `recordLimit` | Metadata limits, 64 MiB of expanded worksheet and shared string XML, or 500,000 combined rows, cells and shared strings per input |
+
+`rowVisibilityChanges` counts changes to saved row `hidden` flags. A
+`rowVisibility` sample gives the row number. On ordinary sheets, an omitted
+flag and explicit false are equivalent. If either sheet has a hidden default,
+an explicit override is distinguished from omission. `defaultRowVisibilityChanges`
+counts changes to `sheetFormatPr.zeroHeight` once per worksheet. These
+observations describe saved flags only. Added and removed rows describe
+physical row records and can overlap with visibility changes. A renamed
+sheet can appear as a removal and an addition. These differences do not
+establish who edited a workbook or how. `matchesAllowlist` still checks every
+changed part, even if the cell scan stops early or reports no differences.
 
 Set MCP `include_structure` to `true`, or add CLI `--include-structure`, for
 structural diagnostics. Batch arguments use `includeStructure`. The optional
@@ -259,6 +280,14 @@ control names and attribute values.
   `controlChange: secondFieldOnly` means only the numeric second field differs.
   Other control record changes, including a different name or type, report
   `changed`. Check designer streams separately.
+- `baseChange` is `guidOnly` when a single canonical `VB_Base` record changes
+  only the GUID in `"0{GUID}"`. Other base edits report `changed`.
+- `controlOrderChange` adds `orderOnly` or `orderAndSecondField` to an existing
+  `controlChange: changed` result for a verified permutation of uniquely named
+  five-field records. The latter also has numeric second-field edits. Missing,
+  ambiguous or renamed controls, type changes and sets over 4,096 records
+  receive no order label. These labels apply to the attributes independently
+  of any edits to the module text.
 - Cache differences remain under `module-cache` and `performance-cache` in
   `changes`. These labels describe saved representations. They cannot establish
   who changed the workbook or whether its behavior stayed the same.

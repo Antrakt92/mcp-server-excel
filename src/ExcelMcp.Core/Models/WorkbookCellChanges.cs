@@ -9,6 +9,16 @@ public sealed class WorkbookCellChanges
     public bool Truncated { get; internal set; }
     /// <summary>Unsupported data or an input limit prevented reliable counts.</summary>
     public bool Unsupported { get; internal set; }
+    /// <summary>Fixed diagnostic code for the first failure, without parser messages.</summary>
+    public string? ReasonCode { get; internal init; }
+    /// <summary>Input that could not be inspected (before or after).</summary>
+    public string? Side { get; internal init; }
+    /// <summary>Validated ZIP entry name when a failure can be localized.</summary>
+    public string? Part { get; internal init; }
+    /// <summary>Worksheets matched by exact name, unknown until both layouts are available.</summary>
+    public int? MatchedSheets { get; internal set; }
+    /// <summary>Fully compared worksheet pairs. Partial change counts are discarded on failure.</summary>
+    public int ComparedSheets { get; internal set; }
     /// <summary>Changed non-formula values, including additions and removals.</summary>
     public int Constants { get; internal set; }
     /// <summary>Changed, added or removed formula definitions.</summary>
@@ -21,6 +31,10 @@ public sealed class WorkbookCellChanges
     public int AddedRows { get; internal set; }
     /// <summary>Missing physical row records on common sheets.</summary>
     public int RemovedRows { get; internal set; }
+    /// <summary>Changed saved row hidden flags, independent of cell contents.</summary>
+    public int RowVisibilityChanges { get; internal set; }
+    /// <summary>Worksheets with a change to the default zeroHeight flag.</summary>
+    public int DefaultRowVisibilityChanges { get; internal set; }
     /// <summary>Worksheet names present only after.</summary>
     public int AddedSheets { get; internal set; }
     /// <summary>Worksheet names present only before.</summary>

@@ -78,6 +78,14 @@ public sealed record WorkbookVbaSourceDifference(string Name, string TextChange,
 
     /// <summary>secondFieldOnly for a numeric second-field edit in matching VB_Control records, otherwise changed or null.</summary>
     public string? ControlChange { get; init; }
+
+    /// <summary>guidOnly for an isolated GUID replacement in a recognized VB_Base record, otherwise changed or null.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? BaseChange { get; init; }
+
+    /// <summary>orderOnly or orderAndSecondField for a verified permutation of uniquely named VB_Control records.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ControlOrderChange { get; init; }
 }
 
 /// <summary>A classified item whose serialized data or presence changed.</summary>

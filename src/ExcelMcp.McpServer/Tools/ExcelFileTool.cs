@@ -127,8 +127,8 @@ public static partial class ExcelFileTool
     /// <param name="after_path">Absolute Windows path to the resulting saved XLSX/XLSM. Required for compare-packages. Batch args key: afterPath.</param>
     /// <param name="allowed_parts">Exact package part names allowed to change. Omit to allow no changes. Batch args key: allowedParts.</param>
     /// <param name="include_structure">Include bounded saved sheet identities, relationships, local name scopes and parent-style candidates. Does not change matchesAllowlist. Batch args key: includeStructure.</param>
-    /// <param name="include_cell_changes">Summarize saved cell changes with counts and sample addresses, excluding values and formula text. Check cellChanges.complete for coverage. Does not change matchesAllowlist. Batch args key: includeCellChanges.</param>
-    /// <param name="include_vba_project">Compare saved VBA modules, forms and project metadata without returning contents. Does not change matchesAllowlist. Batch args key: includeVbaProject.</param>
+    /// <param name="include_cell_changes">Count saved cell and row visibility changes with sample addresses, excluding values and formula text. If cellChanges.complete is false, ignore change counts and check reasonCode, side, part, comparedSheets and matchedSheets. Does not change matchesAllowlist. Batch args key: includeCellChanges.</param>
+    /// <param name="include_vba_project">Compare saved VBA modules, forms and project metadata without returning contents. sourceDifferences explains recognized case, GUID and control order edits alongside strict changes. Does not change matchesAllowlist. Batch args key: includeVbaProject.</param>
     [McpServerTool(Name = "file_read", Title = "Read-Only File Operations", ReadOnly = true,
         Destructive = false)]
     [McpMeta("category", "session")]

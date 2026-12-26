@@ -54,6 +54,17 @@ retains the original project's version numbers and contributor credits.
 | [3.0.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v3.0.0) | 2026-10-29 | Audit sessions, bounded reads, guarded VBA and CLI migration |
 | [2.5.4](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v2.5.4) | 2026-10-25 | First stable fork: process lifetime and portable packages |
 
+## Unreleased
+
+### Find what changed after saving a workbook
+
+- `compare-packages` can now separate a hidden row from a changed cell. When
+  the cell scan stops early, the report discards partial totals and shows
+  the reason, input side, package part when known and number of worksheets checked.
+- VBA comparisons now flag recognizable changes to a form's base GUID and
+  control order alongside the original module differences. The exact list of
+  changed package parts still determines `matchesAllowlist`.
+
 ## 5.20.0 — 2026-12-25
 
 [Download for Windows](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.20.0) · [Compare with 5.19.0](https://github.com/Antrakt92/mcp-server-excel/compare/v5.19.0...v5.20.0) · [Verification results](https://github.com/Antrakt92/mcp-server-excel/releases/download/v5.20.0/VERIFICATION-RESULTS.json)
