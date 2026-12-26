@@ -7,6 +7,7 @@ retains the original project's version numbers and contributor credits.
 
 | Version | Published | Summary |
 | --- | --- | --- |
+| [5.21.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.21.0) | 2026-12-26 | Hidden rows, incomplete cell scans and VBA form metadata in saved files |
 | [5.20.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.20.0) | 2026-12-25 | Visible cell counts and accurate totals for overlapping ranges |
 | [5.19.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.19.0) | 2026-12-25 | Safer cell edits and recovery after a lost reply |
 | [5.18.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.18.0) | 2026-12-21 | Print audit summaries and literal-text CSV imports |
@@ -54,16 +55,47 @@ retains the original project's version numbers and contributor credits.
 | [3.0.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v3.0.0) | 2026-10-29 | Audit sessions, bounded reads, guarded VBA and CLI migration |
 | [2.5.4](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v2.5.4) | 2026-10-25 | First stable fork: process lifetime and portable packages |
 
-## Unreleased
+## 5.21.0 — 2026-12-26
 
-### Find what changed after saving a workbook
+[Download for Windows](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.21.0) · [Compare with 5.20.0](https://github.com/Antrakt92/mcp-server-excel/compare/v5.20.0...v5.21.0) · [Verification results](https://github.com/Antrakt92/mcp-server-excel/releases/download/v5.21.0/VERIFICATION-RESULTS.json)
 
-- `compare-packages` can now separate a hidden row from a changed cell. When
-  the cell scan stops early, the report discards partial totals and shows
-  the reason, input side, package part when known and number of worksheets checked.
-- VBA comparisons now flag recognizable changes to a form's base GUID and
-  control order alongside the original module differences. The exact list of
-  changed package parts still determines `matchesAllowlist`.
+### Find out why a row disappeared
+
+The new [two-file example](https://excelmcp-antrakt.vercel.app/quickstart/#compare-files)
+shows a sales report with one row hidden. Both files contain the same numbers.
+Run [compare-packages](../reference/workbook.md#compare-saved-workbook-packages)
+on the saved files without opening either in Excel.
+
+- Use MCP `file_read` with `action="compare-packages"` and `include_cell_changes=true`,
+  or CLI `session compare-packages --include-cell-changes`. In a batch, set
+  `includeCellChanges`. The inputs are unchanged.
+- `rowVisibilityChanges` counts changes to saved row flags. The example returns
+  one change at row 8 on Sales and zero changes to constants or formulas.
+  `defaultRowVisibilityChanges` counts sheets whose default row visibility changed.
+
+### Check how much of the file was compared
+
+If `cellChanges.complete` is false, discard the zero counts. The scanner drops
+partial results and reports `reasonCode`, the input `side` and the ZIP `part`
+when known. `comparedSheets` counts finished worksheet pairs. `matchedSheets`
+is available after matching. Shared, array and data table formulas can still
+stop the scan. A truncated 128-entry sample can accompany complete totals.
+
+### Review VBA form metadata
+
+With `include_vba_project=true` or `--include-vba-project`, the report can
+identify a GUID-only change in a recognized `VB_Base` record. It can also
+distinguish reordered `VB_Control` records with and without numeric second-field
+changes. These labels supplement the raw module differences. They cannot prove
+that a form still works. The exact changed parts still determine `matchesAllowlist`.
+
+### Verification
+
+The packaged CLI and MCP server passed direct and batch comparisons. Another
+60 generated cases covered row flags, sheet defaults, cell edits and sample
+limits through MCP. In desktop Excel, both clients confirmed 9 of 12 cells
+visible in `Sales!B6:D9` on the second sample. The release checks also covered
+save and reopen, VBA, buttons, shortcuts, controller recovery and process exit.
 
 ## 5.20.0 — 2026-12-25
 

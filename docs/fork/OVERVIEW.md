@@ -4,10 +4,10 @@ This Windows fork connects MCP clients and scripts to desktop Excel. Start with
 the [sample audit](https://excelmcp-antrakt.vercel.app/quickstart/#first-audit),
 [browse the command catalogue](../../FEATURES.md), or check the [fork changelog](CHANGELOG.md).
 
-[Version 5.20.0](CHANGELOG.md#5200--2026-12-25) builds on upstream 2.6.13.
-[Check range visibility](../reference/range.md#how-much-of-a-range-is-visible)
-to count visible and hidden cells even when a selection includes overlapping
-areas. If you lose a reply during an edit, read the
+[Version 5.21.0](CHANGELOG.md#5210--2026-12-26) builds on upstream 2.6.13.
+[Compare two saved files](https://excelmcp-antrakt.vercel.app/quickstart/#compare-files)
+to distinguish hidden rows from cell edits. The [comparison guide](../reference/workbook.md#compare-saved-workbook-packages)
+explains incomplete scans and VBA form metadata. If you lose a reply, read the
 [recovery guide](RECOVERY.md#when-an-mcp-connection-closes)
 before resuming an interrupted edit.
 

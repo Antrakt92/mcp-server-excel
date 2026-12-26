@@ -72,31 +72,31 @@
     <section class="frame section" id="packages" aria-labelledby="packages-heading">
       <div class="section-title">
         <h2 id="packages-heading">1. Choose a package</h2>
-        <p>These are the <a data-release-link href="https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.20.0">5.20.0 Windows x64 downloads</a>. They include the .NET runtime and are unsigned. Compare the file’s SHA‑256 with the checksum for the same filename before installing. For newer builds, check the <a data-release-link href="https://github.com/Antrakt92/mcp-server-excel/releases/latest">latest release</a>.</p>
+        <p>These are the <a data-release-link href="https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.21.0">5.21.0 Windows x64 downloads</a>. They include the .NET runtime and are unsigned. Compare the file’s SHA‑256 with the checksum for the same filename before installing. For newer builds, check the <a data-release-link href="https://github.com/Antrakt92/mcp-server-excel/releases/latest">latest release</a>.</p>
       </div>
       <div class="cards packages">
         <article id="server">
           <p class="package-type">MCP server · ZIP</p>
           <h3>VS Code, Codex &amp; stdio clients</h3>
           <p>Extract to a new folder. Set the full path to <code>Sbroenne.ExcelMcp.McpServer.exe</code> as the local stdio command.</p>
-          <a class="package-download" data-release-link href="https://github.com/Antrakt92/mcp-server-excel/releases/download/v5.20.0/ExcelMcp-Antrakt-MCP-5.20.0-win-x64.zip">Download MCP ZIP <span aria-hidden="true">↓</span></a>
+          <a class="package-download" data-release-link href="https://github.com/Antrakt92/mcp-server-excel/releases/download/v5.21.0/ExcelMcp-Antrakt-MCP-5.21.0-win-x64.zip">Download MCP ZIP <span aria-hidden="true">↓</span></a>
         </article>
         <article id="extension">
           <p class="package-type">Desktop extension · MCPB</p>
           <h3>Claude Desktop</h3>
           <p>Install the local bundle in your client’s extension settings if your device policy allows unsigned extensions.</p>
-          <a class="package-download" data-release-link href="https://github.com/Antrakt92/mcp-server-excel/releases/download/v5.20.0/ExcelMcp-Antrakt-MCPB-5.20.0-win-x64.mcpb">Download MCPB <span aria-hidden="true">↓</span></a>
+          <a class="package-download" data-release-link href="https://github.com/Antrakt92/mcp-server-excel/releases/download/v5.21.0/ExcelMcp-Antrakt-MCPB-5.21.0-win-x64.mcpb">Download MCPB <span aria-hidden="true">↓</span></a>
         </article>
         <article id="cli">
           <p class="package-type">CLI · ZIP</p>
           <h3>PowerShell &amp; scripts</h3>
           <p>Extract to a new folder and run <code>.\excelcli.exe --help</code> in that folder. You can use the CLI without an AI assistant.</p>
-          <a class="package-download" data-release-link href="https://github.com/Antrakt92/mcp-server-excel/releases/download/v5.20.0/ExcelMcp-Antrakt-CLI-5.20.0-win-x64.zip">Download CLI ZIP <span aria-hidden="true">↓</span></a>
+          <a class="package-download" data-release-link href="https://github.com/Antrakt92/mcp-server-excel/releases/download/v5.21.0/ExcelMcp-Antrakt-CLI-5.21.0-win-x64.zip">Download CLI ZIP <span aria-hidden="true">↓</span></a>
         </article>
       </div>
       <div class="link-row setup-links">
-        <a href="https://github.com/Antrakt92/mcp-server-excel/releases/download/v5.20.0/SHA256SUMS">5.20.0 checksums</a>
-        <a href="https://github.com/Antrakt92/mcp-server-excel/releases/download/v5.20.0/VERIFICATION-RESULTS.json">5.20.0 verification</a>
+        <a href="https://github.com/Antrakt92/mcp-server-excel/releases/download/v5.21.0/SHA256SUMS">5.21.0 checksums</a>
+        <a href="https://github.com/Antrakt92/mcp-server-excel/releases/download/v5.21.0/VERIFICATION-RESULTS.json">5.21.0 verification</a>
         <a href="https://github.com/Antrakt92/mcp-server-excel#connect-an-mcp-client">MCP configuration example</a>
       </div>
     </section>
@@ -138,6 +138,25 @@
         <a href="https://github.com/Antrakt92/mcp-server-excel#try-a-read-only-audit">PowerShell sheet list and file hash check <span aria-hidden="true">↗</span></a>
         <a href="/#agents">Preview other questions</a>
       </div>
+    </section>
+
+    <section class="frame section" id="compare-files" aria-labelledby="compare-heading">
+      <div class="section-title">
+        <p class="eyebrow">Optional · Compare saved files</p>
+        <h2 id="compare-heading">Why are only two sales visible?</h2>
+        <p>The first report shows three sales. The second shows two. Download both files and leave them closed. If you already have the sample from step 3, just download the second file.</p>
+      </div>
+      <div class="actions setup-links">
+        <a class="secondary" href="ExcelMcp-Sample-Sales.xlsx" download>Before · XLSX <span aria-hidden="true">↓</span></a>
+        <a class="secondary" href="ExcelMcp-Sales-After.xlsx" download>After · XLSX <span aria-hidden="true">↓</span></a>
+      </div>
+      <p>Give your assistant both full paths and ask it to run <code>file_read</code> with <code>action="compare-packages"</code> and <code>include_cell_changes=true</code>. Did a value change, or is a row hidden?</p>
+      <details class="quickstart-details">
+        <summary>Check your result</summary>
+        <p><strong>Row 8 on Sales is hidden.</strong> The completed scan finds one row visibility change, zero changed constants and zero changed formulas. The sample identifies the row without showing any cell values.</p>
+        <p>Check <code>cellChanges.complete</code> first. If it’s false, the counts are unavailable. Look at <code>reasonCode</code> to see why. With no allowed parts, <code>matchesAllowlist</code> is false here because the worksheet XML changed.</p>
+        <p><a href="https://github.com/Antrakt92/mcp-server-excel/blob/main/docs/reference/workbook.md#compare-saved-workbook-packages">CLI options and comparison guide <span aria-hidden="true">↗</span></a></p>
+      </details>
     </section>
 
     <section class="frame section" aria-labelledby="next-heading">
