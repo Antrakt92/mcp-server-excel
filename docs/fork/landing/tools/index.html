@@ -1,0 +1,507 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Excel MCP tools and actions | Search by task</title>
+  <meta name="description" content="Find Excel MCP tools for comparing XLSX files, exporting PDFs, changing formulas, refreshing Power Query and working with VBA. Browse all 453 actions in version 5.21.0.">
+  <meta name="theme-color" content="#071b21">
+  <meta name="color-scheme" content="dark">
+  <meta name="robots" content="max-image-preview:large">
+  <link rel="canonical" href="https://excelmcp-antrakt.vercel.app/tools/">
+  <link rel="icon" href="/icon.png" type="image/png" sizes="96x96">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Excel MCP · Antrakt Fork">
+  <meta property="og:url" content="https://excelmcp-antrakt.vercel.app/tools/">
+  <meta property="og:title" content="Excel MCP tools and actions">
+  <meta property="og:description" content="Find Excel MCP tools for comparing XLSX files, exporting PDFs, changing formulas, refreshing Power Query and working with VBA. Browse all 453 actions in version 5.21.0.">
+  <meta property="og:image" content="https://excelmcp-antrakt.vercel.app/social-preview.png">
+  <meta property="og:image:width" content="1280">
+  <meta property="og:image:height" content="640">
+  <meta property="og:image:alt" content="Excel MCP for Windows and a preview of the workbook audit demo">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="stylesheet" href="/style.css">
+  <script defer src="/page.js"></script>
+  <link rel="stylesheet" href="/tools/tools.css">
+  <script defer src="/tools/filter.js"></script>
+  <script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "CollectionPage",
+  "name": "Excel MCP tools and actions",
+  "url": "https://excelmcp-antrakt.vercel.app/tools/",
+  "isPartOf": {
+    "@id": "https://excelmcp-antrakt.vercel.app/#website"
+  },
+  "about": {
+    "@id": "https://excelmcp-antrakt.vercel.app/#application"
+  },
+  "description": "Find Excel MCP tools for comparing XLSX files, exporting PDFs, changing formulas, refreshing Power Query and working with VBA. Browse all 453 actions in version 5.21.0.",
+  "inLanguage": "en",
+  "mainEntity": {
+    "@type": "ItemList",
+    "itemListElement": [
+      {
+        "@type": "ListItem",
+        "position": 1,
+        "name": "Files & sessions",
+        "url": "https://excelmcp-antrakt.vercel.app/tools/#files"
+      },
+      {
+        "@type": "ListItem",
+        "position": 2,
+        "name": "Cells & sheets",
+        "url": "https://excelmcp-antrakt.vercel.app/tools/#cells"
+      },
+      {
+        "@type": "ListItem",
+        "position": 3,
+        "name": "Queries & data",
+        "url": "https://excelmcp-antrakt.vercel.app/tools/#data"
+      },
+      {
+        "@type": "ListItem",
+        "position": 4,
+        "name": "Tables & pivots",
+        "url": "https://excelmcp-antrakt.vercel.app/tools/#tables"
+      },
+      {
+        "@type": "ListItem",
+        "position": 5,
+        "name": "Charts & objects",
+        "url": "https://excelmcp-antrakt.vercel.app/tools/#visuals"
+      },
+      {
+        "@type": "ListItem",
+        "position": 6,
+        "name": "VBA & analysis",
+        "url": "https://excelmcp-antrakt.vercel.app/tools/#code"
+      }
+    ]
+  }
+}
+  </script>
+</head>
+<body>
+  <a class="skip" href="#content">Skip to content</a>
+  <header class="site-header">
+    <div class="frame header">
+      <a class="brand" href="/" aria-label="Excel MCP home">
+        <img src="/icon.png" alt="" width="34" height="34">
+        <span>Excel MCP <small>Antrakt Fork</small></span>
+      </a>
+      <nav aria-label="Main navigation">
+        <a href="/demo/">Demo</a>
+        <a href="/quickstart/">Install</a>
+        <a href="#content" aria-current="page">Tools</a>
+        <a href="https://github.com/Antrakt92/mcp-server-excel"><span>GitHub <span aria-hidden="true">↗</span></span></a>
+      </nav>
+    </div>
+  </header>
+  <main id="content" tabindex="-1">
+    <div class="frame watch directory-intro">
+      <div>
+        <p class="eyebrow">Excel MCP · Windows x64 · v5.21.0</p>
+        <h1>Excel MCP tools</h1>
+        <p class="watch-intro">Explore 64 tools and 453 actions for desktop Excel. Open a task to find its tool names and supported actions.</p>
+        <a href="/quickstart/">Install Excel MCP <span aria-hidden="true">→</span></a>
+      </div>
+      <div class="finder" role="search" hidden>
+        <label for="filter">Find a task, tool or action</label>
+        <div class="search-field">
+          <input type="search" id="filter" placeholder="Export PDF" maxlength="100" autocomplete="off" spellcheck="false" aria-controls="results">
+          <button type="button" id="reset">Clear</button>
+        </div>
+        <div class="examples">
+          <button type="button">Compare files</button>
+          <button type="button">PDF</button>
+          <button type="button">VBA</button>
+          <button type="button">Power Query</button>
+        </div>
+        <p role="status" id="count"></p>
+      </div>
+    </div>
+
+    <div class="frame directory-body">
+      <nav aria-label="Tool groups">
+        <a href="#files">Files &amp; sessions</a>
+        <a href="#cells">Cells &amp; sheets</a>
+        <a href="#data">Queries &amp; data</a>
+        <a href="#tables">Tables &amp; pivots</a>
+        <a href="#visuals">Charts &amp; objects</a>
+        <a href="#code">VBA &amp; analysis</a>
+      </nav>
+      <div id="results">
+        <p id="no-results" hidden>Try a shorter search or clear the filter to browse every task.</p>
+        <!-- Task index for 5.21.0. Action names come from tools/list in the published Windows MCP ZIP. -->
+        <section id="files" aria-labelledby="files-heading">
+          <h2 id="files-heading">Files &amp; sessions</h2>
+          <details id="tool-file" data-keywords="XLSX XLSM differences diff hidden rows print audit caches sessions inspect process comparing">
+            <summary><span>Open workbooks and compare saved files</span><small><code>file_read</code> · <code>file</code></small></summary>
+            <dl>
+              <dt><code>file_read</code></dt>
+              <dd><code>audit-print</code> <code>compare-packages</code> <code>discover</code> <code>list</code> <code>notices</code> <code>operation-result</code> <code>process-diagnostics</code> <code>test</code></dd>
+              <dt><code>file</code></dt>
+              <dd><code>attach</code> <code>close</code> <code>create</code> <code>enable-connections</code> <code>enable-editing</code> <code>enable-macros</code> <code>open</code> <code>save</code></dd>
+            </dl>
+            <a href="/quickstart/#compare-files">Compare two sample files <span aria-hidden="true">→</span></a>
+            <a href="https://github.com/Antrakt92/mcp-server-excel/blob/main/docs/reference/workbook.md">Read the guide <span aria-hidden="true">↗</span></a>
+          </details>
+          <details id="tool-workbook" data-keywords="print areas pages document properties save copy external links exporting PDFs">
+            <summary><span>Inspect a workbook or export a PDF</span><small><code>workbook_read</code> · <code>workbook</code></small></summary>
+            <dl>
+              <dt><code>workbook_read</code></dt>
+              <dd><code>get-cell-style</code> <code>get-document-property</code> <code>get-info</code> <code>get-protection</code> <code>get-table-style</code> <code>get-theme</code> <code>get-view-options</code> <code>inspect</code> <code>list-cell-styles</code> <code>list-document-properties</code> <code>list-external-links</code> <code>list-table-styles</code></dd>
+              <dt><code>workbook</code></dt>
+              <dd><code>apply-theme</code> <code>break-external-link</code> <code>create-cell-style</code> <code>create-table-style</code> <code>delete-cell-style</code> <code>delete-document-property</code> <code>delete-table-style</code> <code>export-fixed-format</code> <code>export-print-areas</code> <code>fix-document-inspector</code> <code>inspect-document</code> <code>refresh-all</code> <code>save-as</code> <code>save-copy-as</code> <code>set-auto-save</code> <code>set-document-property</code> <code>set-protection</code> <code>set-view-options</code> <code>update-cell-style</code> <code>update-external-link</code> <code>update-table-style</code></dd>
+            </dl>
+            <a href="https://github.com/Antrakt92/mcp-server-excel/blob/main/docs/reference/workbook.md">Read the guide <span aria-hidden="true">↗</span></a>
+          </details>
+          <details id="tool-batch" data-keywords="automation sequence">
+            <summary><span>Run several commands together</span><small><code>batch</code></small></summary>
+            <dl>
+              <dt><code>batch</code></dt>
+              <dd><code>run</code></dd>
+            </dl>
+            <a href="https://github.com/Antrakt92/mcp-server-excel/blob/main/docs/fork/AGENT-WORKFLOWS.md">Read the guide <span aria-hidden="true">↗</span></a>
+          </details>
+          <details id="tool-window" data-keywords="zoom freeze panes scroll position">
+            <summary><span>Control the Excel window and sheet view</span><small><code>window_read</code> · <code>window</code></small></summary>
+            <dl>
+              <dt><code>window_read</code></dt>
+              <dd><code>get-context</code> <code>get-info</code></dd>
+              <dt><code>window</code></dt>
+              <dd><code>arrange</code> <code>bring-to-front</code> <code>clear-status-bar</code> <code>freeze-panes</code> <code>get-view</code> <code>hide</code> <code>set-display-options</code> <code>set-position</code> <code>set-split</code> <code>set-state</code> <code>set-status-bar</code> <code>set-view</code> <code>set-zoom</code> <code>show</code> <code>unfreeze-panes</code></dd>
+            </dl>
+            <a href="https://github.com/Antrakt92/mcp-server-excel/blob/main/docs/reference/window.md">Read the guide <span aria-hidden="true">↗</span></a>
+          </details>
+          <details id="tool-screenshot" data-keywords="screenshot image picture">
+            <summary><span>Capture a sheet or a range</span><small><code>screenshot</code></small></summary>
+            <dl>
+              <dt><code>screenshot</code></dt>
+              <dd><code>capture</code> <code>capture-sheet</code></dd>
+            </dl>
+            <a href="https://github.com/Antrakt92/mcp-server-excel/blob/main/docs/reference/screenshot.md">Read the guide <span aria-hidden="true">↗</span></a>
+          </details>
+        </section>
+        <section id="cells" aria-labelledby="cells-heading">
+          <h2 id="cells-heading">Cells &amp; sheets</h2>
+          <details id="tool-range" data-keywords="cell contents references spill dependencies tracing changing">
+            <summary><span>Read cells, write values and check formulas</span><small><code>range_read</code> · <code>range</code></small></summary>
+            <dl>
+              <dt><code>range_read</code></dt>
+              <dd><code>get-current-region</code> <code>get-formulas</code> <code>get-info</code> <code>get-number-formats</code> <code>get-special-cells</code> <code>get-spill-info</code> <code>get-used-range</code> <code>get-used-range-info</code> <code>get-values</code> <code>get-values-page</code> <code>inspect-cells</code> <code>trace-dependents</code> <code>trace-precedents</code> <code>validate-formulas</code></dd>
+              <dt><code>range</code></dt>
+              <dd><code>clear-all</code> <code>clear-contents</code> <code>clear-formats</code> <code>copy</code> <code>patch-cells</code> <code>set-formulas</code> <code>set-number-format</code> <code>set-number-formats</code> <code>set-values</code></dd>
+            </dl>
+            <a href="https://github.com/Antrakt92/mcp-server-excel/blob/main/docs/reference/range.md">Read the guide <span aria-hidden="true">↗</span></a>
+          </details>
+          <details id="tool-range_edit" data-keywords="duplicates insert rows columns">
+            <summary><span>Find, replace, filter and sort cells</span><small><code>range_edit_read</code> · <code>range_edit</code></small></summary>
+            <dl>
+              <dt><code>range_edit_read</code></dt>
+              <dd><code>find</code> <code>get-filters</code></dd>
+              <dt><code>range_edit</code></dt>
+              <dd><code>advanced-filter</code> <code>apply-filter</code> <code>auto-fill</code> <code>clear-filters</code> <code>create-series</code> <code>delete-cells</code> <code>delete-columns</code> <code>delete-rows</code> <code>fill</code> <code>insert-cells</code> <code>insert-columns</code> <code>insert-rows</code> <code>remove-duplicates</code> <code>replace</code> <code>sort</code> <code>text-to-columns</code></dd>
+            </dl>
+            <a href="https://github.com/Antrakt92/mcp-server-excel/blob/main/docs/reference/range.md">Read the guide <span aria-hidden="true">↗</span></a>
+          </details>
+          <details id="tool-range_format" data-keywords="visibility validation number styles merged cells column width">
+            <summary><span>Inspect hidden rows and format cells</span><small><code>range_format_read</code> · <code>range_format</code></small></summary>
+            <dl>
+              <dt><code>range_format_read</code></dt>
+              <dd><code>get-format</code> <code>get-format-summary</code> <code>get-merge-info</code> <code>get-style</code> <code>get-validation</code> <code>get-visibility</code></dd>
+              <dt><code>range_format</code></dt>
+              <dd><code>auto-fit-columns</code> <code>auto-fit-rows</code> <code>format</code> <code>merge-cells</code> <code>remove-validation</code> <code>set-column-width</code> <code>set-row-height</code> <code>set-style</code> <code>set-visibility</code> <code>unmerge-cells</code> <code>validate-range</code></dd>
+            </dl>
+            <a href="https://github.com/Antrakt92/mcp-server-excel/blob/main/docs/reference/range.md">Read the guide <span aria-hidden="true">↗</span></a>
+          </details>
+          <details id="tool-range_link" data-keywords="threaded comments cell protection">
+            <summary><span>Manage hyperlinks and comments</span><small><code>range_link_read</code> · <code>range_link</code></small></summary>
+            <dl>
+              <dt><code>range_link_read</code></dt>
+              <dd><code>get-cell-protection</code> <code>get-hyperlink</code> <code>list-hyperlinks</code> <code>list-threaded-comments</code></dd>
+              <dt><code>range_link</code></dt>
+              <dd><code>add-hyperlink</code> <code>add-threaded-comment</code> <code>add-threaded-comment-reply</code> <code>delete-threaded-comment</code> <code>remove-hyperlink</code> <code>set-cell-protection</code> <code>update-hyperlink</code></dd>
+            </dl>
+            <a href="https://github.com/Antrakt92/mcp-server-excel/blob/main/docs/reference/range.md">Read the guide <span aria-hidden="true">↗</span></a>
+          </details>
+          <details id="tool-worksheet" data-keywords="sheets tabs">
+            <summary><span>List, copy and move worksheets</span><small><code>worksheet_read</code> · <code>worksheet</code></small></summary>
+            <dl>
+              <dt><code>worksheet_read</code></dt>
+              <dd><code>list</code></dd>
+              <dt><code>worksheet</code></dt>
+              <dd><code>copy</code> <code>copy-to-file</code> <code>create</code> <code>delete</code> <code>move</code> <code>move-to-file</code> <code>rename</code></dd>
+            </dl>
+            <a href="https://github.com/Antrakt92/mcp-server-excel/blob/main/docs/reference/worksheet.md">Read the guide <span aria-hidden="true">↗</span></a>
+          </details>
+          <details id="tool-worksheet_style" data-keywords="hide sheets breaks outline printing protection">
+            <summary><span>Manage sheet visibility and page setup</span><small><code>worksheet_style_read</code> · <code>worksheet_style</code></small></summary>
+            <dl>
+              <dt><code>worksheet_style_read</code></dt>
+              <dd><code>get-comment</code> <code>get-image-count</code> <code>get-outline-info</code> <code>get-page-breaks</code> <code>get-page-setup</code> <code>get-protection</code> <code>get-shape-count</code> <code>get-tab-color</code> <code>get-visibility</code></dd>
+              <dt><code>worksheet_style</code></dt>
+              <dd><code>add-image</code> <code>add-shape</code> <code>clear-comment</code> <code>clear-outline</code> <code>clear-tab-color</code> <code>group</code> <code>hide</code> <code>set-comment</code> <code>set-outline-settings</code> <code>set-page-breaks</code> <code>set-page-setup</code> <code>set-protection</code> <code>set-tab-color</code> <code>set-visibility</code> <code>show</code> <code>show-outline-levels</code> <code>ungroup</code> <code>very-hide</code></dd>
+            </dl>
+            <a href="https://github.com/Antrakt92/mcp-server-excel/blob/main/docs/reference/worksheet.md">Read the guide <span aria-hidden="true">↗</span></a>
+          </details>
+          <details id="tool-namedrange" data-keywords="names">
+            <summary><span>Work with named ranges</span><small><code>namedrange_read</code> · <code>namedrange</code></small></summary>
+            <dl>
+              <dt><code>namedrange_read</code></dt>
+              <dd><code>list</code> <code>read</code></dd>
+              <dt><code>namedrange</code></dt>
+              <dd><code>create</code> <code>delete</code> <code>update</code> <code>write</code></dd>
+            </dl>
+            <a href="https://github.com/Antrakt92/mcp-server-excel/blob/main/docs/reference/range.md">Read the guide <span aria-hidden="true">↗</span></a>
+          </details>
+          <details id="tool-conditionalformat" data-keywords="colors rules">
+            <summary><span>Review or apply conditional formatting</span><small><code>conditionalformat_read</code> · <code>conditionalformat</code></small></summary>
+            <dl>
+              <dt><code>conditionalformat_read</code></dt>
+              <dd><code>list-rules</code> <code>list-worksheet-rules</code></dd>
+              <dt><code>conditionalformat</code></dt>
+              <dd><code>add-rule</code> <code>clear-rules</code> <code>delete-rule</code> <code>set-rule-priority</code> <code>update-rule</code></dd>
+            </dl>
+            <a href="https://github.com/Antrakt92/mcp-server-excel/blob/main/docs/reference/conditionalformat.md">Read the guide <span aria-hidden="true">↗</span></a>
+          </details>
+        </section>
+        <section id="data" aria-labelledby="data-heading">
+          <h2 id="data-heading">Queries &amp; data</h2>
+          <details id="tool-powerquery" data-keywords="M code queries import transform refreshing">
+            <summary><span>Read, edit and refresh Power Query</span><small><code>powerquery_read</code> · <code>powerquery</code></small></summary>
+            <dl>
+              <dt><code>powerquery_read</code></dt>
+              <dd><code>get-load-config</code> <code>get-privacy-settings</code> <code>list</code> <code>view</code></dd>
+              <dt><code>powerquery</code></dt>
+              <dd><code>create</code> <code>delete</code> <code>evaluate</code> <code>load-to</code> <code>refresh</code> <code>refresh-all</code> <code>rename</code> <code>set-privacy-settings</code> <code>unload</code> <code>update</code></dd>
+            </dl>
+            <a href="https://github.com/Antrakt92/mcp-server-excel/blob/main/docs/reference/powerquery.md">Read the guide <span aria-hidden="true">↗</span></a>
+          </details>
+          <details id="tool-powerquery_trace" data-keywords="diagnostics">
+            <summary><span>Inspect Power Query traces</span><small><code>powerquery_trace_read</code></small></summary>
+            <dl>
+              <dt><code>powerquery_trace_read</code></dt>
+              <dd><code>list</code> <code>summarize</code></dd>
+            </dl>
+            <a href="https://github.com/Antrakt92/mcp-server-excel/blob/main/docs/reference/powerquery.md">Read the guide <span aria-hidden="true">↗</span></a>
+          </details>
+          <details id="tool-querytable" data-keywords="import">
+            <summary><span>Refresh web and text queries</span><small><code>querytable_read</code> · <code>querytable</code></small></summary>
+            <dl>
+              <dt><code>querytable_read</code></dt>
+              <dd><code>get-refresh-status</code> <code>list</code> <code>view</code></dd>
+              <dt><code>querytable</code></dt>
+              <dd><code>cancel-refresh</code> <code>create-text</code> <code>create-web</code> <code>delete</code> <code>refresh</code> <code>set-properties</code></dd>
+            </dl>
+            <a href="https://github.com/Antrakt92/mcp-server-excel/blob/main/docs/reference/querytable.md">Read the guide <span aria-hidden="true">↗</span></a>
+          </details>
+          <details id="tool-connection" data-keywords="OLAP schema connection">
+            <summary><span>Inspect data connections and refresh status</span><small><code>connection_read</code> · <code>connection</code></small></summary>
+            <dl>
+              <dt><code>connection_read</code></dt>
+              <dd><code>discover-olap-schema</code> <code>get-account-settings</code> <code>get-properties</code> <code>get-refresh-status</code> <code>list</code> <code>search-olap-members</code> <code>test</code> <code>view</code></dd>
+              <dt><code>connection</code></dt>
+              <dd><code>cancel-refresh</code> <code>clear-account-hint</code> <code>create</code> <code>delete</code> <code>load-to</code> <code>refresh</code> <code>set-account-settings</code> <code>set-properties</code></dd>
+            </dl>
+            <a href="https://github.com/Antrakt92/mcp-server-excel/blob/main/docs/features/DATA-ANALYTICS.md#data-connections-16-operations">Read the guide <span aria-hidden="true">↗</span></a>
+          </details>
+          <details id="tool-datamodel" data-keywords="Power Pivot DMV">
+            <summary><span>Query the Data Model and manage DAX measures</span><small><code>datamodel_read</code> · <code>datamodel</code></small></summary>
+            <dl>
+              <dt><code>datamodel_read</code></dt>
+              <dd><code>evaluate</code> <code>execute-dmv</code> <code>list-columns</code> <code>list-measures</code> <code>list-tables</code> <code>read</code> <code>read-connection</code> <code>read-info</code> <code>read-table</code></dd>
+              <dt><code>datamodel</code></dt>
+              <dd><code>create-measure</code> <code>delete-measure</code> <code>delete-table</code> <code>refresh</code> <code>rename-table</code> <code>update-measure</code></dd>
+            </dl>
+            <a href="https://github.com/Antrakt92/mcp-server-excel/blob/main/docs/reference/datamodel.md">Read the guide <span aria-hidden="true">↗</span></a>
+          </details>
+          <details id="tool-datamodel_relationship" data-keywords="data model Power Pivot">
+            <summary><span>Manage relationships between tables</span><small><code>datamodel_relationship_read</code> · <code>datamodel_relationship</code></small></summary>
+            <dl>
+              <dt><code>datamodel_relationship_read</code></dt>
+              <dd><code>list-relationships</code> <code>read-relationship</code></dd>
+              <dt><code>datamodel_relationship</code></dt>
+              <dd><code>create-relationship</code> <code>delete-relationship</code> <code>update-relationship</code></dd>
+            </dl>
+            <a href="https://github.com/Antrakt92/mcp-server-excel/blob/main/docs/reference/datamodel.md">Read the guide <span aria-hidden="true">↗</span></a>
+          </details>
+          <details id="tool-xmlmap" data-keywords="XML mappings">
+            <summary><span>Map and exchange XML data</span><small><code>xmlmap_read</code> · <code>xmlmap</code></small></summary>
+            <dl>
+              <dt><code>xmlmap_read</code></dt>
+              <dd><code>export-xml</code> <code>list</code></dd>
+              <dt><code>xmlmap</code></dt>
+              <dd><code>add</code> <code>delete</code> <code>import-xml</code> <code>map-range</code></dd>
+            </dl>
+            <a href="https://github.com/Antrakt92/mcp-server-excel/blob/main/docs/reference/xmlmap.md">Read the guide <span aria-hidden="true">↗</span></a>
+          </details>
+          <details id="tool-settings" data-keywords="Power Query">
+            <summary><span>Check tracing and native query settings</span><small><code>settings_read</code> · <code>settings</code></small></summary>
+            <dl>
+              <dt><code>settings_read</code></dt>
+              <dd><code>get-native-query-approval</code> <code>get-pq-tracing</code></dd>
+              <dt><code>settings</code></dt>
+              <dd><code>set-native-query-approval</code> <code>set-pq-tracing</code></dd>
+            </dl>
+            <a href="https://github.com/Antrakt92/mcp-server-excel/blob/main/docs/reference/powerquery.md">Read the guide <span aria-hidden="true">↗</span></a>
+          </details>
+        </section>
+        <section id="tables" aria-labelledby="tables-heading">
+          <h2 id="tables-heading">Tables &amp; pivots</h2>
+          <details id="tool-table" data-keywords="structured data">
+            <summary><span>Read and manage Excel tables</span><small><code>table_read</code> · <code>table</code></small></summary>
+            <dl>
+              <dt><code>table_read</code></dt>
+              <dd><code>get-data</code> <code>get-dax</code> <code>list</code> <code>preflight</code> <code>read</code></dd>
+              <dt><code>table</code></dt>
+              <dd><code>add-to-data-model</code> <code>append</code> <code>create</code> <code>create-from-dax</code> <code>delete</code> <code>rename</code> <code>resize</code> <code>set-column-total</code> <code>set-style</code> <code>toggle-totals</code> <code>update-dax</code></dd>
+            </dl>
+            <a href="https://github.com/Antrakt92/mcp-server-excel/blob/main/docs/reference/table.md">Read the guide <span aria-hidden="true">↗</span></a>
+          </details>
+          <details id="tool-table_column" data-keywords="filters">
+            <summary><span>Filter, sort and format table columns</span><small><code>table_column_read</code> · <code>table_column</code></small></summary>
+            <dl>
+              <dt><code>table_column_read</code></dt>
+              <dd><code>get-column-number-format</code> <code>get-filters</code> <code>get-structured-reference</code></dd>
+              <dt><code>table_column</code></dt>
+              <dd><code>add-column</code> <code>apply-filter</code> <code>clear-filters</code> <code>remove-column</code> <code>rename-column</code> <code>set-column-number-format</code> <code>sort</code> <code>sort-multi</code></dd>
+            </dl>
+            <a href="https://github.com/Antrakt92/mcp-server-excel/blob/main/docs/reference/table.md">Read the guide <span aria-hidden="true">↗</span></a>
+          </details>
+          <details id="tool-pivottable" data-keywords="pivot tables cache">
+            <summary><span>Build and refresh PivotTables</span><small><code>pivottable_read</code> · <code>pivottable</code></small></summary>
+            <dl>
+              <dt><code>pivottable_read</code></dt>
+              <dd><code>get-cache-options</code> <code>get-connection</code> <code>get-source</code> <code>list</code> <code>read</code></dd>
+              <dt><code>pivottable</code></dt>
+              <dd><code>create-from-datamodel</code> <code>create-from-range</code> <code>create-from-table</code> <code>delete</code> <code>drill-through</code> <code>refresh</code> <code>set-cache-options</code> <code>set-connection</code> <code>set-source</code> <code>share-cache</code></dd>
+            </dl>
+            <a href="https://github.com/Antrakt92/mcp-server-excel/blob/main/docs/reference/pivottable.md">Read the guide <span aria-hidden="true">↗</span></a>
+          </details>
+          <details id="tool-pivottable_field" data-keywords="pivot tables filters">
+            <summary><span>Arrange and filter PivotTable fields</span><small><code>pivottable_field_read</code> · <code>pivottable_field</code></small></summary>
+            <dl>
+              <dt><code>pivottable_field_read</code></dt>
+              <dd><code>get-field-filters</code> <code>get-field-options</code> <code>get-item-expansion</code> <code>get-report-filter</code> <code>get-subtotal-functions</code> <code>list-fields</code></dd>
+              <dt><code>pivottable_field</code></dt>
+              <dd><code>add-column-field</code> <code>add-field-filter</code> <code>add-filter-field</code> <code>add-row-field</code> <code>add-value-field</code> <code>clear-field-filters</code> <code>group-by-date</code> <code>group-by-numeric</code> <code>group-items</code> <code>remove-field</code> <code>set-field-calculation</code> <code>set-field-filter</code> <code>set-field-format</code> <code>set-field-function</code> <code>set-field-name</code> <code>set-field-options</code> <code>set-item-expansion</code> <code>set-report-filter</code> <code>set-subtotal-functions</code> <code>sort-field</code> <code>ungroup-field</code></dd>
+            </dl>
+            <a href="https://github.com/Antrakt92/mcp-server-excel/blob/main/docs/reference/pivottable.md">Read the guide <span aria-hidden="true">↗</span></a>
+          </details>
+          <details id="tool-pivottable_calc" data-keywords="pivot tables calculated fields">
+            <summary><span>Manage pivot calculations and totals</span><small><code>pivottable_calc_read</code> · <code>pivottable_calc</code></small></summary>
+            <dl>
+              <dt><code>pivottable_calc_read</code></dt>
+              <dd><code>get-data</code> <code>get-layout-options</code> <code>list-calculated-fields</code> <code>list-calculated-items</code> <code>list-calculated-members</code></dd>
+              <dt><code>pivottable_calc</code></dt>
+              <dd><code>create-calculated-field</code> <code>create-calculated-item</code> <code>create-calculated-member</code> <code>delete-calculated-field</code> <code>delete-calculated-item</code> <code>delete-calculated-member</code> <code>set-grand-totals</code> <code>set-layout</code> <code>set-layout-options</code> <code>set-subtotals</code></dd>
+            </dl>
+            <a href="https://github.com/Antrakt92/mcp-server-excel/blob/main/docs/reference/pivottable.md">Read the guide <span aria-hidden="true">↗</span></a>
+          </details>
+          <details id="tool-slicer" data-keywords="filters">
+            <summary><span>Manage slicers for tables and pivots</span><small><code>slicer_read</code> · <code>slicer</code></small></summary>
+            <dl>
+              <dt><code>slicer_read</code></dt>
+              <dd><code>get-slicer</code> <code>list-slicers</code> <code>list-styles</code> <code>list-table-slicers</code></dd>
+              <dt><code>slicer</code></dt>
+              <dd><code>apply-style</code> <code>clear-timeline-selection</code> <code>connect-pivottable</code> <code>create-slicer</code> <code>create-style</code> <code>create-table-slicer</code> <code>create-timeline</code> <code>delete-slicer</code> <code>delete-table-slicer</code> <code>disconnect-pivottable</code> <code>set-slicer-selection</code> <code>set-table-slicer-selection</code> <code>set-timeline-selection</code> <code>update-slicer</code></dd>
+            </dl>
+            <a href="https://github.com/Antrakt92/mcp-server-excel/blob/main/docs/reference/slicer.md">Read the guide <span aria-hidden="true">↗</span></a>
+          </details>
+        </section>
+        <section id="visuals" aria-labelledby="visuals-heading">
+          <h2 id="visuals-heading">Charts &amp; objects</h2>
+          <details id="tool-chart" data-keywords="graph visualization">
+            <summary><span>Inspect and create charts</span><small><code>chart_read</code> · <code>chart</code></small></summary>
+            <dl>
+              <dt><code>chart_read</code></dt>
+              <dd><code>list</code> <code>read</code></dd>
+              <dt><code>chart</code></dt>
+              <dd><code>create-from-pivottable</code> <code>create-from-range</code> <code>create-from-table</code> <code>delete</code> <code>export-image</code> <code>fit-to-range</code> <code>move</code></dd>
+            </dl>
+            <a href="https://github.com/Antrakt92/mcp-server-excel/blob/main/docs/reference/chart.md">Read the guide <span aria-hidden="true">↗</span></a>
+          </details>
+          <details id="tool-chart_config" data-keywords="graph visualization trendlines">
+            <summary><span>Configure chart series, axes and labels</span><small><code>chart_config_read</code> · <code>chart_config</code></small></summary>
+            <dl>
+              <dt><code>chart_config_read</code></dt>
+              <dd><code>get-axis-number-format</code> <code>get-axis-scale</code> <code>get-error-bars</code> <code>get-gridlines</code> <code>get-plot-options</code> <code>get-point-format</code> <code>get-series-settings</code> <code>get-text-format</code> <code>list-trendlines</code></dd>
+              <dt><code>chart_config</code></dt>
+              <dd><code>add-series</code> <code>add-trendline</code> <code>delete-trendline</code> <code>remove-series</code> <code>set-area-format</code> <code>set-axis-format</code> <code>set-axis-number-format</code> <code>set-axis-scale</code> <code>set-axis-title</code> <code>set-chart-type</code> <code>set-data-labels</code> <code>set-error-bars</code> <code>set-gridlines</code> <code>set-placement</code> <code>set-plot-options</code> <code>set-point-format</code> <code>set-series-axis-group</code> <code>set-series-chart-type</code> <code>set-series-format</code> <code>set-source-range</code> <code>set-style</code> <code>set-text-format</code> <code>set-title</code> <code>set-trendline</code> <code>show-legend</code></dd>
+            </dl>
+            <a href="https://github.com/Antrakt92/mcp-server-excel/blob/main/docs/reference/chart.md">Read the guide <span aria-hidden="true">↗</span></a>
+          </details>
+          <details id="tool-drawing" data-keywords="button drawing objects sparklines">
+            <summary><span>Work with shapes, images and form controls</span><small><code>drawing_read</code> · <code>drawing</code></small></summary>
+            <dl>
+              <dt><code>drawing_read</code></dt>
+              <dd><code>get-object</code> <code>get-sparkline</code> <code>list-objects</code> <code>list-sparklines</code></dd>
+              <dt><code>drawing</code></dt>
+              <dd><code>add-connector</code> <code>add-form-control</code> <code>add-image</code> <code>add-shape</code> <code>add-sparkline</code> <code>add-text-box</code> <code>align-objects</code> <code>delete-object</code> <code>delete-sparkline</code> <code>distribute-objects</code> <code>duplicate-object</code> <code>group-objects</code> <code>set-z-order</code> <code>ungroup-object</code> <code>update-object</code> <code>update-sparkline</code></dd>
+            </dl>
+            <a href="https://github.com/Antrakt92/mcp-server-excel/blob/main/docs/reference/drawing.md">Read the guide <span aria-hidden="true">↗</span></a>
+          </details>
+        </section>
+        <section id="code" aria-labelledby="code-heading">
+          <h2 id="code-heading">VBA &amp; analysis</h2>
+          <details id="tool-vba" data-keywords="Visual Basic for Applications macro XLSM procedures working with">
+            <summary><span>Review VBA code, edit modules and run macros</span><small><code>vba_read</code> · <code>vba</code></small></summary>
+            <dl>
+              <dt><code>vba_read</code></dt>
+              <dd><code>list</code> <code>read</code> <code>references</code> <code>search</code> <code>status</code> <code>view</code></dd>
+              <dt><code>vba</code></dt>
+              <dd><code>delete</code> <code>import</code> <code>invoke</code> <code>protect-project</code> <code>rename-component</code> <code>replace-module</code> <code>replace-procedure</code> <code>run</code> <code>unlock-project</code> <code>update</code> <code>verify-password</code></dd>
+            </dl>
+            <a href="https://github.com/Antrakt92/mcp-server-excel/blob/main/docs/fork/AGENT-WORKFLOWS.md">Read the guide <span aria-hidden="true">↗</span></a>
+          </details>
+          <details id="tool-calculation_mode" data-keywords="formula precision">
+            <summary><span>Check calculation settings and recalculate</span><small><code>calculation_mode_read</code> · <code>calculation_mode</code></small></summary>
+            <dl>
+              <dt><code>calculation_mode_read</code></dt>
+              <dd><code>get-settings</code></dd>
+              <dt><code>calculation_mode</code></dt>
+              <dd><code>calculate</code> <code>set-precision</code> <code>set-settings</code></dd>
+            </dl>
+            <a href="https://github.com/Antrakt92/mcp-server-excel/blob/main/docs/reference/calculation.md">Read the guide <span aria-hidden="true">↗</span></a>
+          </details>
+          <details id="tool-analysis" data-keywords="data tables scenarios">
+            <summary><span>Use Goal Seek and what-if scenarios</span><small><code>analysis_read</code> · <code>analysis</code></small></summary>
+            <dl>
+              <dt><code>analysis_read</code></dt>
+              <dd><code>list-scenarios</code></dd>
+              <dt><code>analysis</code></dt>
+              <dd><code>create-data-table</code> <code>create-scenario</code> <code>create-scenario-summary</code> <code>delete-scenario</code> <code>goal-seek</code> <code>show-scenario</code> <code>update-scenario</code></dd>
+            </dl>
+            <a href="https://github.com/Antrakt92/mcp-server-excel/blob/main/docs/reference/analysis.md">Read the guide <span aria-hidden="true">↗</span></a>
+          </details>
+          <details id="tool-pythoninexcel" data-keywords="Python results">
+            <summary><span>Work with Python in Excel formulas</span><small><code>pythoninexcel</code></small></summary>
+            <dl>
+              <dt><code>pythoninexcel</code></dt>
+              <dd><code>get-result</code> <code>set-formula</code></dd>
+            </dl>
+            <a href="https://github.com/Antrakt92/mcp-server-excel/blob/main/docs/features/AUTOMATION-ADVANCED.md">Read the guide <span aria-hidden="true">↗</span></a>
+          </details>
+        </section>
+      </div>
+    </div>
+    <aside class="frame directory-note">
+      <h2>Before running a tool</h2>
+      <p>This index reflects the <a href="https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.21.0">5.21.0 Windows release</a>. Check the connected server’s schema for parameters and permissions. Some actions can change files or run macros. For a first check, <a href="/quickstart/#first-audit">audit the sample in read-only mode</a>.</p>
+    </aside>
+  </main>
+  <footer class="frame footer">
+    <p>Independent MIT-licensed fork of <a href="https://github.com/sbroenne/mcp-server-excel">Stefan Broenner’s ExcelMcp</a>.</p>
+    <nav aria-label="Project links">
+      <a href="https://github.com/Antrakt92/mcp-server-excel/blob/main/docs/fork/CHANGELOG.md">Changelog</a>
+      <a href="https://github.com/Antrakt92/mcp-server-excel/blob/main/CONTRIBUTING.md">Contribute</a>
+      <a href="https://github.com/Antrakt92/mcp-server-excel/blob/main/SECURITY.md">Security</a>
+      <a href="https://github.com/Antrakt92/mcp-server-excel/blob/main/PRIVACY.md">Privacy</a>
+      <a href="https://github.com/Antrakt92/mcp-server-excel/issues/new/choose">Report an issue</a>
+    </nav>
+  </footer>
+</body>
+</html>

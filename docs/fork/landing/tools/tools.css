@@ -1,0 +1,46 @@
+.directory-intro, .directory-body { display: grid; align-items: start; gap: clamp(1.25rem, 5vw, 5rem); }
+.directory-intro { grid-template-columns: 1fr 1fr; align-items: center; padding-bottom: clamp(2rem, 5vw, 4rem); }
+.directory-intro h1 { font-size: clamp(2.4rem, 5vw, 4rem); }
+.directory-intro a { font-weight: 650; }
+.directory-intro .watch-intro { max-width: 46ch; font-size: 1.08rem; margin-block: 1rem; }
+.finder { min-width: 0; padding: clamp(1rem, 2.4vw, 1.75rem); border: 1px solid var(--line); background: var(--surface); border-radius: 1rem; }
+.finder label { display: block; font-weight: 660; }
+.search-field, .examples { display: flex; gap: .45rem; }
+.search-field { margin: .6rem 0 .85rem; }
+.finder input, .finder button { min-height: var(--tap-size); border-radius: .55rem; }
+.finder input { min-width: 0; width: 100%; background: var(--bg); border: 1px solid #507a79; color: var(--text); font: inherit; padding: .55rem .8rem; }
+.finder input::placeholder { color: var(--muted); }
+.finder button { background: var(--accent); color: var(--bg); padding-inline: .85rem; border: 0; }
+.examples { flex-wrap: wrap; }
+.examples button { font-size: .89rem; border: 1px solid #487274; background: transparent; color: var(--accent); padding-inline: .72rem; }
+.finder button:hover { color: var(--bg); background: #d3fff2; }
+#count { color: var(--muted); margin: .8rem 0 0; font: .85rem var(--mono); }
+.directory-body { grid-template-columns: 14rem minmax(0, 1fr); padding-bottom: 3rem; }
+.directory-body nav { display: grid; }
+.directory-body nav a { min-height: var(--tap-size); padding: .65rem .82rem; border-left: 2px solid var(--line); font-weight: 570; color: var(--muted); text-decoration: none; }
+.directory-body nav a:hover, .directory-body nav a:focus-visible { color: var(--accent); background: var(--surface); border-color: var(--accent); }
+#results section { margin-bottom: 2.4rem; }
+#results h2, .directory-note h2 { font-size: clamp(1.45rem, 3vw, 2rem); margin-bottom: 1rem; }
+#results details { border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+#results details[open] { background: var(--surface); padding-bottom: .85rem; }
+#results summary { padding: 1rem .85rem; cursor: pointer; color: var(--accent); }
+#results summary:hover { background: var(--surface); }
+#results summary span { color: var(--text); font-weight: 635; font-size: 1.06rem; }
+#results summary small { margin: .22rem 0 0 1.05rem; display: block; color: var(--muted); font-size: .95rem; }
+#results summary code { color: inherit; }
+#results dl { margin: 0 1rem .85rem; }
+#results dt { margin-top: .8rem; }
+#results dt code { color: var(--accent); font-weight: 670; }
+#results dd { margin: .35rem 0 0; display: flex; flex-wrap: wrap; gap: .36rem; }
+#results dd code { padding: .22rem .52rem; background: var(--bg); border-radius: .3rem; min-width: 0; }
+#results details a { display: inline-block; margin: 0 1rem; padding-block: .6rem; font-size: .94rem; }
+.directory-note { border-top: 1px solid var(--line); padding-block: 2rem; }
+.directory-note p { max-width: 78ch; color: var(--muted); }
+@media (min-width: 52.01rem) and (min-height: 38rem) {
+  .directory-body nav { position: sticky; top: calc(var(--header-height, var(--header-estimate)) + 1.25rem); }
+}
+@media (max-width: 52rem) {
+  .directory-intro, .directory-body { grid-template-columns: minmax(0, 1fr); }
+  .directory-body nav { display: flex; flex-wrap: wrap; gap: .35rem; }
+  .directory-body nav a { border: 1px solid var(--line); border-radius: .45rem; padding-inline: .62rem; font-size: .9rem; }
+}

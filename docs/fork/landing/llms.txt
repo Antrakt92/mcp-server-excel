@@ -31,12 +31,14 @@ After a lost reply, reconnect through the client. A changed controllerId indicat
 - [Interpret cell scan coverage and VBA differences](https://github.com/Antrakt92/mcp-server-excel/blob/main/docs/reference/workbook.md#compare-saved-workbook-packages)
 - [Check saved print areas and export a PDF](https://github.com/Antrakt92/mcp-server-excel/blob/main/docs/reference/workbook.md#check-a-report-before-printing)
 - [Agent workflows](https://github.com/Antrakt92/mcp-server-excel/blob/main/docs/fork/AGENT-WORKFLOWS.md)
-- [Tool catalogue](https://github.com/Antrakt92/mcp-server-excel/blob/main/FEATURES.md)
+- [Search tools and actions](https://excelmcp-antrakt.vercel.app/tools/). This 5.21.0 index lists MCP tool names and action values. Check the connected server's tools/list for its current input schemas.
+- [Feature guides](https://github.com/Antrakt92/mcp-server-excel/blob/main/FEATURES.md)
 - [Demo transcript](https://excelmcp-antrakt.vercel.app/demo/#demo-transcript)
 - [Demo result JSON](https://excelmcp-antrakt.vercel.app/demo-receipt.json)
 
 ## Project
 
+- [Glama directory listing](https://glama.ai/mcp/servers/Antrakt92/mcp-server-excel). Install the Windows build locally. Glama does not host your Excel desktop.
 - [Fork changelog](https://github.com/Antrakt92/mcp-server-excel/blob/main/docs/fork/CHANGELOG.md)
 - [Security and reporting](https://github.com/Antrakt92/mcp-server-excel/blob/main/SECURITY.md)
 - [Privacy and telemetry](https://github.com/Antrakt92/mcp-server-excel/blob/main/PRIVACY.md)
