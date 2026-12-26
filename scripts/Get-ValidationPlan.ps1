@@ -165,6 +165,9 @@ function Get-ValidationPlan {
                 Add-Filter Tooling ScriptSafety 'FullyQualifiedName~DocumentationAnalyzerTests'
                 $plan.DocumentationCounts = $true; $plan.FullSolutionBuild = $true; break
             }
+            '^glama\.json$' {
+                Add-Filter Tooling Packaging 'FullyQualifiedName~ForkReleaseBuildTests.GlamaListing_'; break
+            }
             '^scripts/Build-ForkRelease\.ps1$' {
                 Add-Owner Packaging; Add-Filter Tooling ScriptSafety 'Feature=PreCommit'; break
             }

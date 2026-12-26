@@ -4,6 +4,7 @@
 
 <p align="center">
   <a href="https://excelmcp-antrakt.vercel.app/quickstart/"><strong>Quick Start</strong></a>
+  · <a href="https://excelmcp-antrakt.vercel.app/tools/"><strong>Search tools</strong></a>
   · <a href="https://github.com/Antrakt92/mcp-server-excel/releases/latest"><strong>Download</strong></a>
   · <a href="https://excelmcp-antrakt.vercel.app/demo/"><strong>Watch the 35-second demo</strong></a>
   · <a href="https://excelmcp-antrakt.vercel.app/"><strong>Website</strong></a>
@@ -17,13 +18,15 @@
 
 <a href="#try-a-read-only-audit"><img width="1120" src="docs/fork/sample-audit.svg" alt="Try the sample audit. West leads with $150 of $350 in fictional revenue across 10 units."></a>
 
+**Did a row disappear, or did the numbers change?** [Compare two example files](https://excelmcp-antrakt.vercel.app/quickstart/#compare-files) without opening Excel. The comparison finds one hidden row and no edits to values or formulas. [Find an MCP action](https://excelmcp-antrakt.vercel.app/tools/) for tasks like exporting a PDF, tracing formulas or refreshing Power Query.
+
 **Requires Windows x64, Microsoft Excel 2016 or later and an interactive desktop.** The portable packages include the .NET runtime. Install Excel separately.
 
 **Antrakt Fork** builds on [Stefan Broenner’s ExcelMcp](https://github.com/sbroenne/mcp-server-excel) and uses the native Excel COM interface. For this fork, use the downloads below. The package links in the [upstream README](README.upstream.md) install the original distribution.
 
 ## Choose a package
 
-Choose **one** file under **Assets** in the [latest Windows release](https://github.com/Antrakt92/mcp-server-excel/releases/latest).
+Choose **one** file under **Assets** in the [latest Windows release](https://github.com/Antrakt92/mcp-server-excel/releases/latest). If you found this server on [Glama](https://glama.ai/mcp/servers/Antrakt92/mcp-server-excel) or in the [MCP Registry](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.Antrakt92%2Fmcp-server-excel/versions/latest), use these same local packages. The server runs on your PC alongside Excel.
 
 | Your setup | Download | Get started |
 | --- | --- | --- |

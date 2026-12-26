@@ -92,6 +92,12 @@ For the latest stable build see [current verification results](https://github.co
 The [4.1.0 report](VERIFICATION-4.1.0.md) covers that historical release only.
 Follow [recovery](RECOVERY.md) before switching versions.
 
+### Directory listings
+
+The [Glama listing](https://glama.ai/mcp/servers/Antrakt92/mcp-server-excel) points to the local Windows server. [glama.json](../../glama.json) identifies the GitHub maintainer. Glama's hosted releases require a separate container build. Users with desktop Excel should follow the [Windows setup guide](https://excelmcp-antrakt.vercel.app/quickstart/).
+
+The [searchable index](https://excelmcp-antrakt.vercel.app/tools/) lists names and actions from the indicated release. When refreshing it, use a fresh server from the verified MCP ZIP, initialize it, request `tools/list` and compare every tool name and `inputSchema.properties.action.enum` with the index. Check the tool and action totals, update the version link, and test the search with JavaScript enabled and the disclosures with it disabled. Keep parameters and defaults in the connected server’s schema.
+
 ## Build and verify
 
 Use the SDK in `global.json` and PowerShell 7.4 or later. Follow [scripts/AGENTS.md](../../scripts/AGENTS.md), [testing guidance](../../tests/AGENTS.md) and the repository build instructions. The fork packaging entry point is [scripts/Build-ForkRelease.ps1](../../scripts/Build-ForkRelease.ps1); inspect its help for current parameters.

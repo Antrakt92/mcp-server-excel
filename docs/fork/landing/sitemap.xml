@@ -3,7 +3,7 @@
         xmlns:video="http://www.google.com/schemas/sitemap-video/1.1">
   <url>
     <loc>https://excelmcp-antrakt.vercel.app/</loc>
-    <lastmod>2026-12-25</lastmod>
+    <lastmod>2026-12-26</lastmod>
   </url>
   <url>
     <loc>https://excelmcp-antrakt.vercel.app/demo/</loc>
@@ -19,6 +19,10 @@
   </url>
   <url>
     <loc>https://excelmcp-antrakt.vercel.app/quickstart/</loc>
-    <lastmod>2026-12-25</lastmod>
+    <lastmod>2026-12-26</lastmod>
+  </url>
+  <url>
+    <loc>https://excelmcp-antrakt.vercel.app/tools/</loc>
+    <lastmod>2026-12-26</lastmod>
   </url>
 </urlset>

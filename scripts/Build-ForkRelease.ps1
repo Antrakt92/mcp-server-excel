@@ -118,7 +118,7 @@ function New-ForkMcpBundle {
     [IO.Directory]::CreateDirectory($server) | Out-Null
     $executableName = [IO.Path]::GetFileName($Executable)
     $entryPoint = "server/$executableName"
-    $description = 'MCP for Windows x64 with desktop Microsoft Excel. Audit workbooks, compare saved files and edit VBA.'
+    $description = 'Compare XLSX and XLSM files, refresh Power Query and edit VBA in desktop Excel on Windows x64.'
     $manifest = [ordered]@{
         manifest_version = '0.3'
         name = 'excel-mcp-antrakt'
@@ -128,7 +128,7 @@ function New-ForkMcpBundle {
         long_description = 'Requires Windows x64, Microsoft Excel 2016 or later and an interactive desktop. Based on ExcelMcp by Stefan Broenner and contributors.'
         author = [ordered]@{ name = 'Antrakt92'; url = 'https://github.com/Antrakt92' }
         repository = [ordered]@{ type = 'git'; url = $repository }
-        homepage = $repository
+        homepage = 'https://excelmcp-antrakt.vercel.app/'
         documentation = "$repository/blob/v$Version/README.md"
         support = "$repository/issues"
         icon = 'icon-512.png'
@@ -165,7 +165,12 @@ function New-ForkMcpBundle {
         description = $description
         version = $Version
         repository = [ordered]@{ source = 'github'; url = $repository }
-        websiteUrl = $repository
+        websiteUrl = $manifest.homepage
+        icons = @([ordered]@{
+            src = $manifest.homepage + 'icon.png'
+            mimeType = 'image/png'
+            sizes = @('96x96')
+        })
         packages = @([ordered]@{
             registryType = 'mcpb'
             identifier = "$repository/releases/download/v$Version/$filename"

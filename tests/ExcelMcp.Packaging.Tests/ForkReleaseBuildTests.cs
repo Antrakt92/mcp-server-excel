@@ -15,6 +15,15 @@ public sealed class ForkReleaseBuildTests
 {
     private static string Builder => Path.Combine(RepoRoot, "scripts", "Build-ForkRelease.ps1");
 
+    [Fact]
+    public void GlamaListing_IdentifiesOnlyTheForkOwner()
+    {
+        using var listing = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(RepoRoot, "glama.json")));
+        var metadata = listing.RootElement;
+        Assert.Equal("https://glama.ai/mcp/schemas/server.json", metadata.GetProperty("$schema").GetString());
+        Assert.Equal("Antrakt92", Assert.Single(metadata.GetProperty("maintainers").EnumerateArray()).GetString());
+    }
+
     [Fact(Timeout = 30000)]
     public async Task ForkBundle_UsesExactLocalExecutableAndBindsRegistryDownload()
     {
@@ -90,6 +99,13 @@ public sealed class ForkReleaseBuildTests
             Assert.Equal("io.github.Antrakt92/mcp-server-excel", registry.RootElement.GetProperty("name").GetString());
             Assert.Equal(version, registry.RootElement.GetProperty("version").GetString());
             Assert.Equal(repository, registry.RootElement.GetProperty("repository").GetProperty("url").GetString());
+            const string homepage = "https://excelmcp-antrakt.vercel.app/";
+            Assert.Equal(homepage, extension.GetProperty("homepage").GetString());
+            Assert.Equal(homepage, registry.RootElement.GetProperty("websiteUrl").GetString());
+            var icon = Assert.Single(registry.RootElement.GetProperty("icons").EnumerateArray());
+            Assert.Equal(homepage + "icon.png", icon.GetProperty("src").GetString());
+            Assert.Equal("image/png", icon.GetProperty("mimeType").GetString());
+            Assert.Equal("96x96", Assert.Single(icon.GetProperty("sizes").EnumerateArray()).GetString());
             var package = Assert.Single(registry.RootElement.GetProperty("packages").EnumerateArray());
             Assert.Equal("mcpb", package.GetProperty("registryType").GetString());
             Assert.Equal($"{repository}/releases/download/v{version}/{bundleName}", package.GetProperty("identifier").GetString());
