@@ -1253,6 +1253,32 @@ public sealed class WorkbookPackageStructureTests : IDisposable
     }
 
     [Fact]
+    public void CompareCells_ReportsMissingStylesContentType()
+    {
+        const string types = "[Content_Types].xml";
+        const string styles = $"<styleSheet xmlns='{SpreadsheetNamespace}'><cellXfs><xf/></cellXfs></styleSheet>";
+        var before = Workbook(styles: styles);
+        var after = Workbook(styles: styles, extraParts: [(types, """
+            <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+              <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
+              <Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+            </Types>
+            """)]);
+        var result = WorkbookPackageComparison.Compare(before, after, [types], default, includeCellChanges: true);
+        Assert.True(result.MatchesAllowlist);
+        Assert.Equal(types, Assert.Single(result.Changes).PartName);
+        var cells = result.CellChanges!;
+        Assert.True(cells.Unsupported);
+        Assert.Equal(types, cells.Part);
+        Assert.Equal("after", cells.Side);
+        Assert.Equal("unsupportedMetadata", cells.ReasonCode);
+        Assert.Equal(1, cells.MatchedSheets);
+        Assert.Equal(0, cells.ComparedSheets);
+        Assert.Throws<InvalidDataException>(() => WorkbookPackageComparison.Compare(before, after, [types], default,
+            includeCellChanges: true, includeStructure: true));
+    }
+
+    [Fact]
     public void CompareCells_OversizeSheetPrefixDoesNotImplyMalformedXml()
     {
         const string part = "xl/worksheets/sheet1.xml";

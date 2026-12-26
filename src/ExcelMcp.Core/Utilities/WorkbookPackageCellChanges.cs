@@ -198,7 +198,11 @@ public static partial class WorkbookPackageComparison
             _context.Side = _side;
             if (Related("styles") is string styles)
             {
-                _context.Enter("unsupportedStyles", styles);
+                // The target exists, but only parts with a declared structural content type were captured.
+                if (_inventory.Metadata.ContainsKey(styles))
+                    _context.Enter("unsupportedStyles", styles);
+                else
+                    _context.Enter("unsupportedMetadata", ContentTypesEntry);
                 _styles = WorkbookPackageStructure.CellStyleHashes(
                     WorkbookPackageStructure.ReadXml(_inventory.Metadata, styles, "styleSheet", _token), _token);
                 if (_styles.Length == 0)
