@@ -39,11 +39,13 @@ internal static class WorkbookPackageStructure
     }
 
     internal sealed record WorkbookLayout(string WorkbookPart, XElement Workbook, List<WorkbookPackageSheet> Sheets,
-        List<WorkbookPackageRelationship> Relationships, List<WorkbookPackageParentStyle> ParentStyles);
+        List<WorkbookPackageRelationship> Relationships, List<WorkbookPackageParentStyle> ParentStyles,
+        string? WorkbookRelationshipsPart);
 
     internal static WorkbookLayout ReadLayout(
         IReadOnlyDictionary<string, byte[]> metadata, IReadOnlyCollection<string> partNames,
-        IReadOnlyDictionary<string, string?> codeNames, CancellationToken cancellationToken, bool includeParentStyles)
+        IReadOnlyDictionary<string, string?> codeNames, CancellationToken cancellationToken, bool includeParentStyles,
+        Action<string>? inspectingPart = null)
     {
         long total = 0;
         foreach (var bytes in metadata.Values)
@@ -56,12 +58,14 @@ internal static class WorkbookPackageStructure
 
         // OPC references compare part names without ASCII case. Report the exact ZIP entry spelling.
         var parts = partNames.ToDictionary(name => name, StringComparer.OrdinalIgnoreCase);
-        var relationships = ReadRelationships(metadata, parts, cancellationToken);
+        var relationships = ReadRelationships(metadata, parts, cancellationToken, inspectingPart);
+        inspectingPart?.Invoke("_rels/.rels");
         var roots = relationships.Where(item => item.OwnerPart.Length == 0 && !item.External &&
             IsRelationship(item.Type, "officeDocument")).ToArray();
         if (roots.Length != 1 || roots[0].TargetExists != true)
             throw new InvalidDataException("The structure report requires one existing internal root workbook relationship.");
         string workbookPart = roots[0].TargetPart!;
+        inspectingPart?.Invoke(workbookPart);
         var workbook = ReadXml(metadata, workbookPart, "workbook", cancellationToken);
         var sheetNamespace = workbook.Name.Namespace;
         RequireSpreadsheetNamespace(sheetNamespace);
@@ -71,9 +75,10 @@ internal static class WorkbookPackageStructure
         if (HasAlternateCollection(workbook, sheetNamespace + "sheets") ||
             workbook.Elements(sheetNamespace + "sheets").Elements().Any(item => item.Name != sheetNamespace + "sheet"))
             throw new InvalidDataException("Unsupported worksheet collection markup.");
-        var sheets = ReadSheets(workbook, workbookRelationships, codeNames, cancellationToken);
+        string? relationshipPart = parts.GetValueOrDefault(RelationshipPart(workbookPart));
+        var sheets = ReadSheets(workbook, workbookRelationships, codeNames, cancellationToken, inspectingPart, relationshipPart);
         var styles = includeParentStyles ? ReadParentStyles(metadata, workbookRelationships.Values, cancellationToken) : [];
-        return new WorkbookLayout(workbookPart, workbook, sheets, relationships, styles);
+        return new WorkbookLayout(workbookPart, workbook, sheets, relationships, styles, relationshipPart);
     }
 
     private static WorkbookPackageStructureSnapshot ReadSnapshot(
@@ -100,7 +105,8 @@ internal static class WorkbookPackageStructure
     }
 
     private static List<WorkbookPackageRelationship> ReadRelationships(
-        IReadOnlyDictionary<string, byte[]> metadata, Dictionary<string, string> parts, CancellationToken cancellationToken)
+        IReadOnlyDictionary<string, byte[]> metadata, Dictionary<string, string> parts, CancellationToken cancellationToken,
+        Action<string>? inspectingPart)
     {
         var result = new List<WorkbookPackageRelationship>();
         foreach (string part in metadata.Keys.Order(StringComparer.Ordinal))
@@ -109,6 +115,7 @@ internal static class WorkbookPackageStructure
             string? ownerPath = GetRelationshipOwner(part);
             if (ownerPath is null)
                 continue;
+            inspectingPart?.Invoke(part);
             string? existingOwner = parts.GetValueOrDefault(ownerPath);
             string owner = existingOwner ?? ownerPath;
             var root = ReadXml(metadata, part, "Relationships", cancellationToken);
@@ -153,7 +160,8 @@ internal static class WorkbookPackageStructure
 
     private static List<WorkbookPackageSheet> ReadSheets(XElement workbook,
         Dictionary<string, WorkbookPackageRelationship> relationships,
-        IReadOnlyDictionary<string, string?> codeNames, CancellationToken cancellationToken)
+        IReadOnlyDictionary<string, string?> codeNames, CancellationToken cancellationToken,
+        Action<string>? inspectingPart, string? relationshipPart)
     {
         XNamespace ns = workbook.Name.Namespace;
         if (workbook.Elements(ns + "sheets").Take(2).Count() != 1)
@@ -161,6 +169,7 @@ internal static class WorkbookPackageStructure
         var result = new List<WorkbookPackageSheet>();
         var ids = new HashSet<uint>();
         var sheetNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var relationshipIds = new HashSet<string>(StringComparer.Ordinal);
         var targets = new HashSet<string>(StringComparer.Ordinal);
         foreach (var sheet in workbook.Elements(ns + "sheets").Elements(ns + "sheet"))
         {
@@ -169,17 +178,26 @@ internal static class WorkbookPackageStructure
             uint sheetId = ReadUnsigned(RequiredText(sheet, "sheetId"));
             string? relationshipId = (string?)sheet.Attribute(XName.Get("id", TransitionalRelationships.TrimEnd('/'))) ??
                 (string?)sheet.Attribute(XName.Get("id", StrictRelationships.TrimEnd('/')));
-            if (sheetId == 0 || !ids.Add(sheetId) || !sheetNames.Add(name) || string.IsNullOrEmpty(relationshipId) ||
-                !relationships.TryGetValue(relationshipId, out var relationship) || relationship.External ||
+            if (sheetId == 0 || !ids.Add(sheetId) || !sheetNames.Add(name) ||
+                string.IsNullOrEmpty(relationshipId) || !relationshipIds.Add(relationshipId))
+                throw new InvalidDataException("The workbook contains an invalid or ambiguous sheet identity or relationship.");
+            if (!relationships.TryGetValue(relationshipId, out var relationship) || relationship.External ||
                 relationship.TargetExists != true ||
                 !(IsRelationship(relationship.Type, "worksheet") || IsRelationship(relationship.Type, "chartsheet") ||
                   IsRelationship(relationship.Type, "dialogsheet") ||
                   relationship.Type is "http://schemas.microsoft.com/office/2006/relationships/xlMacrosheet" or
                       "http://schemas.microsoft.com/office/2006/relationships/xlIntlMacrosheet") ||
                 !targets.Add(relationship.TargetPart!))
+            {
+                if (relationshipPart is not null)
+                    inspectingPart?.Invoke(relationshipPart);
                 throw new InvalidDataException("The workbook contains an invalid or ambiguous sheet identity or relationship.");
+            }
             if (!codeNames.TryGetValue(relationship.TargetPart!, out string? codeName))
+            {
+                inspectingPart?.Invoke(WorkbookPackageComparison.ContentTypesEntry);
                 throw new InvalidDataException("The sheet structural metadata was not captured from its declared content type.");
+            }
             if (codeName?.Length > MaxTextLength)
                 throw new InvalidDataException("A saved sheet codeName exceeds the structure text limit.");
             result.Add(new WorkbookPackageSheet
@@ -268,9 +286,13 @@ internal static class WorkbookPackageStructure
         if (styles.Length != 1 || styles[0].External || styles[0].TargetExists != true)
             throw new InvalidDataException("The workbook styles relationship is invalid or ambiguous.");
         var root = ReadXml(metadata, styles[0].TargetPart!, "styleSheet", cancellationToken);
-        XNamespace ns = root.Name.Namespace;
-        RequireSpreadsheetNamespace(ns);
-        var parentHash = StyleHasher(root, cancellationToken, out _);
+        RequireSpreadsheetNamespace(root.Name.Namespace);
+        return ReadParentStyles(root, StyleHasher(root, cancellationToken, out _), cancellationToken);
+    }
+
+    private static List<WorkbookPackageParentStyle> ReadParentStyles(XElement root, Func<int, string> parentHash,
+        CancellationToken cancellationToken)
+    {
         var result = new List<WorkbookPackageParentStyle>();
         foreach (var style in ReadStyleRecords(root, "cellStyles", "cellStyle"))
         {
@@ -288,7 +310,10 @@ internal static class WorkbookPackageStructure
     {
         if (root.Descendants().Any(e => e.Name.LocalName == "AlternateContent"))
             throw new InvalidDataException("Alternate style records are unsupported for cell comparison.");
+        RequireSpreadsheetNamespace(root.Name.Namespace);
         var parentHash = StyleHasher(root, cancellationToken, out var hashCell);
+        // Keep the same parent validation even when cell comparison defers lookup reads until after sheet matching.
+        _ = ReadParentStyles(root, parentHash, cancellationToken);
         return ReadStyleRecords(root, "cellXfs", "xf").Select(xf =>
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -583,6 +608,12 @@ internal static class WorkbookPackageStructure
             else
                 writer.Write(((XText)node).Value);
         }
+    }
+
+    internal static string RelationshipPart(string owner)
+    {
+        int start = owner.LastIndexOf('/') + 1;
+        return owner[..start] + "_rels/" + owner[start..] + ".rels";
     }
 
     internal static string? GetRelationshipOwner(string part)

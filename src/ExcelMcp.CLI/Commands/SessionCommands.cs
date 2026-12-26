@@ -510,11 +510,11 @@ internal sealed class SessionComparePackagesCommand : AsyncCommand<SessionCompar
         public bool IncludeStructure { get; init; }
 
         [CommandOption("--include-vba-project")]
-        [Description("Compare saved VBA project data without returning contents or changing allowlist decisions.")]
+        [Description("Compare saved VBA project data without returning contents or changing allowlist decisions. sourceDifferences explains recognized case, GUID and control order edits.")]
         public bool IncludeVbaProject { get; init; }
 
         [CommandOption("--include-cell-changes")]
-        [Description("Summarize saved cell changes with counts and sample addresses. Check cellChanges.complete for coverage. No values or formula text are returned.")]
+        [Description("Count saved cell and row visibility changes with sample addresses, excluding values and formula text. If cellChanges.complete is false, ignore change counts and check reasonCode, side, part, comparedSheets and matchedSheets.")]
         public bool IncludeCellChanges { get; init; }
     }
 }
