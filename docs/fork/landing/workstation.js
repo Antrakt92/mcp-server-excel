@@ -75,7 +75,7 @@ function showSlide(index, guess) {
   nextFrame.textContent = slide.next || "";
   guide.hidden = !!slide.next;
   caseContent.focus({ preventScroll: true });
-  caseContent.scrollIntoView({ block: "nearest" });
+  playback.scrollIntoView({ block: "nearest" });
 }
 
 function insertDisk(event) {

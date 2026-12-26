@@ -32,8 +32,9 @@ if (siteHeader && "ResizeObserver" in window) {
   // Use the rendered height so anchors stay visible if the navigation wraps.
   const syncScrollPadding = () => {
     const height = Math.ceil(siteHeader.getBoundingClientRect().height);
-    document.documentElement.style.setProperty("--header-height", `${height}px`);
-    document.documentElement.classList.toggle("header-in-flow", height > window.innerHeight / 3);
+    const pin = height <= window.innerHeight / 3 && !matchMedia("(max-height: 30rem)").matches;
+    siteHeader.classList.toggle("pinned", pin);
+    document.documentElement.style.setProperty("--header-height", pin ? `${height}px` : "0px");
   };
   syncScrollPadding();
   new ResizeObserver(syncScrollPadding).observe(siteHeader);
