@@ -1,5 +1,33 @@
 const siteHeader = document.querySelector(".site-header");
 
+const menuToggle = document.querySelector(".menu-toggle");
+const menu = document.getElementById("navigation");
+if (menuToggle && menu) {
+  const narrowMenu = matchMedia("(max-width: 46rem)");
+  function displayMenu(open) {
+    menuToggle.hidden = !narrowMenu.matches;
+    menuToggle.setAttribute("aria-expanded", String(open));
+    menu.hidden = narrowMenu.matches && !open;
+  }
+  displayMenu(false);
+  narrowMenu.addEventListener("change", () => displayMenu(false));
+  menuToggle.addEventListener("click", () => displayMenu(menu.hidden));
+  document.addEventListener("keydown", event => {
+    if (event.key === "Escape" && narrowMenu.matches && !menu.hidden) {
+      displayMenu(false);
+      menuToggle.focus();
+    }
+  });
+  document.addEventListener("click", event => {
+    if (narrowMenu.matches && !menuToggle.contains(event.target)) displayMenu(false);
+  });
+  siteHeader.addEventListener("focusout", event => {
+    if (event.relatedTarget && !siteHeader.contains(event.relatedTarget) && narrowMenu.matches) {
+      displayMenu(false);
+    }
+  });
+}
+
 if (siteHeader && "ResizeObserver" in window) {
   // Use the rendered height so anchors stay visible if the navigation wraps.
   const syncScrollPadding = () => {

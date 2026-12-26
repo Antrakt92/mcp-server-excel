@@ -3,24 +3,25 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>Excel MCP Server for Windows | Automate Excel, Power Query &amp; VBA</title>
-  <meta name="description" content="Use a local Excel MCP server or CLI on Windows to audit spreadsheets, build PivotTables, refresh Power Query and review VBA edits. Try a sample workbook.">
-  <meta name="theme-color" content="#071b21">
+  <title>Excel MCP Server for Windows | Check XLSX changes, Power Query &amp; VBA</title>
+  <meta name="description" content="Connect AI to desktop Excel on Windows. Compare saved XLSX and XLSM files, audit workbooks read-only, refresh Power Query and edit VBA with source checks.">
+  <meta name="theme-color" content="#020e16">
   <meta name="google-site-verification" content="85dJekvZxfvtBH5_Etc_kTrDP46qn6keD-psdYk3Wjs">
   <meta name="robots" content="max-image-preview:large">
   <meta name="color-scheme" content="dark">
   <link rel="canonical" href="https://excelmcp-antrakt.vercel.app/">
   <link rel="icon" href="/icon.png" type="image/png" sizes="96x96">
+  <link rel="icon" type="image/svg+xml" href="/terminal.svg">
   <link rel="apple-touch-icon" href="/apple-touch-icon.png">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Excel MCP · Antrakt Fork">
   <meta property="og:url" content="https://excelmcp-antrakt.vercel.app/">
   <meta property="og:title" content="Excel MCP for Windows | Automate desktop Excel">
   <meta property="og:description" content="Build Excel reports, refresh data, work with VBA and verify saved workbook changes through your AI assistant.">
-  <meta property="og:image" content="https://excelmcp-antrakt.vercel.app/social-preview.png">
+  <meta property="og:image" content="https://excelmcp-antrakt.vercel.app/night-shift-card.png">
   <meta property="og:image:width" content="1280">
   <meta property="og:image:height" content="640">
-  <meta property="og:image:alt" content="Excel MCP for Windows and a preview of the workbook audit demo">
+  <meta property="og:image:alt" content="Excel MCP for Windows, with a sleeping orange cat on a vintage spreadsheet computer">
   <meta name="twitter:card" content="summary_large_image">
   <script type="application/ld+json">
   {
@@ -32,6 +33,10 @@
         "url": "https://excelmcp-antrakt.vercel.app/",
         "name": "Excel MCP · Antrakt Fork",
         "inLanguage": "en",
+        "hasPart": [
+          { "@id": "https://excelmcp-antrakt.vercel.app/why/#page" },
+          { "@id": "https://excelmcp-antrakt.vercel.app/compare-excel-files/#page" }
+        ],
         "about": {
           "@id": "https://excelmcp-antrakt.vercel.app/#source"
         }
@@ -48,8 +53,11 @@
         "downloadUrl": "https://github.com/Antrakt92/mcp-server-excel/releases/latest",
         "license": "https://github.com/Antrakt92/mcp-server-excel/blob/main/LICENSE",
         "isAccessibleForFree": true,
+        "description": "Use a Windows MCP server or CLI to audit Excel reports, compare saved files, refresh Power Query and check VBA edits.",
+        "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+        "screenshot": "https://excelmcp-antrakt.vercel.app/demo-poster.png",
         "featureList": ["Read-only workbook audits", "Power Query refresh", "VBA editing", "Saved workbook comparison"],
-        "image": "https://excelmcp-antrakt.vercel.app/icon.png",
+        "image": "https://excelmcp-antrakt.vercel.app/night-shift-card.png",
         "sameAs": [
           "https://github.com/Antrakt92/mcp-server-excel",
           "https://registry.modelcontextprotocol.io/v0.1/servers/io.github.Antrakt92%2Fmcp-server-excel/versions/latest",
@@ -71,7 +79,9 @@
     ]
   }
   </script>
-  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/night.css">
+  <script defer src="/workstation.js"></script>
   <script defer src="page.js"></script>
   <script defer src="analytics.js"></script>
 </head>
@@ -79,30 +89,117 @@
   <a class="skip" href="#content">Skip to content</a>
   <header class="site-header">
     <div class="frame header">
-      <a class="brand" href="./" aria-label="Excel MCP home">
-        <img src="/icon.png" alt="" width="34" height="34">
-        <span>Excel MCP <small>Antrakt Fork</small></span>
+      <a class="brand" href="/" aria-label="Excel MCP home">
+        <img src="/terminal.svg" alt="" width="40" height="40">
+        <span>Excel MCP<small>Antrakt Fork</small></span>
       </a>
-      <nav aria-label="Main navigation">
+      <button type="button" class="menu-toggle" aria-expanded="false" aria-controls="navigation" hidden>
+        <span aria-hidden="true"></span>Menu
+      </button>
+      <nav id="navigation" aria-label="Main navigation">
+        <a href="/why/">Why this fork</a>
+        <a href="/tools/">Tools</a>
         <a href="/demo/">Demo</a>
-        <a href="/quickstart/">Install</a>
-        <a href="#agents">Samples</a>
-        <a href="https://github.com/Antrakt92/mcp-server-excel"><span>GitHub <span aria-hidden="true">↗</span></span></a>
+        <a href="/quickstart/">Quick start</a>
+        <a class="github" href="https://github.com/Antrakt92/mcp-server-excel">GitHub <span aria-hidden="true">↗</span></a>
       </nav>
     </div>
   </header>
   <main id="content" tabindex="-1">
-    <section class="frame hero" aria-labelledby="headline">
-      <div class="hero-copy">
-        <a class="release-note" data-release-link href="https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.21.0"><strong>v5.21.0</strong> Compare saved files <span aria-hidden="true">→</span></a>
-        <h1 id="headline">Excel MCP <span>for Windows</span></h1>
-        <p class="intro">Give your AI assistant access to desktop Excel. Check formulas, refresh Power Query, edit VBA and verify what changed after a save.</p>
-        <div class="actions">
-          <a class="primary" href="/quickstart/">Get started <span aria-hidden="true">→</span></a>
-          <a class="secondary" href="#agents">Try a sample</a>
+    <div class="observatory">
+      <section class="frame hero" id="workstation" aria-labelledby="headline">
+        <div class="hero-copy">
+          <a class="release-note" data-release-link href="https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.21.0"><strong>v5.21.0</strong> Release notes <span aria-hidden="true">↗</span></a>
+          <h1 id="headline"><img src="/wordmark.svg" alt="" width="820" height="100"><span class="sr-only">Excel MCP for desktop Excel on Windows</span></h1>
+          <p class="intro">Let your AI assistant work in desktop Excel. Refresh Power Query, edit VBA and check what changed after you save.</p>
+          <div class="actions">
+            <a class="primary" href="/quickstart/">Get started <span aria-hidden="true">→</span></a>
+            <a class="secondary" id="load-disk" href="/compare-excel-files/"><img src="/disk.svg" width="21" height="21" alt="">Load demo</a>
+          </div>
+          <p class="requirement"><span aria-hidden="true" class="windows"></span>Windows x64 <span aria-hidden="true">·</span> Excel 2016 or later</p>
         </div>
-        <p class="requirement">Runs locally on Windows x64 with Excel 2016 or later and an interactive desktop.</p>
+
+        <div class="case" hidden>
+          <p class="eyebrow"><img src="/disk.svg" width="19" height="19" alt=""> Sample playback <span id="case-step"></span></p>
+          <div id="case-content" tabindex="-1" role="group" aria-labelledby="case-title" aria-describedby="case-note">
+            <h2 id="case-title"></h2>
+            <p id="case-note"></p>
+          </div>
+          <div id="case-guess" role="group" aria-label="What happened to the sale?" hidden>
+            <button type="button" class="secondary" data-guess="deleted">Deleted</button>
+            <button type="button" class="secondary" data-guess="edited">Edited</button>
+            <button type="button" class="secondary" data-guess="hidden">Hidden</button>
+          </div>
+          <div class="actions">
+            <button type="button" id="case-next"></button>
+            <a href="/compare-excel-files/" class="primary" id="case-guide" hidden>Run it yourself <span aria-hidden="true">→</span></a>
+            <button type="button" id="case-eject" class="secondary">Eject disk</button>
+          </div>
+          <p class="requirement">Interactive example · No files opened</p>
+        </div>
+
+        <div class="night">
+          <img class="key-art" src="/night-shift.webp" srcset="/night-shift-sm.webp 768w, /night-shift.webp 1536w"
+               sizes="(max-width: 760px) 100vw, (max-width: 1340px) 58vw, 784px"
+               alt="An orange cat asleep on a vintage computer showing a glowing green spreadsheet." width="1536" height="1024" fetchpriority="high">
+          <div class="sparkles" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+          <button type="button" id="cat" class="hotspot" aria-label="Pet the cat" title="Pet the cat" hidden>
+            <span class="pixel-heart" aria-hidden="true"></span>
+          </button>
+          <button type="button" id="floppy" class="hotspot" aria-label="Load the sample disk" title="Load the sample disk" hidden></button>
+          <span class="disk-flight" aria-hidden="true"></span>
+          <div id="crt" aria-hidden="true" hidden>
+            <div class="crt-caption"></div>
+            <div class="crt-rows"></div>
+            <div class="crt-result"></div>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <nav class="frame facts" aria-label="Explore the project">
+      <a href="/tools/"><b>64</b> MCP tools</a>
+      <a href="https://github.com/Antrakt92/mcp-server-excel/blob/main/FEATURES.md"><b>453</b> Excel operations</a>
+      <a href="#capabilities"><b>33</b> Feature areas</a>
+      <a href="https://github.com/Antrakt92/mcp-server-excel/blob/main/LICENSE"><b>MIT</b> Open source</a>
+    </nav>
+
+    <section class="frame section reasons" id="why" aria-labelledby="why-heading">
+      <div class="section-title">
+        <p class="eyebrow">Why the Antrakt fork</p>
+        <h2 id="why-heading">What changed in my workbook?</h2>
+        <p>Excel MCP connects your assistant to the Excel you already use. This fork adds ways to limit what the assistant can do, check an edit and inspect what Excel saved.</p>
       </div>
+      <div class="benefits">
+        <article>
+          <svg width="40" height="40" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+            <path d="M2 3h7v2H4v10h5v2H2zm9 0h7v14h-7v-2h5V5h-5zM6 7h8v2H6z"/><path fill="#ffb66c" d="M6 11h3v2H6zm5 0h3v2h-3z"/>
+          </svg>
+          <h3>Find a missing row</h3>
+          <p>Did someone change a number, or did a row disappear from view? Compare two saved XLSX or XLSM files without launching Excel.</p>
+          <a href="/compare-excel-files/">Compare two workbooks <span aria-hidden="true">→</span></a>
+        </article>
+        <article>
+          <svg width="40" height="40" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+            <path fill-rule="evenodd" d="M2 2h16v9h-2v5h-3v2h-2v1H9v-1H7v-2H4v-5H2zm2 2v6h2v5h3v1h2v-1h3v-5h2V4z"/><path fill="#ffb66c" d="M6 8h2v2h2v-2h2V6h2v3h-2v2h-2v2H8v-2H6z"/>
+          </svg>
+          <h3>Ask without editing</h3>
+          <p>Open a closed report in a read-only audit session. The server blocks writes, saves and macro runs, even if your assistant requests one.</p>
+          <a href="/quickstart/#first-audit">Try a read-only audit <span aria-hidden="true">→</span></a>
+        </article>
+        <article>
+          <svg width="40" height="40" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+            <path d="M5 5h2v3H5v2H3v1h2v2h2v3H5v-2H3v-2H1V9h2V7h2zm8 0h2v2h2v2h2v3h-2v2h-2v2h-2v-3h2v-2h2v-1h-2V8h-2z"/><path fill="#ffb66c" d="M11 3h2v4h-1v3h-1v3h-1v4H8v-4h1v-3h1V7h1z"/>
+          </svg>
+          <h3>Catch stale VBA edits</h3>
+          <p>Read the current module and pass its source hash back with the replacement. If the code changed in between, the check stops the edit.</p>
+          <a href="/demo/">Watch the VBA check <span aria-hidden="true">→</span></a>
+        </article>
+      </div>
+      <a class="more" href="/why/">When to use this fork, the original project or a file library <span aria-hidden="true">→</span></a>
+    </section>
+
+    <section class="frame section walkthrough" id="demo-transcript" aria-labelledby="workflow-heading">
       <figure id="demo" class="demo" aria-labelledby="demo-heading">
         <div class="demo-header">
           <h2 id="demo-heading">Workbook audit</h2>
@@ -122,25 +219,16 @@
           </div>
         </figcaption>
       </figure>
-    </section>
-
-    <aside id="analytics-preferences" class="frame analytics-panel" aria-labelledby="analytics-heading" hidden>
-      <h2 id="analytics-heading" tabindex="-1">Optional website analytics</h2>
-      <p>Allow cookies to count visits, video plays, release clicks and prompt copies? We remember your choice for up to 180 days.</p>
-      <p id="analytics-status" role="status"></p>
-      <p><a href="https://policies.google.com/technologies/partner-sites">How Google uses data</a> · <a href="https://github.com/Antrakt92/mcp-server-excel/blob/main/PRIVACY.md#project-website">Site privacy</a></p>
-      <div class="analytics-actions">
-        <button id="allow-analytics" type="button">Allow analytics</button>
-        <button id="decline-analytics" type="button">Decline analytics</button>
+      <div>
+        <p class="eyebrow">Inside the demo</p>
+        <h2 id="workflow-heading">What the demo verifies</h2>
+        <ol class="cards workflow" role="list">
+          <li><h3>Inspect a workbook</h3><p>Open with <code>file.open</code> and <code>read_only: true</code>. The attempted write returns <code>Permissions</code>. After closing, the saved workbook’s SHA‑256 stays the same.</p></li>
+          <li><h3>Edit VBA with a source check</h3><p>In a writable session, read <code>AuditDemo</code> with <code>vba_read.view</code>. Pass its source hash to <code>vba.replace-module</code>, then read again to confirm <code>Draft</code> changed to <code>Reviewed</code>.</p></li>
+          <li><h3>Compare saved files</h3><p><code>file_read.compare-packages</code> finds the expected change to <code>xl/vbaProject.bin</code> and an extra change to <code>docProps/core.xml</code>. Only the VBA project was on the allowlist, so the full set did not match.</p></li>
+        </ol>
       </div>
-    </aside>
-
-    <nav class="frame facts" aria-label="Explore the project">
-      <a href="https://github.com/Antrakt92/mcp-server-excel/blob/main/FEATURES.md"><b>453</b> Excel operations</a>
-      <a href="/tools/"><b>64</b> MCP tools</a>
-      <a href="https://github.com/Antrakt92/mcp-server-excel/blob/main/LICENSE"><b>MIT</b> Open source</a>
-      <a href="https://registry.modelcontextprotocol.io/v0.1/servers/io.github.Antrakt92%2Fmcp-server-excel/versions/latest">MCP Registry <span aria-hidden="true">↗</span></a>
-    </nav>
+    </section>
 
     <section id="agents" class="frame section agent-section" aria-labelledby="agents-heading">
       <div class="section-title">
@@ -208,16 +296,6 @@
       </div>
     </section>
 
-    <section class="frame section" id="demo-transcript" aria-labelledby="workflow-heading">
-      <p class="eyebrow">Inside the demo</p>
-      <h2 id="workflow-heading">What the demo verifies</h2>
-      <ol class="cards workflow" role="list">
-        <li><h3>Inspect a workbook</h3><p>Open with <code>file.open</code> and <code>read_only: true</code>. The attempted write returns <code>Permissions</code>. After closing, the saved workbook’s SHA‑256 stays the same.</p></li>
-        <li><h3>Edit VBA with a source check</h3><p>In a writable session, read <code>AuditDemo</code> with <code>vba_read.view</code>. Pass its source hash to <code>vba.replace-module</code>, then read again to confirm <code>Draft</code> changed to <code>Reviewed</code>.</p></li>
-        <li><h3>Compare saved files</h3><p><code>file_read.compare-packages</code> finds the expected change to <code>xl/vbaProject.bin</code> and an extra change to <code>docProps/core.xml</code>. Only the VBA project was on the allowlist, so the full set did not match.</p></li>
-      </ol>
-    </section>
-
     <section id="setup" class="frame section" aria-labelledby="setup-heading">
       <div class="section-title">
         <p class="eyebrow">Windows x64</p>
@@ -248,6 +326,7 @@
         <a href="https://github.com/Antrakt92/mcp-server-excel/releases/latest" data-release-link>Latest release <span aria-hidden="true">↗</span></a>
         <a href="https://github.com/Antrakt92/mcp-server-excel/blob/main/docs/fork/AGENT-WORKFLOWS.md">Agent workflows</a>
         <a href="/tools/">Search tools and actions</a>
+        <a href="https://registry.modelcontextprotocol.io/v0.1/servers/io.github.Antrakt92%2Fmcp-server-excel/versions/latest">Official MCP Registry <span aria-hidden="true">↗</span></a>
         <a href="https://glama.ai/mcp/servers/Antrakt92/mcp-server-excel">Glama listing <span aria-hidden="true">↗</span></a>
         <a href="llms.txt">Plain-text guide for agents</a>
       </div>
@@ -255,6 +334,14 @@
 
     <section class="frame section faq" aria-labelledby="questions-heading">
       <h2 id="questions-heading">Before you connect</h2>
+      <details class="quickstart-details">
+        <summary>What is an Excel MCP server?</summary>
+        <p>It gives an AI assistant a set of named actions through the Model Context Protocol (MCP). Your assistant can ask the local server to read a range, refresh a query or edit an Excel formula. You can also run the <a href="/tools/">same types of tasks</a> from PowerShell with the CLI.</p>
+      </details>
+      <details class="quickstart-details">
+        <summary>Can I use it on a Mac or in Excel for the web?</summary>
+        <p>The Antrakt packages target Windows x64. Live workbook actions need an interactive Windows desktop with Excel 2016 or later. To try the saved-file comparison in a browser, use the <a href="/compare-excel-files/#browser">two public examples on Glama</a>.</p>
+      </details>
       <details class="quickstart-details">
         <summary>What stays on my PC?</summary>
         <p>Excel runs under your Windows account. Results sent to your assistant can include workbook data, code and paths. External connections and Office services can use the network. The portable fork packages default to telemetry off. <a href="https://github.com/Antrakt92/mcp-server-excel/blob/main/PRIVACY.md">Read the privacy guide</a>.</p>
@@ -268,10 +355,23 @@
         <p>Reconnect through your client and check the session list. A different <code>controllerId</code> means you reached another controller. Verify the workbook and the original operation before you retry a write. <a href="https://github.com/Antrakt92/mcp-server-excel/blob/main/docs/fork/RECOVERY.md#when-an-mcp-connection-closes">Follow the recovery guide</a>.</p>
       </details>
     </section>
+
+    <aside id="analytics-preferences" class="frame analytics-panel" aria-labelledby="analytics-heading" hidden>
+      <h2 id="analytics-heading" tabindex="-1">Optional website analytics</h2>
+      <p>Allow cookies to count visits, video plays, release clicks and prompt copies? We remember your choice for up to 180 days.</p>
+      <p id="analytics-status" role="status"></p>
+      <p><a href="https://policies.google.com/technologies/partner-sites">How Google uses data</a> · <a href="https://github.com/Antrakt92/mcp-server-excel/blob/main/PRIVACY.md#project-website">Site privacy</a></p>
+      <div class="analytics-actions">
+        <button id="allow-analytics" type="button">Allow analytics</button>
+        <button id="decline-analytics" type="button">Decline analytics</button>
+      </div>
+    </aside>
   </main>
   <footer class="frame footer">
     <p>Independent MIT-licensed fork of <a href="https://github.com/sbroenne/mcp-server-excel">Stefan Broenner’s ExcelMcp</a>.</p>
     <nav aria-label="Project links">
+      <a href="/compare-excel-files/">Compare files</a>
+      <a href="/#agents">Sample prompts</a>
       <a href="https://github.com/Antrakt92/mcp-server-excel/blob/main/docs/fork/CHANGELOG.md">Changelog</a>
       <a href="https://github.com/Antrakt92/mcp-server-excel/blob/main/CONTRIBUTING.md">Contribute</a>
       <a href="https://github.com/Antrakt92/mcp-server-excel/blob/main/SECURITY.md">Security</a>

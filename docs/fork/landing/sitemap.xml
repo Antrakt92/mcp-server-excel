@@ -7,7 +7,7 @@
   </url>
   <url>
     <loc>https://excelmcp-antrakt.vercel.app/demo/</loc>
-    <lastmod>2026-12-25</lastmod>
+    <lastmod>2026-12-26</lastmod>
     <video:video>
       <video:thumbnail_loc>https://excelmcp-antrakt.vercel.app/demo-poster.png</video:thumbnail_loc>
       <video:title>Excel workbook audit with Excel MCP</video:title>
@@ -23,6 +23,14 @@
   </url>
   <url>
     <loc>https://excelmcp-antrakt.vercel.app/tools/</loc>
+    <lastmod>2026-12-26</lastmod>
+  </url>
+  <url>
+    <loc>https://excelmcp-antrakt.vercel.app/why/</loc>
+    <lastmod>2026-12-26</lastmod>
+  </url>
+  <url>
+    <loc>https://excelmcp-antrakt.vercel.app/compare-excel-files/</loc>
     <lastmod>2026-12-26</lastmod>
   </url>
 </urlset>

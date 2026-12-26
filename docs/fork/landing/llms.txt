@@ -4,6 +4,11 @@
 
 Requires Windows x64, desktop Excel 2016 or later, and an interactive Windows session. The MCP server uses local stdio. Choose MCPB for a compatible desktop extension, MCP ZIP for manual stdio setup, or CLI ZIP for PowerShell and automation. Download releases from the Antrakt92 fork.
 
+## Choose an Excel workflow
+
+- [When to choose the Antrakt fork, upstream or a file library](https://excelmcp-antrakt.vercel.app/why/)
+- [Compare two saved files for hidden rows and cell changes](https://excelmcp-antrakt.vercel.app/compare-excel-files/). The hosted inspector uses bundled public examples. Use local tools for your files. Check cellChanges.complete before interpreting counts. The homepage replays the sample without opening a workbook.
+
 ## Install and verify
 
 - [Official MCP Registry entry](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.Antrakt92%2Fmcp-server-excel/versions/latest)

@@ -5,21 +5,22 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Excel MCP tools and actions | Search by task</title>
   <meta name="description" content="Find Excel MCP tools for comparing XLSX files, exporting PDFs, changing formulas, refreshing Power Query and working with VBA. Browse all 453 actions in version 5.21.0.">
-  <meta name="theme-color" content="#071b21">
+  <meta name="theme-color" content="#020e16">
   <meta name="color-scheme" content="dark">
   <meta name="robots" content="max-image-preview:large">
   <link rel="canonical" href="https://excelmcp-antrakt.vercel.app/tools/">
   <link rel="icon" href="/icon.png" type="image/png" sizes="96x96">
+  <link rel="icon" type="image/svg+xml" href="/terminal.svg">
   <link rel="apple-touch-icon" href="/apple-touch-icon.png">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Excel MCP · Antrakt Fork">
   <meta property="og:url" content="https://excelmcp-antrakt.vercel.app/tools/">
   <meta property="og:title" content="Excel MCP tools and actions">
   <meta property="og:description" content="Find Excel MCP tools for comparing XLSX files, exporting PDFs, changing formulas, refreshing Power Query and working with VBA. Browse all 453 actions in version 5.21.0.">
-  <meta property="og:image" content="https://excelmcp-antrakt.vercel.app/social-preview.png">
+  <meta property="og:image" content="https://excelmcp-antrakt.vercel.app/night-shift-card.png">
   <meta property="og:image:width" content="1280">
   <meta property="og:image:height" content="640">
-  <meta property="og:image:alt" content="Excel MCP for Windows and a preview of the workbook audit demo">
+  <meta property="og:image:alt" content="Excel MCP for Windows, with a sleeping orange cat on a vintage spreadsheet computer">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="stylesheet" href="/style.css">
   <script defer src="/page.js"></script>
@@ -88,14 +89,18 @@
   <header class="site-header">
     <div class="frame header">
       <a class="brand" href="/" aria-label="Excel MCP home">
-        <img src="/icon.png" alt="" width="34" height="34">
-        <span>Excel MCP <small>Antrakt Fork</small></span>
+        <img src="/terminal.svg" alt="" width="40" height="40">
+        <span>Excel MCP<small>Antrakt Fork</small></span>
       </a>
-      <nav aria-label="Main navigation">
+      <button type="button" class="menu-toggle" aria-expanded="false" aria-controls="navigation" hidden>
+        <span aria-hidden="true"></span>Menu
+      </button>
+      <nav id="navigation" aria-label="Main navigation">
+        <a href="/why/">Why this fork</a>
+        <a aria-current="page" href="/tools/">Tools</a>
         <a href="/demo/">Demo</a>
-        <a href="/quickstart/">Install</a>
-        <a href="#content" aria-current="page">Tools</a>
-        <a href="https://github.com/Antrakt92/mcp-server-excel"><span>GitHub <span aria-hidden="true">↗</span></span></a>
+        <a href="/quickstart/">Quick start</a>
+        <a class="github" href="https://github.com/Antrakt92/mcp-server-excel">GitHub <span aria-hidden="true">↗</span></a>
       </nav>
     </div>
   </header>
@@ -490,12 +495,14 @@
     </div>
     <aside class="frame directory-note">
       <h2>Before running a tool</h2>
-      <p>This index reflects the <a href="https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.21.0">5.21.0 Windows release</a>. Check the connected server’s schema for parameters and permissions. Some actions can change files or run macros. For a first check, <a href="/quickstart/#first-audit">audit the sample in read-only mode</a>.</p>
+      <p>This index reflects the <a href="https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.21.0">5.21.0 Windows release</a>. Check the connected server’s schema for parameters and permissions. Some actions can change files or run macros. For a first check, <a href="/quickstart/#first-audit">audit the sample in read-only mode</a> or <a href="/compare-excel-files/">check two saved workbooks</a>.</p>
     </aside>
   </main>
   <footer class="frame footer">
     <p>Independent MIT-licensed fork of <a href="https://github.com/sbroenne/mcp-server-excel">Stefan Broenner’s ExcelMcp</a>.</p>
     <nav aria-label="Project links">
+      <a href="/compare-excel-files/">Compare files</a>
+      <a href="/#agents">Sample prompts</a>
       <a href="https://github.com/Antrakt92/mcp-server-excel/blob/main/docs/fork/CHANGELOG.md">Changelog</a>
       <a href="https://github.com/Antrakt92/mcp-server-excel/blob/main/CONTRIBUTING.md">Contribute</a>
       <a href="https://github.com/Antrakt92/mcp-server-excel/blob/main/SECURITY.md">Security</a>
