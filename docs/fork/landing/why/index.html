@@ -87,7 +87,7 @@
       </div>
       <div>
         <dt>“What did Excel save?”</dt>
-        <dd>Compare the original and a saved copy. A <a href="/compare-excel-files/">row visibility change</a> can explain a missing sale even when every amount is intact. For XLSM, inspect the VBA project separately and check which package parts changed.</dd>
+        <dd>Compare two saved versions of a workbook. A <a href="/compare-excel-files/">row visibility change</a> can explain a missing sale even when every amount is intact. For XLSM, inspect the VBA project separately and check which package parts changed.</dd>
       </div>
       <div>
         <dt>“Did that last write finish?”</dt>
@@ -100,7 +100,7 @@
     <dl class="decisions">
       <div>
         <dt>You already use the original</dt>
-        <dd>Keep a working setup if it covers your needs. To evaluate the fork, use a separate client entry and a test copy. Compare the <a href="/tools/">available tools</a> and <a href="https://github.com/Antrakt92/mcp-server-excel/blob/main/docs/fork/CHANGELOG.md">fork changes</a> before moving scripts.</dd>
+        <dd>Keep a working setup if it covers your needs. To evaluate the fork, try the <a href="/quickstart/#first-audit">read-only sample audit</a> in a separate client entry. Compare the <a href="/tools/">available tools</a> and <a href="https://github.com/Antrakt92/mcp-server-excel/blob/main/docs/fork/CHANGELOG.md">fork changes</a> before moving scripts.</dd>
       </div>
       <div>
         <dt>You run the same checks every week</dt>
@@ -112,7 +112,8 @@
       </div>
     </dl>
     <h2>Before connecting an assistant</h2>
-    <p>Use Windows x64 with Excel 2016 or later in an interactive desktop session. Start with a copy. The server runs locally, but your MCP client may send tool results to its model provider. Check the <a href="https://github.com/Antrakt92/mcp-server-excel/blob/main/PRIVACY.md">privacy notes</a> before opening sensitive reports.</p>
+    <p>Use Windows x64 with Excel 2016 or later in an interactive desktop session. For an inspection, use the read-only workflow. In a writable session, saving can overwrite existing data.</p>
+    <p>The server runs locally, but your MCP client may send tool results to its model provider. Check the <a href="https://github.com/Antrakt92/mcp-server-excel/blob/main/PRIVACY.md">privacy notes</a> before opening sensitive reports.</p>
     <p>The fork has its own <a href="https://github.com/Antrakt92/mcp-server-excel/releases/latest">GitHub releases</a> and <a href="https://github.com/Antrakt92/mcp-server-excel/blob/main/docs/fork/OVERVIEW.md">upstream version history</a>. Download the MCPB, MCP ZIP or CLI ZIP from Antrakt92 to follow these examples.</p>
     <div class="actions"><a class="primary" href="/quickstart/">Set up Excel MCP <span aria-hidden="true">→</span></a></div>
   </main>
