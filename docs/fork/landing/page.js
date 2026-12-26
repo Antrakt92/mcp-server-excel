@@ -1,11 +1,40 @@
 const siteHeader = document.querySelector(".site-header");
 
+const menuToggle = document.querySelector(".menu-toggle");
+const menu = document.getElementById("navigation");
+if (menuToggle && menu) {
+  const narrowMenu = matchMedia("(max-width: 46rem)");
+  function displayMenu(open) {
+    menuToggle.hidden = !narrowMenu.matches;
+    menuToggle.setAttribute("aria-expanded", String(open));
+    menu.hidden = narrowMenu.matches && !open;
+  }
+  displayMenu(false);
+  narrowMenu.addEventListener("change", () => displayMenu(false));
+  menuToggle.addEventListener("click", () => displayMenu(menu.hidden));
+  document.addEventListener("keydown", event => {
+    if (event.key === "Escape" && narrowMenu.matches && !menu.hidden) {
+      displayMenu(false);
+      menuToggle.focus();
+    }
+  });
+  document.addEventListener("click", event => {
+    if (narrowMenu.matches && !menuToggle.contains(event.target)) displayMenu(false);
+  });
+  siteHeader.addEventListener("focusout", event => {
+    if (event.relatedTarget && !siteHeader.contains(event.relatedTarget) && narrowMenu.matches) {
+      displayMenu(false);
+    }
+  });
+}
+
 if (siteHeader && "ResizeObserver" in window) {
   // Use the rendered height so anchors stay visible if the navigation wraps.
   const syncScrollPadding = () => {
     const height = Math.ceil(siteHeader.getBoundingClientRect().height);
-    document.documentElement.style.setProperty("--header-height", `${height}px`);
-    document.documentElement.classList.toggle("header-in-flow", height > window.innerHeight / 3);
+    const pin = height <= window.innerHeight / 3 && !matchMedia("(max-height: 30rem)").matches;
+    siteHeader.classList.toggle("pinned", pin);
+    document.documentElement.style.setProperty("--header-height", pin ? `${height}px` : "0px");
   };
   syncScrollPadding();
   new ResizeObserver(syncScrollPadding).observe(siteHeader);

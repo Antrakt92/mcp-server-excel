@@ -21,6 +21,16 @@
       "source": "/quickstart/index.html",
       "destination": "/quickstart/",
       "permanent": true
+    },
+    {
+      "source": "/why/index.html",
+      "destination": "/why/",
+      "permanent": true
+    },
+    {
+      "source": "/compare-excel-files/index.html",
+      "destination": "/compare-excel-files/",
+      "permanent": true
     }
   ],
   "headers": [
