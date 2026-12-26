@@ -42,7 +42,7 @@ These packages are unsigned. Compare `Get-FileHash -LiteralPath 'PATH-TO-DOWNLOA
 | Inspect a closed workbook without saving it | Open a [read-only session](#try-a-read-only-audit). Page through large ranges with agent edits and macros blocked. |
 | Check a report before exporting a PDF | [Inspect saved print areas](docs/reference/workbook.md#check-a-report-before-printing) for visible errors, hidden rows and missing formula results. |
 | Change a VBA module | [Pass its source hash](docs/fork/AGENT-WORKFLOWS.md) before writing, then check the source Excel stored. |
-| Find out what a save changed | Compare saved XLSX or XLSM files by package part, cell or VBA project. [See the demo results](docs/fork/landing/demo-receipt.json). |
+| Find out what a save changed | [Try two sample files](https://excelmcp-antrakt.vercel.app/quickstart/#compare-files) to spot a hidden row. For a VBA change, [see the demo results](docs/fork/landing/demo-receipt.json). |
 | Work out whether to retry a write | [Check the controller and original operation](docs/fork/RECOVERY.md#when-an-mcp-connection-closes). A lost reply leaves the result uncertain. |
 
 [Browse Excel features](FEATURES.md) · [Agent workflows](docs/fork/AGENT-WORKFLOWS.md) · [Upgrade help](#upgrading)
