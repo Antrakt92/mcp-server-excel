@@ -8,6 +8,11 @@ const groups = Array.from(document.querySelectorAll("#results section"), section
   rows: Array.from(section.querySelectorAll("details"), row => ({
     row,
     tools: Array.from(row.querySelectorAll("dt code"), code => code.textContent),
+    commands: new Set(Array.from(row.querySelectorAll("dt")).flatMap(term =>
+      Array.from(term.nextElementSibling.querySelectorAll("code"), action =>
+        term.textContent.trim() + "." + action.textContent
+      )
+    )),
     text: [row.dataset.keywords, row.querySelector("summary").textContent, row.querySelector("dl").textContent]
       .join(" ").toLowerCase(),
   })),
@@ -16,14 +21,18 @@ const groups = Array.from(document.querySelectorAll("#results section"), section
 const toolNames = new Set(groups.flatMap(group => group.rows.flatMap(row => row.tools)));
 
 function filterTools() {
-  const words = search.value.toLowerCase().split(/\s+/).filter(Boolean);
+  const words = search.value.toLowerCase().split(/\s+/)
+    .map(word => word.replace(/^[\x60'"]+|[\x60'",.:;!?]+$/g, ""))
+    .filter(Boolean);
   let total = 0;
   for (const { section, link, rows } of groups) {
     let matches = 0;
-    for (const { row, tools, text } of rows) {
-      row.hidden = !words.every(word =>
-        word.includes("_") && toolNames.has(word) ? tools.includes(word) : text.includes(word)
-      );
+    for (const { row, tools, commands, text } of rows) {
+      row.hidden = !words.every(word => {
+        if (word.includes(".")) return commands.has(word);
+        if (word.includes("_") && toolNames.has(word)) return tools.includes(word);
+        return text.includes(word);
+      });
       if (!row.hidden) matches++;
     }
     section.hidden = link.hidden = matches === 0;
