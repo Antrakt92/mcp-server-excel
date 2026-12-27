@@ -222,8 +222,9 @@ detailed `get-format` permits at most 10,000 cells.
 
 ## Formula preflight and workbook identity
 
-`range` action `validate-formula` reports `validationScope` and
-`unverifiedChecks`. Its lexical and local-sheet-reference checks do not compile
+Use MCP `range_read` action `validate-formulas`, CLI `range validate-formulas`
+or batch `range.validate-formulas` for [formula preflight](../reference/range.md#formula-preflight).
+Read `validationScope` and `unverifiedChecks`. These checks do not compile
 Excel formulas, establish function/UDF availability, resolve names or external
 workbooks, detect circular references, or approve overwriting existing cells.
 An explicit target must resolve to an existing sheet and valid write geometry.
