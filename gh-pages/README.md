@@ -81,7 +81,9 @@ code, issues, or documents without a site page.
 These are generated, not separately maintained. `tools.json` derives its
 capability summaries and operation total from the feature groups and operation counts in
 `docs/features/`, while its tool total comes from `doc-counts.json` (repo
-root) - the canonical reviewed include for headline totals.
+root). The `mcpTools` field counts callable MCP tools, including separate read
+and write endpoints and the batch tool. The legacy `tools` field counts
+workbook feature areas. The `operations` field counts supported operations.
 Each `featureGroups` entry contains `capabilities` with names and descriptions,
 not an `operations` command inventory. Its `operationCount` is the number of
 supported operations, not the number of capability summaries. Current command

@@ -166,14 +166,16 @@ public sealed class DocumentationAnalyzer : DiagnosticAnalyzer
             try
             {
                 var advertised = Read<Advertised>(counts.Text.ToString());
-                if (advertised.Tools != areas || advertised.Operations != operations)
+                // The original tools field counts workbook feature areas. Read/write endpoints and batch
+                // have their own count in the MCP catalogue.
+                if (advertised.Tools != areas || advertised.McpTools != toolNames.Length || advertised.Operations != operations)
                 {
-                    Report($"doc-counts.json must report tools={areas}, operations={operations} from the compiled contracts.", counts);
+                    Report($"doc-counts.json must report tools={areas}, mcpTools={toolNames.Length}, operations={operations} from the compiled contracts.", counts);
                 }
             }
             catch (SerializationException)
             {
-                Report("doc-counts.json must be a JSON object with integer tools and operations properties.", counts);
+                Report("doc-counts.json must be a JSON object with integer tools, mcpTools and operations properties.", counts);
             }
         }
         var features = documents.Where(file => file.Path.Replace('\\', '/').StartsWith(root + "docs/features/", StringComparison.OrdinalIgnoreCase) &&
@@ -285,6 +287,7 @@ public sealed class DocumentationAnalyzer : DiagnosticAnalyzer
     private sealed class Advertised
     {
         [DataMember(Name = "tools", IsRequired = true)] public int Tools { get; set; }
+        [DataMember(Name = "mcpTools", IsRequired = true)] public int McpTools { get; set; }
         [DataMember(Name = "operations", IsRequired = true)] public int Operations { get; set; }
     }
 }
