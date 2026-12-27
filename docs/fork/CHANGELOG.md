@@ -7,6 +7,7 @@ retains the original project's version numbers and contributor credits.
 
 | Version | Published | Summary |
 | --- | --- | --- |
+| [5.22.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.22.0) | 2026-12-27 | Typed Excel errors in filtered data, safer edits and recovery after canceled saves |
 | [5.21.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.21.0) | 2026-12-26 | Hidden rows, incomplete cell scans and VBA form metadata in saved files |
 | [5.20.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.20.0) | 2026-12-25 | Visible cell counts and accurate totals for overlapping ranges |
 | [5.19.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.19.0) | 2026-12-25 | Safer cell edits and recovery after a lost reply |
@@ -54,6 +55,41 @@ retains the original project's version numbers and contributor credits.
 | [3.0.1](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v3.0.1) | 2026-10-29 | Named-range and chart fixes, idle-resource repair, dependency updates |
 | [3.0.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v3.0.0) | 2026-10-29 | Audit sessions, bounded reads, guarded VBA and CLI migration |
 | [2.5.4](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v2.5.4) | 2026-10-25 | First stable fork: process lifetime and portable packages |
+
+## 5.22.0 — 2026-12-27
+
+[Download for Windows](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.22.0) · [Compare with 5.21.0](https://github.com/Antrakt92/mcp-server-excel/compare/v5.21.0...v5.22.0) · [Verification results](https://github.com/Antrakt92/mcp-server-excel/releases/download/v5.22.0/VERIFICATION-RESULTS.json)
+
+### Tell Excel errors from typed text
+
+Two cells can both show `#N/A`. One contains a failed lookup. The other is a note someone typed. Excel MCP 5.22.0 tells them apart and points back to the original cell, even after filtering.
+
+Use `table_read` with `action="get-data"` and `visible_only=true`. Both cells appear as `#N/A` in `data`. Only the Excel error appears in `cellErrors`. In our 502-row test, that error was in row 2 of the three visible results and cell `$AA$509` in the worksheet.
+
+- Each error includes its one-based `dataRow` and `dataColumn`, the original `sheetName` and `cellAddress`, and the Excel `errorCode` and `errorName`.
+- Search results from `range_edit_read` action `find` include `excelErrorCode` for native errors. Typed labels and ordinary numbers have no error code. If you previously compared raw numbers to error codes, switch to this field.
+
+[Read filtered tables](https://github.com/Antrakt92/mcp-server-excel/blob/v5.22.0/docs/reference/table.md) · [Find and replace cells](https://github.com/Antrakt92/mcp-server-excel/blob/v5.22.0/docs/reference/range.md#finding-matching-cells)
+
+### Catch unintended edits earlier
+
+- The CLI and MCP reject malformed text input before writing. They flag formulas and ISO dates that would silently become text in Text-formatted cells. Check the destination format or request literal text when that is what you intend.
+- Formula checks and writes handle named ranges. Cell patches account for Excel's automatic changes to identifier case while preserving checks on quoted text. Search accepts a space, and an explicit empty replacement removes matches.
+- Overlapping areas count once in range inspections. Operations that need one rectangle reject ambiguous selections. Sheet details distinguish a black tab from a tab with no color.
+- VBA procedure edits respect continued comments, including lines that look like `End Sub`. A replacement that would comment out the next procedure stops before writing. Quotes inside bracketed references no longer hide changes to nearby string literals.
+
+### Recover from interrupted work
+
+- Both clients stop a batch if a workbook opens with a missing, invalid or conflicting session ID. An incomplete save confirmation also stops follow-up work. CLI status and operation lookups keep lost replies visible after the service stops.
+- After a canceled sheet move between files, saving the retained session writes the destination first. A second cancellation leaves the original sheet on disk. Check both workbooks and the operation result before retrying a write. Excel can already have applied some changes.
+- If Excel creates a table but rejects its name or style, the error helps you find the table before trying again. Chart forecasts are validated before the chart changes. DMV queries on a workbook without a Data Model return `Prerequisite`.
+- Saved-file comparisons skip unrelated compatibility markup and flag unsupported records that can affect the result. Print audits keep confirmed findings when coverage is incomplete.
+
+### Find the right command
+
+The [tool directory](https://excelmcp-antrakt.vercel.app/tools/) lets you search 64 MCP tools and 453 actions. Try the [overnight shift tracker](https://excelmcp-antrakt.vercel.app/) or compare [two saved workbooks](https://excelmcp-antrakt.vercel.app/compare-excel-files/). The walkthroughs now adapt to small screens, keyboard navigation and reduced motion.
+
+The CLI reports invalid arguments as `InvalidInput` before dispatch. Both npm launchers report when the native executable fails to start.
 
 ## 5.21.0 — 2026-12-26
 
