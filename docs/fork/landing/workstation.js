@@ -1,66 +1,41 @@
 import { createNightScene } from "./night-scene.js";
 
-// The cat follows the sheet selection as the reader moves down the page.
-// Draw one pose per scroll frame. It needs no timer while the reader stops.
-function sheetProgress() {
-  const track = document.querySelector(".sheet-track");
-  const cat = track.querySelector("canvas");
-  const ctx = cat.getContext("2d");
-  if (!ctx) return () => {};
+// Watch the illustration itself. The first lines of a tall panel can appear
+// long before the formula arrow or the sales rows are visible.
+function observePanels() {
+  const threshold = .8;
+  const panel = ".preview, .sheet, .capabilities article";
+  const pending = new Set(document.querySelectorAll(".preview, .sheet tbody, .trace, .report, .revision"));
+  const root = document.documentElement;
+  let entrances;
+  let offset;
 
-  const sprite = [
-    "            #     # ",
-    " ##         ##   ## ",
-    " #+        ##+####+#",
-    "  #   ###*#*#*#*#*##",
-    "  ###*###*#*########",
-    "    ##*#######.###.#",
-    "    #########+##.##+",
-    "     #######+++++++ ",
-    "     ## #    ## #   "
-  ];
-  const palette = { "#": "#ff9c43", "+": "#ffe9b0", "*": "#bb481d", ".": "#261730" };
-  let lastY = 0;
-  let frame = null;
-  let enabled = false;
-
-  function update() {
-    frame = null;
-    track.hidden = !enabled || window.scrollY <= 0;
-    if (track.hidden) return;
-    const page = document.documentElement;
-    const span = Math.max(1, page.scrollHeight - page.clientHeight);
-    const pixelsLeft = Math.max(0, Math.round((1 - window.scrollY / span) * track.clientWidth));
-    const offset = Math.min(track.clientWidth - cat.clientWidth, pixelsLeft);
-    track.style.transform = "translateX(" + (-offset) + "px)";
-    const stride = Math.floor(window.scrollY / 35) % 4;
-    if (window.scrollY !== lastY) cat.style.transform = window.scrollY > lastY ? "" : "scaleX(-1)";
-    lastY = window.scrollY;
-    ctx.clearRect(0, 0, cat.width, cat.height);
-    for (let y = 0; y < sprite.length; y++) {
-      for (let x = 0; x < sprite[y].length; x++) {
-        const color = palette[sprite[y][x]];
-        if (!color) continue;
-        ctx.fillStyle = color;
-        ctx.fillRect(x, y + stride % 2, 1, 1);
-      }
+  function reveal(entries, observer) {
+    if (observer !== entrances) return;
+    for (const { target, intersectionRatio } of entries) {
+      if (intersectionRatio < threshold) continue;
+      observer.unobserve(target);
+      pending.delete(target);
+      target.closest(panel).classList.replace("folded", "unfolded");
     }
-    ctx.fillStyle = palette["+"];
-    const step = [0, 1, 0, -1][stride];
-    for (const x of [5, 8, 13, 16]) ctx.fillRect(x + (x % 2 ? -step : step), 9 + stride % 2, 2, 1);
+    if (!pending.size) headerChanges.disconnect();
   }
 
-  function schedule() {
-    if (enabled && frame === null) frame = requestAnimationFrame(update);
+  // Use the same clearance as anchor navigation when scrolling back up.
+  // IntersectionObserver margins are fixed, so rewatch only unseen panels.
+  function syncClearance() {
+    const height = root.style.getPropertyValue("--header-height") || "0px";
+    if (height === offset) return;
+    offset = height;
+    entrances?.disconnect();
+    entrances = new IntersectionObserver(reveal, { threshold, rootMargin: `-${height} 0px 0px` });
+    for (const target of pending) entrances.observe(target);
   }
-  window.addEventListener("scroll", schedule, { passive: true });
-  window.addEventListener("resize", schedule);
-  if ("ResizeObserver" in window) new ResizeObserver(schedule).observe(document.body);
-  return active => {
-    enabled = active;
-    if (!active) track.hidden = true;
-    schedule();
-  };
+
+  const headerChanges = new MutationObserver(syncClearance);
+  headerChanges.observe(root, { attributes: true, attributeFilter: ["style"] });
+  for (const target of pending) target.closest(panel).classList.add("folded");
+  syncClearance();
 }
 
 function start() {
@@ -70,9 +45,7 @@ function start() {
   const control = scene.querySelector(".motion-control");
   const skyLight = ribbon.getContext("2d");
   const paint = createNightScene(story, skyLight);
-  const progress = sheetProgress();
   const preference = matchMedia("(prefers-reduced-motion: reduce)");
-  const accents = document.querySelectorAll(".sheet, .benefits article, .capabilities article, .packages article");
   let playing = true;
   let visible = false;
   let frame = null;
@@ -104,12 +77,6 @@ function start() {
     }
   }
 
-  const sections = "IntersectionObserver" in window ? new IntersectionObserver(entries => {
-    for (const entry of entries) {
-      entry.target.classList.toggle("in-view", animate() && entry.isIntersecting);
-    }
-  }, { rootMargin: "0px 0px -6% 0px" }) : null;
-
   function syncMotion() {
     const ready = !preference.matches;
     control.hidden = !ready;
@@ -120,18 +87,12 @@ function start() {
     // finished chart, even when enabled partway through the comparison.
     ribbon.hidden = !ready || !skyLight;
     if (!ready) paint(null);
-    progress(animate());
-    for (const element of accents) {
-      if (animate()) sections?.observe(element);
-      else {
-        sections?.unobserve(element);
-        element.classList.remove("in-view");
-      }
-    }
+    document.documentElement.classList.toggle("motion-on", animate());
     syncFrame();
   }
 
   if ("IntersectionObserver" in window) {
+    observePanels();
     new IntersectionObserver(entries => {
       visible = entries[entries.length - 1].isIntersecting;
       syncFrame();

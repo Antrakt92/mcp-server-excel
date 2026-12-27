@@ -142,21 +142,8 @@ video::cue { font-size: clamp(.875rem, 2vw, 1.125rem); }
 .cards { display: grid; grid-template-columns: minmax(0, 1fr); gap: .75rem; margin-top: 1.15rem; }
 .cards > * { background: var(--surface); border-radius: 1rem; border: 1px solid var(--line); padding: clamp(1rem, 2.25vw, 1.55rem); }
 .cards > :target { border-color: var(--accent); }
-.capabilities > article, .packages > article { display: flex; flex-direction: column; align-items: flex-start; }
-.capabilities > article a, .packages > article a { margin-top: auto; min-height: var(--tap-size); display: inline-flex; align-items: center; gap: .5rem; }
-.symbol {
-  display: grid; place-items: center; margin-bottom: 1.4rem;
-  width: 3rem; height: 3rem; background: #17473f; color: var(--accent);
-  font: 600 1.2rem/1 var(--mono); letter-spacing: -.05em; border-radius: .8rem;
-}
-.symbol.bars { background: #233d55; }
-.bars::before {
-  content: "";
-  width: .28rem; height: 1.25rem; border-radius: .05rem; background: #a5deff;
-  box-shadow: -.52rem .45rem 0 -.03rem #a5deff, .52rem -.3rem 0 -.03rem #a5deff;
-  clip-path: inset(-.5rem -.65rem 0);
-}
-.capabilities article:last-child .symbol { background: #363650; color: #d8caff; }
+.packages > article { display: flex; flex-direction: column; align-items: flex-start; }
+.packages > article a, .capabilities a { margin-top: auto; min-height: var(--tap-size); display: inline-flex; align-items: center; gap: .5rem; }
 .package-download { padding: .5rem .85rem; border-radius: .55rem; background: #1c4841; color: #afffe2; text-decoration: none; font-weight: 650; }
 .package-download:hover { background: #255e50; }
 .workflow { counter-reset: steps; padding: 0; margin-bottom: 0; }
@@ -299,7 +286,7 @@ button { font: inherit; font-weight: 690; cursor: pointer; }
 .sheet th:nth-child(2) { width: 22%; }
 .sheet thead { color: #46615e; font-size: .88em; }
 .sheet tbody th { font-weight: 500; }
-.sheet tr:last-child td:last-child { box-shadow: inset 0 0 0 2px #128561; background: #d1f6e8; font-weight: 650; }
+.sheet tr:last-child td:last-child { box-shadow: inset 0 0 0 2px #128561; background-color: #d1f6e8; font-weight: 650; }
 .sheet a { color: #075a44; font-weight: 630; }
 .sheet a:focus-visible { outline-offset: -5px; outline-color: #155346; }
 .prompt.lab-prompt { margin: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; padding: 0; background: none; border: none; }
@@ -415,16 +402,6 @@ button { font: inherit; font-weight: 690; cursor: pointer; }
 .walkthrough .workflow li { padding: 0; background: transparent; border: 0; }
 @media (min-width: 64rem) {
   .walkthrough { grid-template-columns: 1.35fr 1fr; align-items: start; gap: 3.25rem; }
-}
-.benefits { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 2.4rem; margin-top: 2.25rem; }
-.benefits article { display: flex; flex-direction: column; align-items: start; }
-.benefits svg { color: var(--accent); margin-bottom: 1rem; }
-.benefits h3 { font-size: 1.35rem; }
-.benefits p { color: var(--muted); margin: .6rem 0; }
-.benefits a { margin-top: auto; }
-@media (max-width: 49rem) {
-  .benefits { grid-template-columns: 1fr; gap: 1.5rem; }
-  .benefits svg { margin-bottom: .6rem; }
 }
 .analytics-panel { margin-block: 1.8rem; }
 .footer { padding-block: 2rem; }
