@@ -121,20 +121,7 @@ public static class ExcelShutdownService
                         ComUtilities.Release(ref application);
                     }
                     BeforeSaveHookForTests?.Invoke();
-                    if (observeSave)
-                    {
-                        SaveAndObserve(workbook, fileName, logger);
-                    }
-                    else
-                    {
-                        workbook.Save();
-                        if (!workbook.Saved)
-                        {
-                            throw new InvalidOperationException(
-                                $"Workbook '{fileName}' was not saved. Excel cancelled the save or left unsaved changes. " +
-                                "Changes remain in the open workbook; inspect its state before retrying.");
-                        }
-                    }
+                    SaveAndObserve(workbook, fileName, logger, observeSave);
                     logger.LogDebug("Workbook {FileName} saved successfully", fileName);
                     return; // Success — exit method
                 }
@@ -159,39 +146,43 @@ public static class ExcelShutdownService
         // All other exceptions propagate; no generic catch block.
     }
 
-    private static void SaveAndObserve(Excel.Workbook workbook, string fileName, ILogger logger)
+    private static void SaveAndObserve(Excel.Workbook workbook, string fileName, ILogger logger, bool observeSave)
     {
         Excel.WorkbookEvents_AfterSaveEventHandler? afterSave = null;
         SaveAndObserve(callback =>
         {
             afterSave = new Excel.WorkbookEvents_AfterSaveEventHandler(callback);
             workbook.AfterSave += afterSave;
-        }, () => workbook.AfterSave -= afterSave, () => workbook.Save(), () => workbook.Saved, fileName, logger);
+        }, () => workbook.AfterSave -= afterSave, () => workbook.Save(), () => workbook.Saved, fileName, logger, observeSave);
     }
 
     [System.Diagnostics.CodeAnalysis.SuppressMessage("ErrorHandling", "EXL002",
         Justification = "The optional AfterSave event sink can fail to attach or detach. Report that diagnostic separately, retain the existing Save and Saved checks, and let every workbook operation failure propagate.")]
     internal static void SaveAndObserve(
         Action<Action<bool>> subscribe, Action unsubscribe,
-        Action save, Func<bool> readSaved, string fileName, ILogger logger)
+        Action save, Func<bool> readSaved, string fileName, ILogger logger, bool observeSave = true)
     {
         bool? reported = null;
         string? observationError = null;
         var observing = false;
         var subscribed = false;
         bool? saved = null;
-        Exception? failureAfterReportedSave = null;
+        var saveReturned = false;
+        Exception? verificationFailure = null;
         // This workbook's event can report a save in a nested native callback too.
         try
         {
             try
             {
-                subscribe(success =>
+                if (observeSave)
                 {
-                    if (observing)
-                        reported = success || reported == true;
-                });
-                subscribed = true;
+                    subscribe(success =>
+                    {
+                        if (observing)
+                            reported = success || reported == true;
+                    });
+                    subscribed = true;
+                }
             }
             catch (Exception ex) when (ex is COMException or InvalidComObjectException or InvalidCastException or NotSupportedException)
             {
@@ -199,13 +190,14 @@ public static class ExcelShutdownService
             }
             observing = subscribed;
             save();
+            saveReturned = true;
             observing = false;
             saved = readSaved();
         }
-        catch (Exception ex) when (reported == true && ex is COMException or InvalidComObjectException)
+        catch (Exception ex) when ((saveReturned || reported == true) && ex is COMException or InvalidComObjectException)
         {
-            // The write may already have happened. Keep the native error and bypass the save retry loop.
-            failureAfterReportedSave = ex;
+            // A failed Saved read after Save returned must never trigger another write, even without events.
+            verificationFailure = ex;
         }
         finally
         {
@@ -222,10 +214,16 @@ public static class ExcelShutdownService
                 }
             }
         }
+        if (!observeSave && saved == false)
+        {
+            throw new InvalidOperationException(
+                $"Workbook '{fileName}' was not saved. Excel cancelled the save or left unsaved changes. " +
+                "Changes remain in the open workbook; inspect its state before retrying.");
+        }
         if (saved != true)
         {
             throw new WorkbookSaveIncompleteException(fileName, reported, observationError,
-                hasUnsavedChanges: saved == false ? true : null, innerException: failureAfterReportedSave);
+                hasUnsavedChanges: saved == false ? true : null, innerException: verificationFailure);
         }
     }
 

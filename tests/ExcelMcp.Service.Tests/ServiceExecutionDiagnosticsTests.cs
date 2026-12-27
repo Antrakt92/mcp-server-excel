@@ -14,6 +14,7 @@ public sealed partial class ExcelMcpServiceErrorTests
     [InlineData(false, true, null)]
     [InlineData(null, true, "Could not observe the Excel save event.")]
     [InlineData(true, null, null)]
+    [InlineData(null, null, null)]
     public async Task ProcessAsync_SaveSeparatesReportedWriteFromUnsavedChanges(
         bool? excelReportedSaveSucceeded, bool? hasUnsavedChanges, string? observationError)
     {
@@ -44,6 +45,16 @@ public sealed partial class ExcelMcpServiceErrorTests
         else
         {
             Assert.Equal(JsonValueKind.Null, dirty.ValueKind);
+            Assert.True(result.CompletionUnconfirmed);
+            Assert.Equal("unknown", partial.RootElement.GetProperty("outcome").GetString());
+            var receipts = new OperationReceipts();
+            var id = Guid.NewGuid();
+            Assert.Equal(OperationReceipts.Admission.Accepted, receipts.TryBegin(id, command, sessionId, out var operation));
+            receipts.Complete(operation, response);
+            using var receipt = JsonDocument.Parse(receipts.Lookup(
+                JsonSerializer.Serialize(new { operationId = id }), sessionId).Result!);
+            Assert.Equal(command, receipt.RootElement.GetProperty("command").GetString());
+            Assert.Equal("unknown", receipt.RootElement.GetProperty("state").GetString());
             Assert.Equal("Busy", response.ErrorCategory);
             Assert.Equal("0x800AC472", response.HResult);
             Assert.Contains(nativeFailure!.Message, response.InnerError, StringComparison.Ordinal);
@@ -284,6 +295,30 @@ public sealed partial class ExcelMcpServiceErrorTests
         Assert.Equal(operation.GetType().Name, execution.GetProperty("operationExceptionType").GetString());
         Assert.Equal(0, batch.SaveCalls);
         Assert.Equal(0, batch.DisposeCalls);
+    }
+
+    [Fact]
+    public async Task ProcessAsync_CloseRetainsNativeCauseWhenTheSaveStateCannotBeRead()
+    {
+        using var service = new ExcelMcpService();
+        var native = Assert.IsType<COMException>(Marshal.GetExceptionForHR(unchecked((int)0x8001010A)));
+        var batch = new FakeBatch { SaveException = new WorkbookSaveIncompleteException("fixture.xlsx", null, null, null, native) };
+        const string id = "unconfirmed-close";
+        RegisterSession(service, id, batch);
+        var response = await service.ProcessAsync(new ServiceRequest
+        {
+            Command = "session.close",
+            SessionId = id,
+            Args = """{"save":true}"""
+        });
+
+        Assert.False(response.Success);
+        Assert.Equal(1, batch.SaveCalls);
+        Assert.Same(batch, service.SessionManager.GetSession(id));
+        Assert.Equal("0x8001010A", response.HResult);
+        Assert.Contains(native.Message, response.InnerError, StringComparison.Ordinal);
+        using var partial = JsonDocument.Parse(Assert.IsType<string>(response.PartialState));
+        Assert.Equal("unknown", partial.RootElement.GetProperty("outcome").GetString());
     }
 
     [Fact]

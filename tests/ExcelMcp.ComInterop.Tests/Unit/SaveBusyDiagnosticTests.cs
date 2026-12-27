@@ -46,6 +46,46 @@ public sealed class SaveBusyDiagnosticTests
         Assert.Null(afterSave);
     }
 
+    [Theory]
+    [InlineData(unchecked((int)0x800AC472), false)]
+    [InlineData(unchecked((int)0x800AC472), true)]
+    [InlineData(unchecked((int)0x800A03EC), false)]
+    [InlineData(unchecked((int)0x800A03EC), true)]
+    [InlineData(unchecked((int)0x800AC472), false, false)]
+    [InlineData(unchecked((int)0x800A03EC), false, false)]
+    public void SaveReturned_UnobservedReadFailurePreservesUnconfirmedWrite(int hresult, bool attachFails, bool observeSave = true)
+    {
+        var readFailure = Assert.IsType<COMException>(Marshal.GetExceptionForHR(hresult));
+        int saveAttempts = 0;
+        int readAttempts = 0;
+        int detachAttempts = 0;
+
+        var failure = Assert.Throws<WorkbookSaveIncompleteException>(() => ExcelShutdownService.SaveAndObserve(
+            _ =>
+            {
+                if (attachFails)
+                    throw new NotSupportedException("AfterSave unavailable.");
+            },
+            () => detachAttempts++,
+            () => saveAttempts++,
+            () =>
+            {
+                readAttempts++;
+                throw readFailure;
+            }, "fixture.xlsx", NullLogger.Instance, observeSave));
+
+        Assert.Same(readFailure, failure.InnerException);
+        Assert.Null(failure.ExcelReportedSaveSucceeded);
+        Assert.Null(failure.HasUnsavedChanges);
+        Assert.Equal(1, saveAttempts);
+        Assert.Equal(1, readAttempts);
+        Assert.Equal(observeSave && !attachFails ? 1 : 0, detachAttempts);
+        if (attachFails)
+            Assert.Contains("attach", failure.ObservationError, StringComparison.Ordinal);
+        else
+            Assert.Null(failure.ObservationError);
+    }
+
     [Fact]
     public void UnobservedSaveFailure_PropagatesAsNativeFailureForExistingRetryPolicy()
     {

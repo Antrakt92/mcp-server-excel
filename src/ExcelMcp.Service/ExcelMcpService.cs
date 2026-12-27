@@ -1512,6 +1512,10 @@ public sealed class ExcelMcpService : IDisposable
             if (save.ObservationError is not null)
                 saveEvidence["observationError"] = save.ObservationError;
             state["save"] = saveEvidence;
+            // Do not dispatch a following close or issue a definitive failure
+            // receipt when Save returned but the workbook state is unknown.
+            if (save.HasUnsavedChanges is null)
+                state["outcome"] = "unknown";
         }
         if (!found && complete)
             return state.ToJsonString(ServiceProtocol.JsonOptions);
@@ -1567,7 +1571,8 @@ public sealed class ExcelMcpService : IDisposable
     private static string? DescribeDisconnectedInnerErrors(Exception error)
     {
         if (FindVbaSourceEdit(error) is null && FindVbaProjectProtection(error) is null && FindVbaProjectAuthentication(error) is null
-            && FindOperationException<RangePatchException>(error) is null && FindOperationException<TableAppendException>(error) is null)
+            && FindOperationException<RangePatchException>(error) is null && FindOperationException<TableAppendException>(error) is null
+            && FindOperationException<WorkbookSaveIncompleteException>(error) is null)
             return error.InnerException?.Message;
 
         var messages = new List<string>();
@@ -1710,7 +1715,8 @@ public sealed class ExcelMcpService : IDisposable
                 innerError += $" [COM: 0x{innerComEx.HResult:X8}]";
             }
         }
-        if (FindVbaSourceEdit(ex) is null && (FindVbaProjectProtection(ex) is not null || FindVbaProjectAuthentication(ex) is not null))
+        if ((FindVbaSourceEdit(ex) is null && (FindVbaProjectProtection(ex) is not null || FindVbaProjectAuthentication(ex) is not null)) ||
+            (ex.InnerException is { } inner && FindOperationException<WorkbookSaveIncompleteException>(inner) is not null))
             innerError = DescribeDisconnectedInnerErrors(ex);
         if (recoveryFailure is not null)
         {

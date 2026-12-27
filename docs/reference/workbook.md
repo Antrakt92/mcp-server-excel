@@ -570,13 +570,15 @@ or MCP `file(action: 'save', workbook_session_id: sessionId)`. Saving after an
 expired wait remains a caller decision, not automatic recovery.
 
 If a save returns `partialState.save`, `hasUnsavedChanges: true` means Excel
-still reports changes in the open workbook. `null` means the call failed and
-Excel's saved state could not be read. `excelReportedSaveSucceeded`
+still reports changes in the open workbook. `null` means the saved state could
+not be confirmed, even if the save call returned normally. The response marks
+the outcome as `unknown`, so a batch stops before the next command.
+`excelReportedSaveSucceeded`
 records what the target workbook's `AfterSave` event reported during the call,
 including a save from a nested Excel callback. `true` records a success report,
 `false` records an unsuccessful report with no observed success, and `null`
-means no result was observed. An interoperability failure after a success report
-is returned without retrying the save. This event reports Excel's view of a save. Check
+means no result was observed. After a successful event or a normal return from
+Save, a failure to read the saved state does not trigger a repeat write. Check
 the actual saved file before retrying when its contents matter. A successful
 response with `saved: true` continues to report that Excel marked the workbook
 as saved after the call.
