@@ -50,8 +50,7 @@ function start() {
   let visible = false;
   let frame = null;
   let last = null;
-  // Open on a chart already taking shape, even if the visitor glances away.
-  let clock = 1.2;
+  let clock = 0;
 
   function draw(now) {
     frame = requestAnimationFrame(draw);
@@ -84,7 +83,7 @@ function start() {
     control.title = playing ? "Pause animations" : "Play animations";
     control.setAttribute("aria-label", control.title);
     // A user pause holds the current frame. Reduced motion shows the
-    // finished chart, even when enabled partway through the comparison.
+    // finished dashboard, even when enabled partway through the edit.
     ribbon.hidden = !ready || !skyLight;
     if (!ready) paint(null);
     document.documentElement.classList.toggle("motion-on", animate());

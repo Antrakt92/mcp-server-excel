@@ -35,81 +35,189 @@ function ease(n) {
   return x * x * (3 - 2 * x);
 }
 
-// The SVG is a complete, readable example on its own. Animate only the marks
-// on that sheet, using its viewBox coordinates so the pointer stays on a cell.
+// The static SVG is the finished weekly sheet. All motion shares the page's
+// pause-aware clock, including the code reveal and the two chat bubbles.
+const duration = 22.5;
+const resetAt = duration - .75;
+const exitEditorAt = 11.65;
+const openChartAt = 14.15;
+
+// Most layers hold still between transitions. Avoid invalidating their SVG
+// layout when just the chat indicator or the sky is moving.
+function attr(element, name, value) {
+  if (element.getAttribute(name) !== String(value)) element.setAttribute(name, value);
+}
+
+function chatTrack(message) {
+  const cues = [...message.querySelectorAll("[data-at]")].reverse();
+  let active = message.querySelector(".current");
+  const check = message.querySelector("svg:last-child path");
+  const icons = {
+    fail: "M4 4l12 12M16 4 4 16",
+    pass: "m3 10 5 5L18 5",
+    working: "M10 2a8 8 0 1 1-8 8"
+  };
+  return t => {
+    const cue = cues.find(span => Number(span.dataset.at) <= t);
+    if (active !== cue) {
+      active.classList.remove("current");
+      active = cue;
+      active.classList.add("current");
+      if (check) {
+        const state = cue.dataset.state || "working";
+        message.dataset.state = state;
+        check.setAttribute("d", icons[state]);
+        check.removeAttribute("transform");
+      }
+    }
+    const age = t - Number(cue.dataset.at);
+    if (check && message.dataset.state === "working") {
+      check.setAttribute("transform", "rotate(" + 320 * t + " 10 10)");
+    }
+    const offset = 5 * (1 - ease(age / .32));
+    message.style.transform = offset ? "translateY(" + offset + "px)" : "";
+  };
+}
+
+function move(element, x, y = 0) {
+  attr(element, "transform", "translate(" + x + " " + y + ")");
+}
+
+function opacity(element, value) {
+  attr(element, "opacity", value);
+}
+
+function drawEditor(story) {
+  const panel = story.querySelector(".editor");
+  const moduleName = story.querySelector(".module");
+  const typing = story.querySelector("#typing path");
+  const edit = story.querySelector(".edit-line");
+  const fix = story.querySelector(".fix");
+  const tail = story.querySelector(".return-lines");
+  const test = story.querySelector(".test-run");
+  const input = story.querySelector(".test-input");
+  const value = story.querySelector(".test-value");
+  const badge = story.querySelector(".test-badge");
+  const label = story.querySelector(".test-label");
+  let previousResult;
+  return t => {
+    const closed = t >= exitEditorAt + .65;
+    opacity(panel, closed ? 0 : 1);
+    if (closed) return;
+    const open = ease((t - 2.3) / .7);
+    move(panel, 428 * (1 - open) + 629 * ease((t - exitEditorAt) / .65));
+    const name = "ShiftLogic".slice(0, Math.floor(10 * ease((t - 1.55) / .62))) || "Module1";
+    if (moduleName.textContent !== name) moduleName.textContent = name;
+
+    // Reveal five lines in the initial function. Insert the midnight branch
+    // above the return statement only after the overnight test fails.
+    const lines = 5 * Math.min(1, Math.max(0, (t - 2.9) / 1.8));
+    const height = 28 * Math.floor(lines);
+    const width = Math.round(422 * (lines % 1));
+    attr(typing, "d", lines === 5 ? "M198 94h422v170H198z" :
+      `M198 94h422v${height}H198zM198 ${94 + height}h${width}v28H198z`);
+    const insert = ease((t - 8.1) / .4);
+    move(tail, 0, -28 * (1 - insert));
+    opacity(fix, ease((t - 8.46) / .42));
+    opacity(edit, ease((t - 6.3) / .26));
+    move(edit, 0, 28 * insert);
+    attr(edit, "fill", t < 8.1 ? "#59303e" : "#124539");
+
+    const night = t >= 5.6;
+    const failed = night && t < 10.4;
+    const result = failed ? "failed" : night ? "fixed" : "day";
+    if (result !== previousResult) {
+      input.textContent = night ? "22:00 → 06:00" : "08:00 → 16:00";
+      value.textContent = failed ? "−16 h" : "8 h";
+      value.setAttribute("fill", failed ? "#ff9e9c" : "#87ffc4");
+      badge.setAttribute("fill", failed ? "#66303b" : "#104433");
+      label.setAttribute("fill", failed ? "#ffd0cc" : "#9affa9");
+      label.textContent = failed ? "Expected 8 h" : night ? "3 / 3 passed" : "Passed";
+      previousResult = result;
+    }
+    const run = night ? failed ? 6.15 : 10.4 : 4.65;
+    const fade = failed ? ease((t - 8.1) / .35) : 0;
+    opacity(test, ease((t - run) / .3) - fade);
+  };
+}
+
+function drawSheets(story) {
+  const roster = story.querySelector(".roster");
+  const selection = story.querySelector(".selection");
+  const inputs = story.querySelector(".inputs");
+  const results = story.querySelectorAll(".results text");
+  const address = story.querySelector(".address");
+  const formula = story.querySelector(".formula");
+  const tab = story.querySelector(".active-tab");
+  const dashboard = story.querySelector(".dashboard");
+  const moon = story.querySelector(".moon");
+  const bars = story.querySelectorAll(".bar");
+  const amounts = story.querySelectorAll(".amount");
+  const saved = story.querySelector(".saved");
+  const receipt = story.querySelector(".saved text");
+  const checks = story.querySelectorAll(".bar-check");
+  const total = story.querySelector(".total-check");
+  opacity(roster, 1);
+  let showingFormula;
+  return t => {
+    const review = t >= exitEditorAt && t < resetAt;
+    if (showingFormula !== review) {
+      address.textContent = review ? "D4" : "A1";
+      formula.textContent = review ? "=ShiftHours(B4,C4)" : "Day";
+      showingFormula = review;
+    }
+    const scan = t >= resetAt ? 0 : ease((t - .2) / 1.05);
+    attr(selection, "x", review ? 382 : 44);
+    attr(selection, "y", review ? 249 : 118);
+    attr(selection, "width", review ? 238 : 104 + 117 * Math.round(2 * scan));
+    attr(selection, "height", review ? 44 : 43 + 44 * Math.round(3 * scan));
+    opacity(inputs, review ? 1 : 0);
+    results.forEach((cell, i) => opacity(cell, review ? ease((t - 12.15 - i * .2) / .24) : 0));
+
+    const build = ease((t - openChartAt) / .7);
+    const reset = ease((t - resetAt) / .75);
+    const editor = ease((t - 2.25) / .52) - ease((t - exitEditorAt) / .56);
+    move(tab, 14 + 122 * editor + 244 * (build - reset), 336);
+    move(dashboard, 620 * (1 - build + reset));
+    move(moon, 0, 18 * (1 - ease((t - openChartAt - .4) / 1.25)));
+    bars.forEach((bar, i) => {
+      const growth = ease((t - openChartAt - .4 - .24 * i) / .89);
+      attr(bar, "transform", "scale(1 " + growth + ")");
+      move(amounts[i], 0, -Number(bar.getAttribute("y")) * (1 - growth));
+      opacity(amounts[i], ease(2 * growth));
+    });
+    // Reveal a check for each row as the agent reads the saved results.
+    const status = t >= 18 ? "Reopened" : "Saved";
+    if (receipt.textContent !== status) receipt.textContent = status;
+    const reopen = ease((t - 17.35) / .35) - ease((t - 18) / .25);
+    opacity(saved, ease((t - 16.65) / .3) - reopen - reset);
+    checks.forEach((mark, i) => opacity(mark, ease((t - 18.1 - i * .39) / .25)));
+    opacity(total, ease((t - 19.15) / .35));
+  };
+}
+
 export function createNightScene(story, skyLight) {
   const aurora = skyLight && createAurora(skyLight);
   const signal = story.querySelector(".signal");
-  const selection = story.querySelectorAll(".range rect");
-  const bars = story.querySelectorAll(".bar");
-  const amounts = story.querySelectorAll(".amount");
-  const pointer = story.querySelector(".agent-pointer");
-  const scanner = story.querySelector(".scanner");
-  const south = story.querySelector(".south");
-  const band = story.querySelector(".hidden-band");
-  const pending = story.querySelector(".in-progress");
-  const reply = story.querySelector(".reply");
   const cat = story.querySelector(".desk-cat image");
+  const ask = chatTrack(story.querySelector(".ask"));
+  const reply = chatTrack(story.querySelector(".reply"));
+  const editor = drawEditor(story);
+  const sheets = drawSheets(story);
   let previousSky = -1;
-  let previousStage = "";
-
-  function renderSheet(age, audit) {
-    // Follow the selection with the bars. For the second file retain the
-    // missing bar's outline so the difference stays visible after the scan.
-    const reveal = audit ? ease((age - 1.55) / .55) : 0;
-    for (let i = 0; i < bars.length; ++i) {
-      const shown = audit ? 1 : ease((age - .34 - i * .32) / 1.12);
-      const scale = audit && i === 1 ? 1 - ease(age / .55) : shown;
-      bars[i].setAttribute("transform", "scale(1 " + scale + ")");
-      const height = -Number(bars[i].getAttribute("y"));
-      amounts[i].setAttribute("transform", "translate(0 " + height * (1 - shown) + ")");
-      amounts[i].setAttribute("opacity", audit && i === 1 ? reveal : ease(shown * 3));
-    }
-
-    const sweep = ease((age - .4) / 1.35);
-    for (const rect of selection) {
-      rect.setAttribute("height", audit ? 0 : 38 * (1 + Math.round(2 * sweep)));
-    }
-    band.setAttribute("opacity", reveal);
-    south.setAttribute("opacity", audit ? 1 - ease(age / .38) + reveal : 1);
-    scanner.setAttribute("opacity", audit ? ease(age * 3) * (1 - reveal) : 0);
-    scanner.setAttribute("transform", "translate(0 " + (116 + 91 * sweep) + ")");
-
-    const travel = audit ? 0 : ease((age - 1.6) / .62);
-    const pointX = 322 + 212 * travel;
-    const pointY = audit ? 116 + 91 * sweep : 188 + 76 * sweep - 105 * travel;
-    pointer.setAttribute("transform", "translate(" + pointX + " " + pointY + ")");
-    pointer.setAttribute("opacity", ease(age * 4) * (1 - ease((age - 2.2) / .36)));
-  }
-
   return function paint(seconds) {
     const still = seconds === null;
-    const t = still ? 4 : seconds;
-    const phase = t % 14;
-    const audit = phase >= 7;
-    const age = phase % 7;
-    const busy = age < 2.6;
-    const entering = age < 3.05;
-    const stage = (audit ? "compare" : "chart") + (busy ? "-working" : entering ? "-reply" : "-done");
-    const skyFrame = Math.floor(t * 15);
+    const t = still ? 20 : seconds % duration;
+    const skyFrame = Math.floor(seconds * 15);
     if (!still && skyFrame !== previousSky) {
-      aurora?.(t);
+      aurora?.(seconds);
       previousSky = skyFrame;
     }
-    // A packet follows the connector from the prompt to the workbook.
-    signal.setAttribute("stroke-dashoffset", still ? 0 : 14 - 114 * ((age % 1.75) / 1.75));
-    cat.setAttribute("transform", "translate(0 " + (still ? 0 : 2 * Math.sin(t * 2)) + ")");
-    if (previousStage !== stage) {
-      story.classList.toggle("audit", audit);
-      story.classList.toggle("busy", busy);
-      pending.textContent = audit ? "Comparing files…" : "Building chart…";
-    }
-    if (busy || previousStage !== stage) renderSheet(age, audit);
-    if (entering || previousStage !== stage) {
-      const rise = 1 - ease((age - 2.6) / .45);
-      reply.style.transform = "translateY(" + (busy ? 0 : 6 * rise) + "px)";
-      reply.style.opacity = String(busy ? .93 : 1 - .15 * rise);
-    }
-    previousStage = stage;
+    signal.setAttribute("stroke-dashoffset", still ? 0 : 14 - 114 * ((t % 1.75) / 1.75));
+    move(cat, 0, still ? 0 : 2 * Math.sin(seconds * 2));
+    ask(still ? 1 : t);
+    reply(t);
+    editor(t >= resetAt ? 0 : t);
+    sheets(t);
   };
 }

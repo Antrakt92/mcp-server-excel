@@ -10,12 +10,13 @@ Requires Windows x64, desktop Excel 2016 or later, and an interactive Windows se
 - [ChatGPT · Share a summary](https://excelmcp-antrakt.vercel.app/chatgpt/)
 - [VS Code · Connect over stdio](https://excelmcp-antrakt.vercel.app/vs-code/)
 - [Excel VBA · Verify a macro edit](https://excelmcp-antrakt.vercel.app/vba/)
+- [Build a shift tracker and test overnight hours](https://excelmcp-antrakt.vercel.app/vba/#shift-tracker). The homepage illustrates an agent reading sheets, renaming a VBA module, testing a function, fixing a midnight calculation and checking a weekly dashboard. This browser illustration does not open Excel or contact an AI client. VBA edits require project access. Macro execution needs separate approval.
 - [Power Query · Trace a stale table](https://excelmcp-antrakt.vercel.app/power-query/)
 
 ## Choose an Excel workflow
 
 - [When to choose the Antrakt fork, upstream or a file library](https://excelmcp-antrakt.vercel.app/why/)
-- [Compare two saved files for hidden rows and cell changes](https://excelmcp-antrakt.vercel.app/compare-excel-files/). The hosted inspector uses bundled public examples. Use local tools for your files. Require cellChanges.complete and a present rowVisibilityChanges count for the hidden-row example (5.21.0 or later). The homepage illustrates chart creation and the hidden row using sample data. The animation neither opens a workbook nor contacts an AI client.
+- [Compare two saved files for hidden rows and cell changes](https://excelmcp-antrakt.vercel.app/compare-excel-files/). The hosted inspector uses bundled public examples. Use local tools for your files. Require cellChanges.complete and a present rowVisibilityChanges count for the hidden-row example (5.21.0 or later).
 
 ## Install and verify
 
