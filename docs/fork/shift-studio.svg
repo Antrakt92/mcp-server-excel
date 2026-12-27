@@ -1,0 +1,290 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+     viewBox="0 0 1280 640" role="img" aria-labelledby="title description">
+  <title id="title">Excel MCP · Build and test VBA with your AI agent</title>
+  <desc id="description">An illustrated shift tracker. The agent reads three shifts, finds that 22:00 to 06:00 gives minus 16 hours, adds 24 for a shift across midnight and checks the weekly total of 22 hours.</desc>
+  <view id="mobile" viewBox="562 20 680 610"/>
+  <style>
+    /* Static readers and reduced motion get the completed worksheet. */
+    @media (prefers-reduced-motion: no-preference) {
+      .shifts { animation: shifts 16s infinite }
+      .editor { animation: editor 16s infinite }
+      .testing { animation: testing 16s infinite }
+      .correcting { animation: correcting 16s infinite }
+      .error { animation: error 16s infinite }
+      .fix { animation: fix 16s infinite }
+      .pass { animation: pass 16s infinite }
+      .done { animation: done 16s infinite }
+      .scan { animation: scan 16s infinite }
+      .bar { animation: rise 16s infinite }
+      .wire { animation: wire 2s linear infinite }
+      .breath { animation: sleep 4s ease-in-out infinite }
+      .spark { animation: glow 5s ease-in-out infinite }
+      @keyframes shifts { 0%,19%,100% { opacity:1 } 22%,97% { opacity:0 } }
+      @keyframes editor { 0%,18%,74%,100% { opacity:0 } 21%,71% { opacity:1 } }
+      @keyframes testing { 0%,21%,32%,100% { opacity:0 } 22%,31% { opacity:1 } }
+      @keyframes correcting { 0%,49%,58%,100% { opacity:0 } 51%,57% { opacity:1 } }
+      @keyframes error { 0%,32%,49%,100% { opacity:0 } 34%,47% { opacity:1 } }
+      @keyframes fix { 0%,48%,74%,100% { opacity:0 } 51%,71% { opacity:1 } }
+      @keyframes pass { 0%,57%,74%,100% { opacity:0 } 60%,71% { opacity:1 } }
+      @keyframes done { 0%,71%,99%,100% { opacity:0 } 74%,96% { opacity:1 } }
+      @keyframes scan { 0%,5% { transform:translateY(-86px) } 14%,100% { transform:translateY(0) } }
+      @keyframes rise { 0%,74% { transform:scaleY(0) } 82%,100% { transform:scaleY(1) } }
+      @keyframes wire { to { stroke-dashoffset:-134 } }
+      @keyframes sleep { 50% { transform:translateY(-2px) } }
+      @keyframes glow { 50% { opacity:.32 } }
+    }
+  </style>
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1">
+      <stop stop-color="#03111d"/><stop offset=".64" stop-color="#071d2c"/><stop offset="1" stop-color="#154557"/>
+    </linearGradient>
+    <radialGradient id="aurora">
+      <stop stop-color="#16c794" stop-opacity=".54"/><stop offset="1" stop-color="#109887" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="excel" x2="1" y2="0">
+      <stop stop-color="#106243"/><stop offset="1" stop-color="#168359"/>
+    </linearGradient>
+    <linearGradient id="night" x2="0" y2="1">
+      <stop stop-color="#101c39"/><stop offset=".64" stop-color="#163657"/><stop offset="1" stop-color="#287575"/>
+    </linearGradient>
+    <linearGradient id="mint" x2="0" y2="1">
+      <stop stop-color="#6dfcbc"/><stop offset="1" stop-color="#36c89d"/>
+    </linearGradient>
+    <pattern id="grid" width="70" height="44" patternUnits="userSpaceOnUse">
+      <path d="M70 0H0V44" fill="none" stroke="#9cd5c3" stroke-opacity=".09" stroke-width="1.5"/>
+    </pattern>
+    <pattern id="stars" width="268" height="142" patternUnits="userSpaceOnUse">
+      <path fill="#9adcdc" opacity=".52" d="M8 106h3v3H8zM27 26h2v2h-2zM227 33h3v3h-3zM168 97h2v2h-2zM73 122h2v2h-2zM114 51h3v3h-3z"/>
+    </pattern>
+    <path id="star" d="M-9-1h8v-8h2v8h8v2H1v8h-2V1h-8z" fill="#b9fff0"/>
+    <path id="tick" d="m0 9 8 8L24 0" fill="none" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <path id="pine" d="M0 0h4v11h5v9h5v7H9v5h7v8h6v6H12v5h9v8h7v8H-24v-8h7v-8h9v-5h-10v-6h6v-8h7v-5h-5v-7h5v-9h5z"/>
+    <g id="tree-line">
+      <use xlink:href="#pine" transform="translate(0 16) scale(.8)"/>
+      <use xlink:href="#pine" transform="translate(31 28) scale(.6)"/>
+      <use xlink:href="#pine" x="62"/>
+      <use xlink:href="#pine" transform="translate(95 22) scale(.7)"/>
+    </g>
+    <!-- Block lettering follows the wordmark in landing/wordmark.svg. -->
+    <path id="e" d="M0 0h8v2H3v2h4v2H3v2h5v2H0z"/>
+    <path id="c" d="M2 0h5v1h1v1h1v2H6V2H3v6h3V6h3v2H8v1H7v1H2V9H1V8H0V2h1V1h1z"/>
+    <g id="letters">
+      <use xlink:href="#e"/>
+      <path transform="translate(9)" d="M0 0h3v2h1v1h1V2h1V0h3v2H8v1H7v1H6v2h1v1h1v1h1v2H6V8H5V7H4v1H3v2H0V8h1V7h1V6h1V4H2V3H1V2H0z"/>
+      <use xlink:href="#c" x="19"/><use xlink:href="#e" x="29"/>
+      <path d="M38 0h3v8h5v2h-8z"/>
+    </g>
+    <g id="mcp">
+      <path d="M0 0h3v1h1v1h1v1h1V2h1V1h1V0h3v10H8V4H7v1H6v1H5V5H4V4H3v6H0z"/>
+      <use xlink:href="#c" x="12"/>
+      <path fill-rule="evenodd" d="M22 0h7v1h1v1h1v3h-1v1h-1v1h-4v3h-3zM25 2v3h3V2z"/>
+    </g>
+    <clipPath id="window"><rect width="622" height="350" rx="14"/></clipPath>
+  </defs>
+
+  <rect width="1280" height="640" fill="url(#sky)"/>
+  <ellipse cx="903" cy="301" rx="780" ry="476" fill="url(#aurora)"/>
+  <ellipse cx="288" cy="625" rx="532" ry="238" fill="url(#aurora)"/>
+  <rect width="1280" height="640" fill="url(#grid)"/>
+  <rect width="1280" height="640" fill="url(#stars)"/>
+  <g class="spark">
+    <use xlink:href="#star" x="507" y="99"/><use xlink:href="#star" x="1136" y="44"/>
+    <use xlink:href="#star" x="299" y="525"/><use xlink:href="#star" x="1248" y="518"/>
+    <use xlink:href="#star" x="34" y="382"/><use xlink:href="#star" x="543" y="360"/>
+  </g>
+  <g shape-rendering="crispEdges">
+    <path fill="#15404b" d="M0 531h69v12h30v16h47v-6h35v10h63v-11h48v-9h64v-14h68v6h54v-16h32v-14h43v-20h81v-32h77v71h340v-34h136v-32h93v182H0Z"/>
+    <path fill="#0b2d3d" d="M0 563h99v17h53v20h102v-15h89v-11h87v-22h56v-13h46v-11h46v-28h142v37h140v37h187v-29h167v-35h66v130H0Z"/>
+    <g fill="#071c2a">
+      <use xlink:href="#tree-line" x="0" y="554"/>
+      <use xlink:href="#tree-line" x="392" y="554"/>
+      <use xlink:href="#tree-line" transform="translate(506 490) scale(1.45)"/>
+      <use xlink:href="#tree-line" transform="translate(1214 480) scale(1.72)"/>
+      <path d="M0 586h72v8h69v13h113v-6h81v-7h80v-11h53v-17h132v-24h89v16h405v16h74v-24h112v90H0z"/>
+    </g>
+    <path fill="#06131e" d="M0 607h76v14h85v-5h29v-38h26v29h16v-42h14v-18h4v18h13v30h10v-13h22v24h26v-31h17v24h24v-8h22v13h58v-18h51v-8h90v26h245v-11h120v-12h188v-12h144v71H0Z"/>
+    <path fill="#ffcc78" d="M195 587h5v5h-5zm9 10h5v5h-5zm32-26h5v5h-5zm0 10h5v5h-5zm15 10h5v5h-5zm26 9h5v5h-5zm9-11h4v4h-4zm39-6h4v4h-4zm0 10h4v4h-4zm41 7h6v5h-6z"/>
+    <g fill="#020e17">
+      <use xlink:href="#tree-line" transform="translate(-12 547) scale(1.6)"/>
+      <use xlink:href="#tree-line" x="448" y="582"/>
+      <use xlink:href="#tree-line" x="1135" y="563"/>
+      <path d="M0 623h140v5h130v-4h110v-6h59v-10h66v-9h124v14h355v-5h173v-8h123v40H0z"/>
+    </g>
+  </g>
+
+  <g font-family="Segoe UI, Arial, sans-serif">
+    <g transform="translate(66 82)">
+      <g transform="scale(2)" shape-rendering="crispEdges">
+        <path fill="#7af6bf" d="M3 2h18v1h1v14h-1v1H3v-1H2V3h1zm3 17h12v1h3v2H3v-2h3z"/>
+        <path fill="#06212a" d="M5 5h14v9H5zM16 15h2v1h-2z"/>
+        <path fill="#70f5b2" d="M6 6h12v2H6zm2 3h1v4H8zm5 0h1v4h-1zm-7 1h12v1H6z"/>
+        <path fill="#ffb965" d="M14 11h4v2h-4zm5 4h1v1h-1z"/>
+      </g>
+      <text x="64" y="34" font-weight="700" font-size="24" letter-spacing="3" fill="#acefdc">ANTRAKT FORK</text>
+      <g shape-rendering="crispEdges">
+        <use xlink:href="#letters" transform="translate(0 91) scale(10)" fill="#284c55"/>
+        <use xlink:href="#letters" transform="translate(0 84) scale(10)" fill="#f3f9ed"/>
+        <use xlink:href="#mcp" transform="translate(0 216) scale(10)" fill="#0a695c"/>
+        <use xlink:href="#mcp" transform="translate(0 209) scale(10)" fill="url(#mint)"/>
+        <path class="spark" fill="#ffb765" d="M340 291h68v18h-68z"/>
+      </g>
+      <text y="378" font-size="40" font-weight="700" fill="#f4fbfc">Build and test VBA</text>
+      <text y="428" font-size="40" font-weight="600" fill="#bddee5">with your AI agent.</text>
+    </g>
+
+    <g transform="translate(590 0)">
+      <path d="M56 119v24h123v22" stroke="#438a7e" stroke-width="3" fill="none"/>
+      <path class="wire" d="M56 119v24h123v22" stroke="#87ffd0" stroke-width="4" fill="none" stroke-dasharray="27 107"/>
+      <rect x="4" y="52" width="427" height="70" rx="22" fill="#102d43" stroke="#437fa1" stroke-width="2"/>
+      <path d="M28 75h32v22H40l-7 6v-6h-5zM36 91v-6m8 6V80m8 11v-8" fill="none" stroke="#90d5fd" stroke-width="3"/>
+      <text x="78" y="97" font-weight="650" font-size="28" fill="#effbff">Build me a shift tracker.</text>
+
+      <g transform="translate(0 164)">
+        <rect y="8" width="622" height="350" rx="15" fill="#0c5648"/>
+        <g clip-path="url(#window)">
+          <rect width="622" height="350" fill="#0a1c2b"/>
+          <path fill="url(#excel)" d="M0 0h622v58H0z"/>
+          <path fill="#f3fff5" d="M23 13h20l8 8v24H23z"/>
+          <path stroke="#08794d" stroke-width="2.5" d="M27 25h20m-20 7h20m-20 7h20m-12-14v14"/>
+          <text x="68" y="39" font-size="29" font-weight="700" fill="#fff">ShiftTracker.xlsm</text>
+          <text x="400" y="39" font-size="21" font-weight="600" fill="#dbffeb">Example</text>
+
+          <g class="shifts" opacity="0">
+            <path fill="#f9fcf7" d="M0 58h622v292H0z"/>
+            <path fill="#daeae3" d="M0 58h622v40H0zM0 98h54v252H0z"/>
+            <path fill="#c2efdb" d="M54 98h568v43H54z"/>
+            <path stroke="#a9c5b8" fill="none" stroke-width="1.5" d="M54 58v292m139-292v292m143-292v292m143-292v292M0 98h622M0 141h622M0 184h622M0 227h622M0 270h622"/>
+            <g text-anchor="middle" fill="#0f372c" font-size="26">
+              <g fill="#507569" font-size="22" font-weight="600">
+                <text y="86"><tspan x="123">A</tspan><tspan x="264">B</tspan><tspan x="408">C</tspan><tspan x="549">D</tspan></text>
+                <text x="27" y="127">1</text><text x="27" y="170">2</text><text x="27" y="213">3</text><text x="27" y="256">4</text>
+              </g>
+              <text y="129" font-weight="700"><tspan x="123">Day</tspan><tspan x="264">Start</tspan><tspan x="408">End</tspan><tspan x="549">Hours</tspan></text>
+              <text y="172"><tspan x="123">Mon</tspan><tspan x="264">08:00</tspan><tspan x="408">16:00</tspan></text>
+              <text y="215"><tspan x="123">Tue</tspan><tspan x="264">12:00</tspan><tspan x="408">18:00</tspan></text>
+              <text y="258"><tspan x="123">Wed</tspan><tspan x="264">22:00</tspan><tspan x="408">06:00</tspan></text>
+            </g>
+            <g class="scan">
+              <rect x="193" y="227" width="286" height="43" fill="#20cc8f" fill-opacity=".12" stroke="#07734f" stroke-width="4"/>
+              <path d="M474 265h10v10h-10z" fill="#07734f"/>
+            </g>
+            <path fill="#dfebe4" d="M0 299h622v51H0z"/>
+            <path fill="#fff" d="M54 299h139v51H54z"/>
+            <path fill="#087652" d="M54 345h139v5H54z"/>
+            <text x="88" y="333" fill="#087652" font-size="24" font-weight="700">Shifts</text>
+            <text x="248" y="333" fill="#4a6f68" font-size="23">VBA</text>
+          </g>
+
+          <g class="editor" opacity="0">
+            <rect y="58" width="622" height="292" fill="#0c1a2a"/>
+            <path d="M0 58h622v48H0z" fill="#20354b"/>
+            <path d="M30 74l-10 9 10 9m15-18 10 9-10 9" stroke="#dfbdff" stroke-width="3.5" fill="none"/>
+            <text x="74" y="91" fill="#e1c0ff" font-weight="700" font-size="25">VBA</text>
+            <text x="143" y="91" fill="#cbdbed" font-size="25">/  ShiftLogic</text>
+            <g font-family="Consolas, Menlo, monospace" font-size="24" fill="#e6f4f9">
+              <text x="24" y="133"><tspan fill="#d2acff">Function</tspan> <tspan fill="#7cf2c5">ShiftHours</tspan>(a, b)</text>
+              <text x="56" y="161"><tspan fill="#d2acff">Dim</tspan> h <tspan fill="#d2acff">As Double</tspan></text>
+              <rect class="error" x="6" y="167" width="610" height="28" fill="#592b3d" opacity="0"/>
+              <text x="56" y="189">h = (b - a) * <tspan fill="#ffcc80">24</tspan></text>
+              <g class="fix" opacity="0">
+                <rect x="6" y="195" width="610" height="28" fill="#124b40"/>
+                <text x="22" y="217" fill="#98ffcf">+</text>
+                <text x="56" y="217" fill="#98ffcf">If h &lt; 0 Then h = h + 24</text>
+              </g>
+              <text x="56" y="245">ShiftHours = <tspan fill="#9ad8ff">Round</tspan>(h, 2)</text>
+              <text x="24" y="273" fill="#d2acff">End Function</text>
+            </g>
+            <path fill="#061321" d="M0 282h622v68H0z"/>
+            <path fill="#a4d5ff" d="M26 303v25l20-12z"/>
+            <text x="63" y="326" font-size="28" font-weight="650" fill="#e1eefe">22:00 → 06:00</text>
+            <g font-size="30" text-anchor="end" font-weight="700">
+              <text class="error" x="586" y="326" opacity="0" fill="#ffaba8">−16 h</text>
+              <g class="pass" opacity="0">
+                <use xlink:href="#tick" x="475" y="307" stroke="#7cf1aa"/>
+                <text x="586" y="326" fill="#7cf1aa">8 h</text>
+              </g>
+            </g>
+          </g>
+
+          <g class="done">
+            <path fill="#f3f9f4" d="M0 58h622v292H0z"/>
+            <text x="26" y="111" font-size="33" font-weight="700" fill="#123e31">Weekly hours</text>
+            <text x="331" y="112" font-size="37" font-weight="750" fill="#097654">22 h</text>
+            <text x="462" y="111" font-size="26" fill="#346457">3 shifts</text>
+            <g transform="translate(23 137)">
+              <rect width="262" height="191" rx="14" fill="url(#night)"/>
+              <text x="19" y="40" font-weight="650" font-size="26" fill="#c2eaff">Night shift</text>
+              <text x="19" y="95" font-size="51" fill="#fff" font-weight="750">8 h</text>
+              <text x="19" y="132" font-size="27" fill="#e6ffff">22:00 → 06:00</text>
+              <path d="M243 52a29 29 0 1 1-30-32 26 26 0 0 0 30 32" fill="#ffda88"/>
+              <path d="M162 66h4v5h5v4h-5v5h-4v-5h-5v-4h5zm73-45h4v4h-4zm-15 70h4v4h-4zm-52-77h4v4h-4z" fill="#fff9cd"/>
+              <path fill="#11485f" d="M0 174v-25h20v7h16v-14h20v21h9v-7h20v8h24v-17h11v-7h5v7h11v15h32v-14h14v11h21v-23h17v24h15v-16h27v34H0z"/>
+              <path fill="#091e35" d="M0 177h21v-15h18v19h20v-9h19v8h11v-22h15v11h15v-5h11v-9h6v9h11v10h24v-7h19v6h14v-14h25v18h33q0 14-14 14H14q-14 0-14-14Z"/>
+              <path fill="#ffda88" d="M26 166h4v4h-4zm8 7h3v4h-3zm61-10h4v4h-4zm27 8h4v4h-4zm16 4h3v4h-3zm41-4h5v4h-5zm33-6h4v4h-4zm8 10h4v4h-4z"/>
+            </g>
+            <g text-anchor="middle" font-size="24" font-weight="700" fill="#193e34">
+              <path stroke="#b3cdc0" stroke-dasharray="4 5" d="M307 177h292m-292 57h292"/>
+              <path stroke="#537d6b" stroke-width="2" d="M307 287h292"/>
+              <g transform="translate(355 287)">
+                <rect class="bar" x="-29" y="-110" width="58" height="110" rx="5" fill="#097854"/>
+                <text y="-120">8 h</text><text y="35">Mon</text>
+              </g>
+              <g transform="translate(453 287)">
+                <rect class="bar" x="-29" y="-82.5" width="58" height="82.5" rx="5" fill="#159168"/>
+                <text y="-93">6 h</text><text y="35">Tue</text>
+              </g>
+              <g transform="translate(551 287)">
+                <rect class="bar" x="-29" y="-110" width="58" height="110" rx="5" fill="#f6a442"/>
+                <text y="-120">8 h</text><text y="35">Wed</text>
+              </g>
+            </g>
+          </g>
+        </g>
+        <rect width="622" height="350" rx="14" fill="none" stroke="#88daba" stroke-width="3"/>
+      </g>
+
+      <!-- A small tabby naps on the workbook, clear of the data below. -->
+      <g transform="translate(431 88) scale(3.35)" shape-rendering="crispEdges">
+        <g class="breath">
+          <path fill="#572517" d="M4 23v-5H2V9h2v1h4v2h7v-2h3V8h2v4h2V9h3V7h5V5h13v1h5v2h4v3h3v3h2v6h-3v3H26v4h-5v-1h-1v-3H9v2H1v-2z"/>
+          <path fill="#f5892c" d="M4 21V11h3v2h9v-2h3v3h3v-2h2v-2h3V8h4V6h11v1h6v2h3v3h3v3h2v5H25v5h-3v-4h-3v1H9v2H3v-2z"/>
+          <path fill="#ffb448" d="M5 17v-3h4v-1h6v2h3v3h-3v1H8v-2zm17 1v-4h3v-3h4V9h4V7h8v1h5v2H35v2h-4v3h-4v4h-4v3h-2v-4z"/>
+          <path fill="#af421e" d="M30 7h3v2h-2v2h-2v2h-2V9h2V8h1zm10-1h4v2h-3v2h-2v2h-2V8h1V7h2zm8 3h3v2h-3v2h-4v-2h2v-1h2zm-15 6v2h3v3h-4v-2h-2v-3zM9 13h2v3H9zm4 0h2v2h-2zm6 2h3v1h2v2h-4v-1h-1zm5 4h3v2h-3z"/>
+          <path fill="#ffe2a1" d="M4 20v-2h3v1h3v-1h3v1h4v-1h2v2h-2v1H7v1H4v2H2v-2h1v-2zm17 2h3v3h-3z"/>
+          <path fill="#673120" d="M5 16h1v1h3v1H6v-1H5zm9 1h3v-1h1v1h-1v1h-3zm-4 3h3v1h-3zM5 22h1v2H5zm18 2h1v2h-1z"/>
+          <path fill="#f68879" d="M10 18h3v1h-1v1h-1v-1h-1zM4 12h2v1h1v1H4zm13 1h1v-1h1v2h-2z"/>
+          <path fill="#d55c1b" d="M28 21h15v-3h8v3h-5v1H28z"/>
+        </g>
+        <path fill="#622716" d="M46 15h7v-2h4v2h2v3h2v9h-1v4h-2v5h-2v3h-5v-2h-1v-4h2v-4h2v-6h-2v-2h-5z"/>
+        <path fill="#eb7625" d="M45 15h11v1h2v2h2v9h-1v4h-2v4h-2v3h-3v-5h1v-4h2v-6h-2v-2h-7z"/>
+        <path fill="#ffb448" d="M46 15h9v1h2v2h1v2h-2v-2h-3v-1h-7z"/>
+        <path fill="#b74620" d="M49 15h3v6h-3zm7 5h4v3h-5v-2h1zm-1 6h5v2h-1v1h-4zm-2 5h4v3h-5v-2h1z"/>
+        <path fill="#ffd586" d="M52 35h4v2h-1v1h-3z"/>
+      </g>
+
+      <g transform="translate(0 541)">
+        <rect width="622" height="62" rx="17" fill="#0c302f" stroke="#347466" stroke-width="2"/>
+        <path fill="#73f5b5" d="M37 12Q37 31 19 31Q37 31 37 50Q37 31 55 31Q37 31 37 12M53 9Q53 17 45 17Q53 17 53 25Q53 17 61 17Q53 17 53 9"/>
+        <text x="68" y="40" font-weight="750" font-size="26" fill="#81f6be">AI</text>
+        <g font-size="26" font-weight="600" fill="#ecfff8">
+          <text x="119" y="40" class="shifts" opacity="0">Reading the Shifts sheet…</text>
+          <text x="119" y="40" class="testing" opacity="0">Testing the overnight shift…</text>
+          <g class="error" opacity="0">
+            <rect x="108" y="5" width="506" height="52" rx="12" fill="#4a2534"/>
+            <text x="122" y="40" fill="#ffd0ce">Expected 8 h. Got −16 h.</text>
+            <path stroke="#ffa59f" stroke-width="5" stroke-linecap="round" d="M564 21l20 20m0-20-20 20"/>
+          </g>
+          <text x="119" y="40" class="correcting" opacity="0">Handling midnight in VBA…</text>
+          <g class="pass" opacity="0">
+            <text x="119" y="40">All 3 tests passed.</text>
+            <use xlink:href="#tick" x="564" y="23" stroke="#7cf1aa"/>
+          </g>
+          <g class="done">
+            <text x="119" y="40">Verified 3 shifts. Total 22 h.</text>
+            <use xlink:href="#tick" x="564" y="23" stroke="#7cf1aa"/>
+          </g>
+        </g>
+      </g>
+    </g>
+  </g>
+</svg>
