@@ -1,119 +1,153 @@
-// The demo replays the two public sample workbooks. It never requests local file access.
-const workstation = document.querySelector("#workstation");
-const intro = workstation.querySelector(".hero-copy");
-const playback = workstation.querySelector(".case");
-const screenPanel = document.querySelector("#crt");
-const caseContent = document.querySelector("#case-content");
-const guesses = document.querySelector("#case-guess");
-const nextFrame = document.querySelector("#case-next");
-const guide = document.querySelector("#case-guide");
-const floppy = document.querySelector("#floppy");
-const cat = document.querySelector("#cat");
-const staticLink = document.querySelector("#load-disk");
-const loadDisk = document.createElement("button");
-loadDisk.type = "button";
-loadDisk.id = staticLink.id;
-loadDisk.className = staticLink.className;
-loadDisk.append(...staticLink.childNodes);
-staticLink.replaceWith(loadDisk);
-cat.hidden = floppy.hidden = false;
+import { createNightScene } from "./night-scene.js";
 
-const slides = [
-  {
-    caption: "Sales / Before",
-    title: "Three sales add up to $350.",
-    note: "North brought in $120, South $80 and West $150. Open the next copy of the report and see if you can spot the difference.",
-    rows: [["7 North", "$120"], ["8 South", "$80"], ["9 West", "$150"]],
-    footer: "Visible   $350",
-    next: "Open revision →"
-  },
-  {
-    caption: "Sales / After",
-    title: "Where did $80 go?",
-    note: "North and West are still there. The visible amounts now add up to $270. What happened to South? Pick a guess or go straight to the comparison.",
-    rows: [["7 North", "$120"], ["9 West", "$150"]],
-    footer: "Visible   $270",
-    next: "Compare files →"
-  },
-  {
-    caption: "File comparison",
-    title: "Row 8 was hidden.",
-    note: "The saved files differ in row visibility. The comparison found no edits to values or formulas. Try the same check with the two sample workbooks.",
-    rows: [["Values", "0"], ["Formulas", "0"], ["Visibility", "1"]],
-    footer: "Sales / Row 8"
+// The cat follows the sheet selection as the reader moves down the page.
+// Draw one pose per scroll frame. It needs no timer while the reader stops.
+function sheetProgress() {
+  const track = document.querySelector(".sheet-track");
+  const cat = track.querySelector("canvas");
+  const ctx = cat.getContext("2d");
+  if (!ctx) return () => {};
+
+  const sprite = [
+    "            #     # ",
+    " ##         ##   ## ",
+    " #+        ##+####+#",
+    "  #   ###*#*#*#*#*##",
+    "  ###*###*#*########",
+    "    ##*#######.###.#",
+    "    #########+##.##+",
+    "     #######+++++++ ",
+    "     ## #    ## #   "
+  ];
+  const palette = { "#": "#ff9c43", "+": "#ffe9b0", "*": "#bb481d", ".": "#261730" };
+  let lastY = 0;
+  let frame = null;
+  let enabled = false;
+
+  function update() {
+    frame = null;
+    track.hidden = !enabled || window.scrollY <= 0;
+    if (track.hidden) return;
+    const page = document.documentElement;
+    const span = Math.max(1, page.scrollHeight - page.clientHeight);
+    const pixelsLeft = Math.max(0, Math.round((1 - window.scrollY / span) * track.clientWidth));
+    const offset = Math.min(track.clientWidth - cat.clientWidth, pixelsLeft);
+    track.style.transform = "translateX(" + (-offset) + "px)";
+    const stride = Math.floor(window.scrollY / 35) % 4;
+    if (window.scrollY !== lastY) cat.style.transform = window.scrollY > lastY ? "" : "scaleX(-1)";
+    lastY = window.scrollY;
+    ctx.clearRect(0, 0, cat.width, cat.height);
+    for (let y = 0; y < sprite.length; y++) {
+      for (let x = 0; x < sprite[y].length; x++) {
+        const color = palette[sprite[y][x]];
+        if (!color) continue;
+        ctx.fillStyle = color;
+        ctx.fillRect(x, y + stride % 2, 1, 1);
+      }
+    }
+    ctx.fillStyle = palette["+"];
+    const step = [0, 1, 0, -1][stride];
+    for (const x of [5, 8, 13, 16]) ctx.fillRect(x + (x % 2 ? -step : step), 9 + stride % 2, 2, 1);
   }
-];
 
-const feedback = {
-  deleted: "The South sale is still in the file.",
-  edited: "The amount is still $80.",
-  hidden: "You got it. South is still there."
-};
-
-let step = 0;
-let trigger;
-
-function showSlide(index, guess) {
-  step = index;
-  const slide = slides[index];
-  document.querySelector("#case-step").textContent = (index + 1) + " / " + slides.length;
-  document.querySelector("#case-title").textContent = slide.title;
-  document.querySelector("#case-note").textContent = guess
-    ? feedback[guess] + " Excel MCP found one visibility change on Sales and no edits to values or formulas."
-    : slide.note;
-  guesses.hidden = index !== 1;
-  screenPanel.querySelector(".crt-caption").textContent = slide.caption;
-  screenPanel.querySelector(".crt-rows").replaceChildren(...slide.rows.map(([label, amount]) => {
-    const row = document.createElement("div");
-    const number = document.createElement("span");
-    number.textContent = amount;
-    row.append(label, number);
-    return row;
-  }));
-  screenPanel.querySelector(".crt-result").textContent = slide.footer;
-  nextFrame.hidden = !slide.next;
-  nextFrame.textContent = slide.next || "";
-  guide.hidden = !!slide.next;
-  caseContent.focus({ preventScroll: true });
-  playback.scrollIntoView({ block: "nearest" });
+  function schedule() {
+    if (enabled && frame === null) frame = requestAnimationFrame(update);
+  }
+  window.addEventListener("scroll", schedule, { passive: true });
+  window.addEventListener("resize", schedule);
+  if ("ResizeObserver" in window) new ResizeObserver(schedule).observe(document.body);
+  return active => {
+    enabled = active;
+    if (!active) track.hidden = true;
+    schedule();
+  };
 }
 
-function insertDisk(event) {
-  trigger = event.currentTarget;
-  intro.hidden = floppy.hidden = true;
-  playback.hidden = screenPanel.hidden = false;
-  workstation.classList.add("running");
-  workstation.setAttribute("aria-labelledby", "case-title");
-  showSlide(0);
+function start() {
+  const scene = document.querySelector(".night");
+  const photo = scene.querySelector(".key-art");
+  const canvas = scene.querySelector("#night-motion");
+  const ribbon = document.querySelector("#aurora");
+  const control = scene.querySelector(".motion-control");
+  const ctx = canvas.getContext("2d");
+  const skyLight = ribbon.getContext("2d");
+  if (!ctx || !skyLight || !window.Path2D) return;
+
+  const paint = createNightScene(ctx, skyLight);
+  const progress = sheetProgress();
+  const preference = matchMedia("(prefers-reduced-motion: reduce)");
+  const accents = document.querySelectorAll(".sheet, .benefits article, .capabilities article, .packages article");
+  let playing = true;
+  let visible = false;
+  let frame = null;
+  let last = null;
+  let clock = 0;
+
+  function draw(now) {
+    frame = requestAnimationFrame(draw);
+    const dt = last === null ? 0 : now - last;
+    if (last !== null && dt < 1000 / 30 - 1) return;
+    clock += Math.min(dt, 100) / 1000;
+    last = now;
+    paint(clock);
+  }
+
+  function animate() {
+    return playing && !preference.matches && photo.naturalWidth > 0;
+  }
+
+  function syncFrame() {
+    if (animate() && visible && !document.hidden) {
+      if (frame === null) frame = requestAnimationFrame(draw);
+    } else {
+      if (frame !== null) cancelAnimationFrame(frame);
+      frame = last = null;
+    }
+  }
+
+  const sections = "IntersectionObserver" in window ? new IntersectionObserver(entries => {
+    for (const entry of entries) {
+      entry.target.classList.toggle("in-view", animate() && entry.isIntersecting);
+    }
+  }, { rootMargin: "0px 0px -6% 0px" }) : null;
+
+  function syncMotion() {
+    const ready = photo.naturalWidth > 0 && !preference.matches;
+    control.hidden = !ready;
+    control.classList.toggle("paused", !playing);
+    control.title = playing ? "Pause animations" : "Play animations";
+    control.setAttribute("aria-label", control.title);
+    // Pause on the current frame for reading. A system preference for less
+    // motion always restores the original artwork, even during playback.
+    canvas.hidden = ribbon.hidden = !ready;
+    progress(animate());
+    for (const element of accents) {
+      if (animate()) sections?.observe(element);
+      else {
+        sections?.unobserve(element);
+        element.classList.remove("in-view");
+      }
+    }
+    syncFrame();
+  }
+
+  if ("IntersectionObserver" in window) {
+    new IntersectionObserver(entries => {
+      visible = entries[entries.length - 1].isIntersecting;
+      syncFrame();
+    }).observe(scene);
+  } else {
+    visible = true;
+  }
+  control.addEventListener("click", () => {
+    playing = !playing;
+    syncMotion();
+  });
+  document.addEventListener("visibilitychange", syncFrame);
+  preference.addEventListener("change", syncMotion);
+  photo.addEventListener("load", syncMotion);
+  photo.addEventListener("error", syncMotion);
+  syncMotion();
 }
 
-function ejectDisk() {
-  workstation.classList.remove("running");
-  playback.hidden = screenPanel.hidden = true;
-  intro.hidden = floppy.hidden = false;
-  workstation.setAttribute("aria-labelledby", "headline");
-  trigger.focus({ preventScroll: true });
-  trigger.scrollIntoView({ block: "nearest" });
-}
-
-loadDisk.addEventListener("click", insertDisk);
-floppy.addEventListener("click", insertDisk);
-nextFrame.addEventListener("click", () => showSlide(step + 1));
-for (const button of guesses.querySelectorAll("button")) {
-  button.addEventListener("click", () => showSlide(2, button.dataset.guess));
-}
-document.querySelector("#case-eject").addEventListener("click", ejectDisk);
-workstation.addEventListener("keydown", event => {
-  if (event.key === "Escape" && !playback.hidden) ejectDisk();
-});
-
-let heartTimer;
-cat.addEventListener("click", () => {
-  clearTimeout(heartTimer);
-  cat.classList.add("happy");
-  cat.setAttribute("aria-label", "The cat is purring");
-  heartTimer = setTimeout(() => {
-    cat.classList.remove("happy");
-    cat.setAttribute("aria-label", "Pet the cat");
-  }, 1650);
-});
+start();

@@ -81,7 +81,8 @@
   </script>
   <link rel="stylesheet" href="/style.css">
   <link rel="stylesheet" href="/night.css">
-  <script defer src="/workstation.js"></script>
+  <link rel="modulepreload" href="/night-scene.js">
+  <script type="module" src="/workstation.js"></script>
   <script defer src="page.js"></script>
   <script defer src="analytics.js"></script>
 </head>
@@ -104,9 +105,13 @@
         <a class="github" href="https://github.com/Antrakt92/mcp-server-excel">GitHub <span aria-hidden="true">↗</span></a>
       </nav>
     </div>
+    <div class="sheet-track" aria-hidden="true" hidden>
+      <canvas width="20" height="11"></canvas>
+    </div>
   </header>
   <main id="content" tabindex="-1">
     <div class="observatory">
+      <canvas id="aurora" width="288" height="80" aria-hidden="true" hidden></canvas>
       <section class="frame hero" id="workstation" aria-labelledby="headline">
         <div class="hero-copy">
           <a class="release-note" data-release-link href="https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.21.0"><strong>v5.21.0</strong> Release notes <span aria-hidden="true">↗</span></a>
@@ -114,45 +119,17 @@
           <p class="intro">Let your AI assistant work in desktop Excel. Refresh Power Query, edit VBA and check what changed after you save.</p>
           <div class="actions">
             <a class="primary" href="/quickstart/">Get started <span aria-hidden="true">→</span></a>
-            <a class="secondary" id="load-disk" href="/compare-excel-files/"><img src="/disk.svg" width="21" height="21" alt="">Load demo</a>
+            <a class="secondary" id="sample-guide" href="/compare-excel-files/"><img src="/disk.svg" width="21" height="21" alt="">View sample</a>
           </div>
           <p class="requirement"><span aria-hidden="true" class="windows"></span>Windows x64 <span aria-hidden="true">·</span> Excel 2016 or later</p>
-        </div>
-
-        <div class="case" hidden>
-          <p class="eyebrow"><img src="/disk.svg" width="19" height="19" alt=""> Sample playback <span id="case-step"></span></p>
-          <div id="case-content" tabindex="-1" role="group" aria-labelledby="case-title" aria-describedby="case-note">
-            <h2 id="case-title"></h2>
-            <p id="case-note"></p>
-          </div>
-          <div id="case-guess" role="group" aria-label="What happened to the sale?" hidden>
-            <button type="button" class="secondary" data-guess="deleted">Deleted</button>
-            <button type="button" class="secondary" data-guess="edited">Edited</button>
-            <button type="button" class="secondary" data-guess="hidden">Hidden</button>
-          </div>
-          <div class="actions">
-            <button type="button" id="case-next"></button>
-            <a href="/compare-excel-files/" class="primary" id="case-guide" hidden>Run it yourself <span aria-hidden="true">→</span></a>
-            <button type="button" id="case-eject" class="secondary">Eject disk</button>
-          </div>
-          <p class="requirement">Interactive example · No files opened</p>
         </div>
 
         <div class="night">
           <img class="key-art" src="/night-shift.webp" srcset="/night-shift-sm.webp 768w, /night-shift.webp 1536w"
                sizes="(max-width: 760px) 100vw, (max-width: 1340px) 58vw, 784px"
                alt="An orange cat asleep on a vintage computer showing a glowing green spreadsheet." width="1536" height="1024" fetchpriority="high">
-          <div class="sparkles" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
-          <button type="button" id="cat" class="hotspot" aria-label="Pet the cat" title="Pet the cat" hidden>
-            <span class="pixel-heart" aria-hidden="true"></span>
-          </button>
-          <button type="button" id="floppy" class="hotspot" aria-label="Load the sample disk" title="Load the sample disk" hidden></button>
-          <span class="disk-flight" aria-hidden="true"></span>
-          <div id="crt" aria-hidden="true" hidden>
-            <div class="crt-caption"></div>
-            <div class="crt-rows"></div>
-            <div class="crt-result"></div>
-          </div>
+          <canvas id="night-motion" width="768" height="512" aria-hidden="true" hidden></canvas>
+          <button type="button" class="motion-control" aria-label="Pause animations" title="Pause animations" hidden></button>
         </div>
       </section>
     </div>
@@ -176,7 +153,7 @@
             <path d="M2 3h7v2H4v10h5v2H2zm9 0h7v14h-7v-2h5V5h-5zM6 7h8v2H6z"/><path fill="#ffb66c" d="M6 11h3v2H6zm5 0h3v2h-3z"/>
           </svg>
           <h3>Find a missing row</h3>
-          <p>Did someone change a number, or did a row disappear from view? Compare two saved XLSX or XLSM files without launching Excel.</p>
+          <p>Compare saved XLSX or XLSM files without launching Excel. In our sample the visible total drops from $350 to $270. Row 8 is hidden. Its $80 sale is still there.</p>
           <a href="/compare-excel-files/">Compare two workbooks <span aria-hidden="true">→</span></a>
         </article>
         <article>
