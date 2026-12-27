@@ -16,21 +16,26 @@ internal static class VbaProcedureSource
         @"^\s*End\s+(Sub|Function|Property)\s*$",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
-    public static VbaProcedureDeclaration ParseSingleProcedure(string source)
+    public static VbaProcedureDeclaration ParseSingleProcedure(string source, bool retainEndLine = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(source);
 
         source = VbaModuleSource.Normalize(source);
         string[] physicalLines = source.Split(["\r\n", "\n", "\r"], StringSplitOptions.None);
-        string? firstCodeLine = physicalLines.FirstOrDefault(line => !string.IsNullOrWhiteSpace(line));
-        string? lastCodeLine = physicalLines.LastOrDefault(line => !string.IsNullOrWhiteSpace(line));
-        if (firstCodeLine == null || !ProcedureHeader.IsMatch(RemoveComment(firstCodeLine)) ||
-            lastCodeLine == null || !ProcedureEnd.IsMatch(RemoveComment(lastCodeLine)))
+        int first = Array.FindIndex(physicalLines, line => !string.IsNullOrWhiteSpace(line));
+        int last = Array.FindLastIndex(physicalLines, line => !string.IsNullOrWhiteSpace(line));
+        bool continuesPastEnd = last >= 0 && VbaModuleSource.HasContinuationMarker(physicalLines[last]);
+        var comments = new VbaModuleSource.CommentScanner();
+        for (int i = 0; i < physicalLines.Length; i++)
+            physicalLines[i] = comments.Code(physicalLines[i]);
+
+        if (first < 0 || (continuesPastEnd && !retainEndLine) || !ProcedureHeader.IsMatch(physicalLines[first]) ||
+            !ProcedureEnd.IsMatch(physicalLines[last]))
         {
             throw new ArgumentException("Replacement code must start with and end at one VBA procedure.", nameof(source));
         }
 
-        var statements = GetLogicalStatements(source);
+        var statements = GetLogicalStatements(physicalLines);
         if (statements.Count < 2)
         {
             throw new ArgumentException("Replacement code must contain one complete VBA procedure.", nameof(source));
@@ -107,14 +112,17 @@ internal static class VbaProcedureSource
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(normalized)));
     }
 
-    public static int GetBodyLineCount(string bodySource, string kind)
+    public static int GetBodyLineCount(string bodySource, string kind, bool retainEndLine = false)
     {
         string[] lines = bodySource.Split(["\r\n", "\n", "\r"], StringSplitOptions.None);
+        var comments = new VbaModuleSource.CommentScanner();
         for (int index = 0; index < lines.Length; index++)
         {
-            Match end = ProcedureEnd.Match(RemoveComment(lines[index]));
+            Match end = ProcedureEnd.Match(comments.Code(lines[index]));
             if (end.Success && EndMatchesKind(end.Groups[1].Value, kind))
             {
+                if (comments.Continued && !retainEndLine)
+                    throw new ArgumentException("The End statement continues a comment outside the procedure. No source was changed.", nameof(bodySource));
                 return index + 1;
             }
         }
@@ -180,15 +188,15 @@ internal static class VbaProcedureSource
         return endKind.Equals(procedureKind, StringComparison.OrdinalIgnoreCase);
     }
 
-    private static List<string> GetLogicalStatements(string source)
+    private static List<string> GetLogicalStatements(string[] source)
     {
         var statements = new List<string>();
         var current = new StringBuilder();
 
-        foreach (string physicalLine in source.Split(["\r\n", "\n", "\r"], StringSplitOptions.None))
+        foreach (string physicalLine in source)
         {
-            string code = RemoveComment(physicalLine).Trim();
-            if (code.Length == 0 || Regex.IsMatch(code, @"^Rem(?:\s|$)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
+            string code = physicalLine.Trim();
+            if (code.Length == 0)
             {
                 continue;
             }
@@ -226,6 +234,8 @@ internal static class VbaProcedureSource
         int start = 0;
         for (int index = 0; index <= line.Length; index++)
         {
+            if (index < line.Length && !inString && VbaModuleSource.TrySkipBracket(line, ref index))
+                continue;
             if (index < line.Length && line[index] == '"')
             {
                 if (inString && index + 1 < line.Length && line[index + 1] == '"')
@@ -265,6 +275,8 @@ internal static class VbaProcedureSource
         bool inString = false;
         for (int i = 0; i < line.Length - 1; i++)
         {
+            if (!inString && VbaModuleSource.TrySkipBracket(line, ref i))
+                continue;
             if (line[i] == '"')
             {
                 if (inString && i + 1 < line.Length - 1 && line[i + 1] == '"')

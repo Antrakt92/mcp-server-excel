@@ -290,6 +290,101 @@ public sealed class VbaModuleSourceTests
             () => current, () => current = "", _ => current = changed));
     }
 
+    [Theory]
+    [InlineData("' note _", "PrivateNote", "privateNote")]
+    [InlineData("Debug.Print 1 ' note _", "PrivateNote ", "PrivateNote")]
+    [InlineData("10 Rem note _", "Private  Note", "Private Note")]
+    [InlineData("If ready Then Rem note _", "PrivateNote", "privateNote")]
+    public void Import_ContinuedCommentReadBackMustMatchExactly(string comment, string supplied, string observed)
+    {
+        string prefix = $"Sub F()\n{comment}\ncontinued _\n";
+        string stored = prefix + observed + "\nEnd Sub";
+        var failure = Assert.Throws<VbaSourceEditException>(() => VbaModuleSource.Import(
+            "M", prefix + supplied + "\nEnd Sub", [], () => { }, _ => { }, _ => { }, () => "M", () => stored));
+
+        Assert.Equal("verifying", failure.State.Phase);
+        Assert.Equal(4, failure.State.FirstDifferentLine);
+        Assert.Equal("sourceChanged", failure.State.MismatchKind);
+        Assert.Equal(VbaModuleSource.ComputeHash(stored), failure.State.SourceHash);
+    }
+
+    [Fact]
+    public void Replace_ContinuedCommentWhitespaceIsAnEdit()
+    {
+        const string current = "Sub F()\n' note _\nKeep\nEnd Sub";
+        const string supplied = "Sub F()\n' note _\nKeep \nEnd Sub";
+        string state = current;
+
+        var result = VbaModuleSource.Replace("M", VbaModuleSource.ComputeHash(current), supplied,
+            () => state, () => state = "", source => state = source, (_, _) => { });
+
+        Assert.Equal(VbaModuleSource.Normalize(supplied), result);
+        Assert.Equal(result, state);
+    }
+
+    [Fact]
+    public void Import_ContinuedCommentEndsBeforeTheNextCodeStatement()
+    {
+        const string supplied = "Sub F()\n' note _\nKeep Exact\nx = 1 + _\n    value\nEnd Sub";
+        const string stored = "Sub F()\n' note _\nKeep Exact\nX = 1 + _\n    Value\nEnd Sub";
+        string? inserted = null;
+
+        VbaModuleSource.Import("M", supplied, [], () => { }, _ => { }, source => inserted = source,
+            () => "M", () => stored);
+
+        Assert.Equal(VbaModuleSource.Normalize(supplied), inserted);
+    }
+
+    [Fact]
+    public void ContinuedComment_BracketedSheetApostrophesDoNotStartAComment()
+    {
+        const string expression = "x = ['Data 1'!A1]";
+        const string code = expression + " + _\n    secondValue";
+        const string comment = expression + " ' note _\n    secondValue";
+
+        Assert.Null(VbaModuleSource.FindReadBackMismatch(code, expression + " + _\n    SecondValue"));
+        Assert.Equal((2, "sourceChanged"),
+            VbaModuleSource.FindReadBackMismatch(comment, expression + " ' note _\n    SecondValue"));
+    }
+
+    [Fact]
+    public void BracketedReference_SheetNameQuoteKeepsFollowingLiteralCaseSensitive()
+    {
+        const string prefix = "Debug.Print ['A\"B'!A1], ";
+
+        Assert.Equal((1, "sourceChanged"),
+            VbaModuleSource.FindReadBackMismatch(prefix + "\"Alpha\"", prefix + "\"alpha\""));
+    }
+
+    [Fact]
+    public void BracketedReference_SheetNameQuoteAllowsFollowingIdentifierRecasing()
+    {
+        const string prefix = "Debug.Print ['A\"B'!A1], ";
+
+        Assert.Null(VbaModuleSource.FindReadBackMismatch(prefix + "myValue", prefix + "MyValue"));
+    }
+
+    [Theory]
+    [InlineData("Attribute VB_Name = \"Ignored\"")]
+    [InlineData("VERSION 1.0 CLASS")]
+    [InlineData("BEGIN")]
+    public void Normalize_ContinuedCommentRetainsMetadataLikeText(string text)
+    {
+        string source = $"Sub F()\n' sample _\ncontinued _\n{text}\nEnd Sub";
+
+        Assert.Equal(source.ReplaceLineEndings("\r\n"), VbaModuleSource.Normalize(source));
+        Assert.Equal("F", VbaProcedureSource.ParseSingleProcedure(source).Name);
+        Assert.Throws<ArgumentException>(() => VbaModuleSource.Normalize($"Sub F()\n' sample\n{text}\nEnd Sub"));
+    }
+
+    [Fact]
+    public void Normalize_ContinuedCommentStillChecksPhysicalLineLimits()
+    {
+        const string prefix = "Sub F()\n' sample _\n";
+        Assert.Throws<ArgumentException>(() => VbaModuleSource.Normalize(prefix + "bad\0text\nEnd Sub"));
+        Assert.Throws<ArgumentException>(() => VbaModuleSource.Normalize(prefix + new string('x', 1024) + "\nEnd Sub"));
+    }
+
     [Fact]
     public void Import_CaseInsensitiveConflict_DoesNotCreateOrRename()
     {

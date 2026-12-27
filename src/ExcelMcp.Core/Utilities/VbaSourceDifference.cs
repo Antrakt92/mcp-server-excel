@@ -55,7 +55,7 @@ internal static class VbaSourceDifference
                     return "changed";
             }
             // A continued comment can make the next physical line look like executable code.
-            continued = IsContinued(a);
+            continued = VbaModuleSource.HasContinuationMarker(a);
         }
     }
 
@@ -153,12 +153,6 @@ internal static class VbaSourceDifference
     private static ReadOnlySpan<char> NextCandidate(ref ReadOnlySpan<char> source, string key, CancellationToken token) =>
         Next(ref source, key, token, out _, continued: false, includeMalformed: true);
 
-    private static bool IsContinued(ReadOnlySpan<char> line)
-    {
-        var trimmed = line.TrimEnd();
-        return trimmed.Length >= 2 && trimmed[^1] == '_' && char.IsWhiteSpace(trimmed[^2]);
-    }
-
     // Keep line endings and repeated attributes. Avoid allocating one object per line.
     private static ReadOnlySpan<char> ReadLine(ref ReadOnlySpan<char> source, CancellationToken token)
     {
@@ -193,7 +187,7 @@ internal static class VbaSourceDifference
                 if (key == "*" ? label is not null : label == key)
                     return line;
             }
-            continued = IsContinued(line);
+            continued = VbaModuleSource.HasContinuationMarker(line);
             skipped++;
         }
         return default;

@@ -239,12 +239,13 @@ public partial class VbaCommands
         var procedures = new List<VbaProcedureInfo>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
+        var comments = new VbaModuleSource.CommentScanner();
         for (int line = 1; line <= moduleLineCount; line++)
         {
             cancellationToken.ThrowIfCancellationRequested();
             string firstLine = Convert.ToString(codeModule.Lines[line, 1], CultureInfo.InvariantCulture) ?? string.Empty;
             captureLine?.Invoke(firstLine);
-            VbaProcedureDeclaration? declaration = VbaProcedureSource.TryParseProcedureHeader(firstLine);
+            VbaProcedureDeclaration? declaration = VbaProcedureSource.TryParseProcedureHeader(comments.Code(firstLine));
             if (declaration == null)
             {
                 continue;

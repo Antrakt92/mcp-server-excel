@@ -15,9 +15,11 @@ internal static class VbaModuleSource
         var lines = NormalizeLines(source).Split('\n');
         var retained = new List<string>();
         var seenCode = false;
+        var comments = new CommentScanner();
         foreach (var line in lines)
         {
-            var trimmed = line.TrimStart();
+            var trimmed = comments.Continued ? string.Empty : line.TrimStart();
+            comments.Advance(line);
             if (line.Contains('\0') || line.Length > 1023 ||
                 Regex.IsMatch(trimmed, @"^VERSION\s+\d", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant) ||
                 trimmed.Equals("BEGIN", StringComparison.OrdinalIgnoreCase))
@@ -176,26 +178,50 @@ internal static class VbaModuleSource
 
     internal static (int Line, string Kind)? FindReadBackMismatch(string expected, string observed, bool allowTrimmedCodeLineEnds = false)
     {
-        string expectedCanonical = CanonicalReadBack(expected);
-        string observedCanonical = CanonicalReadBack(observed);
-        if (expectedCanonical.Equals(observedCanonical, StringComparison.Ordinal))
+        return CompareLines(expected, observed, allowTrimmedCodeLineEnds, ignoreIdentifierCase: true);
+    }
+
+    // Before the edit, keep casing changes intentional. After it, allow VBE to recase identifiers.
+    private static bool MatchesStoredSource(string stored, string supplied) =>
+        CompareLines(supplied, stored, allowTrimmedCodeLineEnds: true, ignoreIdentifierCase: false) is null;
+
+    private static (int Line, string Kind)? CompareLines(string expected, string observed,
+        bool allowTrimmedCodeLineEnds, bool ignoreIdentifierCase)
+    {
+        expected = NormalizeLines(expected).TrimEnd('\n');
+        observed = NormalizeLines(observed).TrimEnd('\n');
+        if (expected.Equals(observed, StringComparison.Ordinal))
             return null;
 
-        string[] expectedLines = expectedCanonical.Length == 1 ? [] : expectedCanonical[..^1].Split('\n');
-        string[] observedLines = observedCanonical.Length == 1 ? [] : observedCanonical[..^1].Split('\n');
+        string[] expectedLines = expected.Length == 0 ? [] : expected.Split('\n');
+        string[] observedLines = observed.Length == 0 ? [] : observed.Split('\n');
         int sharedLines = Math.Min(expectedLines.Length, observedLines.Length);
         int? firstDifferentLine = null;
         bool spacingOnly = expectedLines.Length == observedLines.Length;
+        var comments = new CommentScanner();
         for (int index = 0; index < sharedLines; index++)
         {
             string expectedLine = expectedLines[index];
             string observedLine = observedLines[index];
-            if (expectedLine.Equals(observedLine, StringComparison.Ordinal) ||
-                (allowTrimmedCodeLineEnds && EditorTrimmedCodeLineEnd(expectedLine, observedLine)))
+            bool inComment = comments.Continued;
+            int comment = comments.Advance(expectedLine);
+            if (expectedLine == observedLine)
+                continue;
+            if (inComment)
+                return (firstDifferentLine ?? index + 1, "sourceChanged");
+
+            if (ignoreIdentifierCase)
+            {
+                expectedLine = CanonicalLine(expectedLine, comment);
+                observedLine = CanonicalLine(observedLine, CommentStart(observedLine));
+                if (expectedLine == observedLine)
+                    continue;
+            }
+            if (allowTrimmedCodeLineEnds && EditorTrimmedCodeLineEnd(expectedLine, observedLine))
                 continue;
 
             firstDifferentLine ??= index + 1;
-            if (!spacingOnly)
+            if (!spacingOnly || !ignoreIdentifierCase)
                 break;
 
             string? expectedSpacing = CollapseCodeSpacing(expectedLine);
@@ -209,31 +235,6 @@ internal static class VbaModuleSource
             return null;
 
         return (firstDifferentLine ?? sharedLines + 1, spacingOnly ? "codeSpacing" : "sourceChanged");
-    }
-
-    // Avoid rewriting an otherwise unchanged module when Excel would remove the
-    // added spaces. Keep every other difference, including casing, editable.
-    private static bool MatchesStoredSource(string stored, string supplied)
-    {
-        stored = NormalizeLines(stored).TrimEnd('\n');
-        supplied = NormalizeLines(supplied).TrimEnd('\n');
-        if (stored.Equals(supplied, StringComparison.Ordinal))
-            return true;
-        if (supplied.Length <= stored.Length)
-            return false;
-
-        string[] storedLines = stored.Split('\n');
-        string[] suppliedLines = supplied.Split('\n');
-        if (storedLines.Length != suppliedLines.Length)
-            return false;
-
-        for (int index = 0; index < storedLines.Length; index++)
-        {
-            if (storedLines[index] != suppliedLines[index] &&
-                !EditorTrimmedCodeLineEnd(suppliedLines[index], storedLines[index]))
-                return false;
-        }
-        return true;
     }
 
     private static bool EditorTrimmedCodeLineEnd(string expected, string observed)
@@ -308,6 +309,11 @@ internal static class VbaModuleSource
                 continue;
             }
             if (quoted) continue;
+            if (TrySkipBracket(line, ref index))
+            {
+                statementStart = false;
+                continue;
+            }
             if (character == '\'') return index;
             if (char.IsLetter(character))
             {
@@ -330,26 +336,74 @@ internal static class VbaModuleSource
         return line.Length;
     }
 
-    // VBE recases identifiers. Literal text and comments must still read back exactly.
-    private static string CanonicalReadBack(string source)
+    // Bracketed Excel expressions can contain quoted sheet names, nested
+    // references and strings. Their punctuation is not VBA syntax.
+    internal static bool TrySkipBracket(ReadOnlySpan<char> line, ref int index)
     {
-        var result = new StringBuilder();
-        foreach (string line in NormalizeLines(source).TrimEnd('\n').Split('\n'))
+        if (line[index] != '[')
+            return false;
+
+        int depth = 1;
+        char quote = default;
+        for (int i = index + 1; i < line.Length; i++)
         {
-            int comment = CommentStart(line);
-            bool quoted = false;
-            for (int index = 0; index < comment; index++)
+            char c = line[i];
+            if (quote != default)
             {
-                char character = line[index];
-                result.Append(quoted ? character : char.ToUpperInvariant(character));
-                if (character == '"') quoted = !quoted;
+                if (c == quote) quote = default;
             }
-            if (comment < line.Length)
+            else if (c is '\'' or '"') quote = c;
+            else if (c == '[') depth++;
+            else if (c == ']' && --depth == 0)
             {
-                if (line[comment] == '\'') result.Append(line.AsSpan(comment));
-                else result.Append("REM").Append(line.AsSpan(comment + 3));
+                index = i;
+                return true;
             }
-            result.Append('\n');
+        }
+        return false;
+    }
+
+    // A continued comment owns whole physical lines, even when they resemble declarations.
+    internal struct CommentScanner
+    {
+        internal bool Continued { get; private set; }
+
+        internal int Advance(ReadOnlySpan<char> line)
+        {
+            int start = Continued ? 0 : CommentStart(line);
+            Continued = start < line.Length && HasContinuationMarker(line);
+            return start;
+        }
+
+        internal string Code(string line) => line[..Advance(line)];
+    }
+
+    internal static bool HasContinuationMarker(ReadOnlySpan<char> line)
+    {
+        var trimmed = line.TrimEnd();
+        return trimmed.Length >= 2 && trimmed[^1] == '_' && char.IsWhiteSpace(trimmed[^2]);
+    }
+
+    private static string CanonicalLine(string line, int comment)
+    {
+        var result = new StringBuilder(line.Length);
+        bool quoted = false;
+        for (int index = 0; index < comment; index++)
+        {
+            char character = line[index];
+            int start = index;
+            if (!quoted && TrySkipBracket(line, ref index))
+            {
+                result.Append(line, start, index - start + 1);
+                continue;
+            }
+            result.Append(quoted ? character : char.ToUpperInvariant(character));
+            if (character == '"') quoted = !quoted;
+        }
+        if (comment < line.Length)
+        {
+            if (line[comment] == '\'') result.Append(line.AsSpan(comment));
+            else result.Append("REM").Append(line.AsSpan(comment + 3));
         }
         return result.ToString();
     }

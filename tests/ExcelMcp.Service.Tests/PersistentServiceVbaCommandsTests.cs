@@ -446,6 +446,24 @@ End Sub";
     }
 
     [Fact]
+    public void ScriptCommands_ReplaceProcedure_ContinuedCommentCannotLeaveOldCodeOutsideTheProcedure()
+    {
+        const string moduleName = "ContinuedCommentModule";
+        const string original = "Public Sub CheckSpan()\n' note _\nEnd Sub\n    Debug.Print 17\nEnd Sub";
+        const string replacement = "Public Sub CheckSpan()\n    Debug.Print 23\nEnd Sub";
+        const string neighbor = "\n\nPrivate Sub Neighbor()\nEnd Sub";
+        var batch = _fixture.BatchToken;
+        Import(batch, moduleName, original + neighbor);
+        var read = RequireSuccess(_scriptCommands.Read(batch, moduleName, "CheckSpan", "Sub", null, null));
+        Assert.Contains("Debug.Print 17", read.Code);
+
+        RequireSuccess(_scriptCommands.ReplaceProcedure(batch, moduleName, "CheckSpan", "Sub", read.SourceHash!, replacement));
+
+        var after = RequireSuccess(_scriptCommands.View(batch, moduleName));
+        Assert.Equal(replacement + neighbor, after.Code!.ReplaceLineEndings("\n").TrimEnd('\n'));
+    }
+
+    [Fact]
     public void ScriptCommands_ReplaceProcedure_PreservesLeadingCommentsAndTrailingWhitespace()
     {
         const string moduleName = "CommentedProcedureModule";

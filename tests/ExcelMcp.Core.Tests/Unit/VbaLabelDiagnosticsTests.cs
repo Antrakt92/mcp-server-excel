@@ -33,6 +33,14 @@ public sealed class VbaLabelDiagnosticsTests
             warning => AssertWarning(warning, "Fixture", "Probe", 5, "H2_Invalidate"));
     }
 
+    [Fact]
+    public void Analyze_ContinuedCommentCannotSupplyAJumpTarget()
+    {
+        const string source = "Sub ResetTimer()\nEnd Sub\nSub Probe()\n' note _\nGoTo ResetTimer\nResetTimer: done = True\nEnd Sub";
+        var diagnostics = VbaLabelScanner.Analyze([new("Module1", true, source)]);
+        AssertWarning(Assert.Single(diagnostics.Warnings), "Module1", "Probe", 6, "ResetTimer");
+    }
+
     [Theory]
     [InlineData("GoTo ResetTimer")]
     [InlineData("On state GoTo 10, ResetTimer")]
