@@ -59,7 +59,11 @@ public static class RangeHelpers
         try
         {
             areas = range.Areas;
-            for (int index = 1; index <= areas.Count; index++)
+            int areaCount = areas.Count;
+            // Excel can enumerate overlapping or repeated areas in a named range or union.
+            // Retain the first visit in Excel's order and keep the single-area path allocation-free.
+            HashSet<(int Row, int Column)>? visited = areaCount > 1 ? [] : null;
+            for (int index = 1; index <= areaCount; index++)
             {
                 Excel.Range? area = null;
                 Excel.Range? cells = null;
@@ -73,11 +77,15 @@ public static class RangeHelpers
                     columns = area.Columns;
                     int rowCount = rows.Count;
                     int columnCount = columns.Count;
+                    int rowOffset = visited is null ? 0 : area.Row - 1;
+                    int columnOffset = visited is null ? 0 : area.Column - 1;
                     for (int row = 1; row <= rowCount; row++)
                     {
                         for (int column = 1; column <= columnCount; column++)
                         {
                             ct.ThrowIfCancellationRequested();
+                            if (visited is not null && !visited.Add((rowOffset + row, columnOffset + column)))
+                                continue;
                             Excel.Range? cell = null;
                             try
                             {

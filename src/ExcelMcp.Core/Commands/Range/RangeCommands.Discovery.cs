@@ -113,7 +113,7 @@ public partial class RangeCommands
                 }
 
                 result.Address = range.Address;
-                (result.RowCount, result.ColumnCount) = RangeHelpers.GetDimensions(range);
+                (result.RowCount, result.ColumnCount) = RequireReadRectangle(range);
                 object? numberFormat = range.NumberFormat;
                 result.NumberFormat = numberFormat?.ToString();
 
