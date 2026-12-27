@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>Excel MCP Server for Windows | Check XLSX changes, Power Query &amp; VBA</title>
-  <meta name="description" content="Connect AI to desktop Excel on Windows. Compare saved XLSX and XLSM files, audit workbooks read-only, refresh Power Query and edit VBA with source checks.">
+  <title>Excel MCP for Windows | Build and test Excel apps with VBA</title>
+  <meta name="description" content="Use an AI agent to build tools in desktop Excel on Windows. Inspect sheets, write and test VBA, build dashboards, refresh Power Query and compare saved files.">
   <meta name="theme-color" content="#020e16">
   <meta name="msvalidate.01" content="F2E6FB2A65CB3D305F660E6DA9CE5748">
   <meta name="google-site-verification" content="85dJekvZxfvtBH5_Etc_kTrDP46qn6keD-psdYk3Wjs">
@@ -17,8 +17,8 @@
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Excel MCP · Antrakt Fork">
   <meta property="og:url" content="https://excelmcp-antrakt.vercel.app/">
-  <meta property="og:title" content="Excel MCP for Windows | Automate desktop Excel">
-  <meta property="og:description" content="Build Excel reports, refresh data, work with VBA and verify saved workbook changes through your AI assistant.">
+  <meta property="og:title" content="Excel MCP for Windows | Build and test Excel apps with VBA">
+  <meta property="og:description" content="See an AI agent turn a shift list into an Excel tool, catch a midnight calculation error and verify the weekly dashboard.">
   <meta property="og:image" content="https://excelmcp-antrakt.vercel.app/excel-chat-card.png">
   <meta property="og:image:width" content="1280">
   <meta property="og:image:height" content="640">
@@ -54,10 +54,10 @@
         "downloadUrl": "https://github.com/Antrakt92/mcp-server-excel/releases/latest",
         "license": "https://github.com/Antrakt92/mcp-server-excel/blob/main/LICENSE",
         "isAccessibleForFree": true,
-        "description": "Use a Windows MCP server or CLI to audit Excel reports, compare saved files, refresh Power Query and check VBA edits.",
+        "description": "Build and test VBA tools in desktop Excel, audit reports, compare saved files and refresh Power Query with a Windows MCP server or CLI.",
         "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
         "screenshot": "https://excelmcp-antrakt.vercel.app/demo-poster.png",
-        "featureList": ["Read-only workbook audits", "Power Query refresh", "VBA editing", "Saved workbook comparison"],
+        "featureList": ["Read-only workbook audits", "Power Query refresh", "VBA editing and function testing", "Dashboard charts", "Saved workbook comparison"],
         "image": "https://excelmcp-antrakt.vercel.app/excel-chat-card.png",
         "sameAs": [
           "https://github.com/Antrakt92/mcp-server-excel",
@@ -114,17 +114,18 @@
         <div class="hero-copy">
           <a class="release-note" data-release-link href="https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.21.0"><strong>v5.21.0</strong> Release notes <span aria-hidden="true">↗</span></a>
           <h1 id="headline"><img src="/wordmark.svg" alt="" width="820" height="100"><span class="sr-only">Excel MCP for desktop Excel on Windows</span></h1>
-          <p class="promise">Ask in chat. See it in Excel.</p>
+          <p class="promise">Describe an app. Build it in Excel.</p>
         </div>
 
         <div class="night">
-          <div class="story" role="img" aria-label="Illustrated example. You ask your AI assistant to chart sales in Excel. West leads with $150. When the visible total falls from $350 to $270, a comparison finds that row 8 is hidden. The $80 sale is still there.">
+          <div class="story" role="img" aria-label="Illustration of an AI agent building a shift tracker. It reads a sheet, renames Module1 to ShiftLogic and writes VBA. The test for 22:00 to 06:00 returns minus 16 hours. The agent corrects the midnight calculation, tests again and verifies the saved weekly dashboard. Three shifts total 22 hours.">
             <div class="message ask">
               <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
                 <path d="M2 3h20v15H9l-5 4v-4H2zm2 2v11h16V5zM7 10h2v4H7zm4-3h2v7h-2zm4 2h2v5h-2z"/>
               </svg>
-              <span class="chart-only">Chart sales by region.</span>
-              <span class="audit-only">Why did sales drop?</span>
+              <span data-at="0" class="current">Build me a shift tracker.</span>
+              <span data-at="5.6">And overnight shifts?</span>
+              <span data-at="13.7">Add a weekly dashboard.</span>
             </div>
             <div class="bridge">
               <svg viewBox="0 0 176 40" preserveAspectRatio="none" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
@@ -142,95 +143,153 @@
                 </defs>
                 <image href="/night-shift-sm.webp" width="768" height="512" clip-path="url(#tabby)"/>
               </svg>
-              <svg class="worksheet" viewBox="0 0 620 340" aria-hidden="true">
+              <svg class="worksheet" viewBox="0 0 620 376" aria-hidden="true">
                 <defs>
                   <linearGradient id="title-ink">
                     <stop stop-color="#106241"/><stop offset="1" stop-color="#168057"/>
                   </linearGradient>
-                  <linearGradient id="bar-ink" x2="0" y2="1">
-                    <stop stop-color="#19be87"/><stop offset="1" stop-color="#087351"/>
+                  <linearGradient id="midnight" x2="0" y2="1">
+                    <stop stop-color="#101c39"/><stop offset=".62" stop-color="#163657"/><stop offset="1" stop-color="#287575"/>
                   </linearGradient>
-                  <pattern id="stripes" width="9" height="9" patternUnits="userSpaceOnUse">
-                    <path stroke="#d6892c" opacity=".35" stroke-width="3" d="M-1 1l2-2M0 9l9-9M8 10l2-2"/>
-                  </pattern>
+                  <linearGradient id="hours-ink" x2="0" y2="1">
+                    <stop stop-color="#20bf8b"/><stop offset="1" stop-color="#087351"/>
+                  </linearGradient>
+                  <clipPath id="workspace"><path d="M0 44h620v292H0z"/></clipPath>
+                  <clipPath id="typing"><path d="M198 94h422v166H198z"/></clipPath>
+                  <path id="tick" d="M0 7l7 7L21 0" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
                 </defs>
-                <path fill="#f9fcf7" d="M0 0h620v340H0z"/>
-                <path fill="url(#title-ink)" d="M0 0h620v42H0z"/>
-                <path fill="#ecfff4" d="M14 9h15l6 6v18H14z"/>
+                <path fill="url(#title-ink)" d="M0 0h620v44H0z"/>
+                <path fill="#ecfff4" d="M14 9h15l6 6v19H14z"/>
                 <path stroke="#0c7349" stroke-width="2" d="M17 18h15m-15 5h15m-15 5h15m-10-10v10"/>
-                <g fill="#fff" font-weight="650">
-                  <text x="48" y="28" class="chart-only">Sales.xlsx</text>
-                  <text x="48" y="28" class="audit-only">Sales-After.xlsx</text>
+                <text x="49" y="30" fill="#fff" font-weight="700">ShiftTracker.xlsm</text>
+                <g class="saved">
+                  <use href="#tick" x="264" y="15" color="#bdffda"/>
+                  <text x="296" y="29" fill="#daffe6" font-size="20">Reopened</text>
                 </g>
-                <path class="chart-only" d="M235 16h205m-205 5h205m-205 5h205" stroke="#77deb0" stroke-width="2" opacity=".6"/>
-                <g class="audit-only" font-weight="700">
-                  <text x="258" y="28" fill="#fff">$350</text>
-                  <path d="M322 21h28m-7-7 7 7-7 7" fill="none" stroke="#fff" stroke-width="3"/>
-                  <text x="361" y="28" fill="#ffe5a7">$270</text>
-                </g>
-                <path fill="#e1ebe6" d="M0 82h620v30H0zM0 112h42v190H0zM0 302h620v38H0z"/>
-                <path fill="#c6efdc" d="M226 82h102v30H226zM0 264h42v38H0z"/>
-                <path fill="#235946" d="M33 90v15H18zM69 59h12l-6 7z"/>
-                <text x="14" y="69" font-weight="600">D10</text>
-                <text x="104" y="70" fill="#326657" font-family="Georgia, serif" font-style="italic" font-weight="bold" font-size="25">ƒx</text>
-                <text x="152" y="69" class="formula">=SUBTOTAL(109,<tspan fill="#00764a">D7:D9</tspan>)</text>
-                <path fill="#d2eddf" d="M42 112h286v38H42zM42 264h286v38H42z"/>
-                <path fill="none" stroke="#b6cec4" d="M93 42v40m47-40v40M42 82v220m112-220v220m72-220v220m102-220v220m97-220v220m97-220v220M0 82h620M0 112h620M0 150h620M0 188h620M0 226h620M0 264h620M0 302h620"/>
-                <g text-anchor="middle" fill="#45655b" font-size="18" font-weight="600">
-                  <text y="104"><tspan x="98">B</tspan><tspan x="190">C</tspan><tspan x="277">D</tspan><tspan x="376">E</tspan><tspan x="474">F</tspan><tspan x="571">G</tspan></text>
-                  <text x="21"><tspan x="21" y="138">6</tspan><tspan x="21" y="176">7</tspan><tspan x="21" y="214">8</tspan><tspan x="21" y="252">9</tspan><tspan x="21" y="290">10</tspan></text>
-                </g>
-                <g class="range" fill="#0bbc7333" stroke="#008651" stroke-width="3">
-                  <rect x="43" y="150" width="110" height="114"/>
-                  <rect x="227" y="150" width="100" height="114"/>
-                </g>
-                <g class="hidden-band" opacity="0">
-                  <rect x="43" y="189" width="284" height="36" fill="#fff0cb" stroke="#b47218" stroke-width="2" stroke-dasharray="6 4"/>
-                  <rect x="44" y="190" width="282" height="34" fill="url(#stripes)"/>
-                </g>
-                <text y="138" font-weight="700"><tspan x="52">Region</tspan><tspan x="165">Qty</tspan><tspan x="247">Sales</tspan></text>
-                <text y="176"><tspan x="52">North</tspan><tspan x="183">3</tspan><tspan x="315" text-anchor="end">$120</tspan></text>
-                <text class="south" y="214"><tspan x="52">South</tspan><tspan x="183">2</tspan><tspan x="315" text-anchor="end">$80</tspan></text>
-                <text y="252"><tspan x="52">West</tspan><tspan x="183">5</tspan><tspan x="315" text-anchor="end">$150</tspan></text>
-                <g font-weight="750">
-                  <text x="52" y="290">Total</text>
-                  <text class="chart-only" y="290"><tspan x="178">10</tspan><tspan x="315" text-anchor="end">$350</tspan></text>
-                  <text class="audit-only" y="290"><tspan x="183">8</tspan><tspan x="315" text-anchor="end">$270</tspan></text>
-                </g>
-                <path d="M227 265h100v36H227z" fill="none" stroke="#00744c" stroke-width="3"/>
-                <path d="M323 297h8v8h-8z" fill="#00744c"/>
-                <g text-anchor="middle">
-                  <rect x="339" y="122" width="270" height="170" fill="#fff" stroke="#bfd3ca" rx="4"/>
-                  <path d="M350 151h248m-248 32h248m-248 32h248" stroke="#d4e0da" stroke-dasharray="4 4"/>
-                  <path d="M350 248h248" stroke="#8da99e" stroke-width="2"/>
-                  <g font-weight="700" fill="#124b38">
-                    <g transform="translate(390 247)">
-                      <rect class="bar" x="-23" y="-76" width="46" height="76" rx="2" fill="url(#bar-ink)"/>
-                      <text class="amount" y="-84">$120</text>
+
+                <g clip-path="url(#workspace)">
+                  <g class="roster" opacity="0">
+                    <path fill="#e1ebe6" d="M0 88h620v30H0zM0 118h44v218H0z"/>
+                    <path fill="#cdebdc" d="M44 118h576v43H44zM44 293h576v43H44z"/>
+                    <path fill="none" stroke="#b6cec4" d="M90 44v44m48-44v44M44 88v248M148 88v205M265 88v205M382 88v248M0 88h620M0 118h620M0 161h620M0 205h620M0 249h620M0 293h620"/>
+                    <text x="16" y="74" class="address">A1</text>
+                    <text x="100" y="74" fill="#326657" font-family="Georgia, serif" font-style="italic" font-weight="bold" font-size="26">ƒx</text>
+                    <text x="154" y="74" class="formula">Day</text>
+                    <g text-anchor="middle">
+                      <g fill="#4a6b60" font-size="19">
+                        <text y="110"><tspan x="96">A</tspan><tspan x="206">B</tspan><tspan x="323">C</tspan><tspan x="500">D</tspan></text>
+                        <text x="22" y="147">1</text><text x="22" y="191">2</text><text x="22" y="235">3</text>
+                        <text x="22" y="279">4</text><text x="22" y="323">5</text>
+                      </g>
+                      <text y="148" font-weight="700"><tspan x="96">Day</tspan><tspan x="206">Start</tspan><tspan x="323">End</tspan><tspan x="500">Hours</tspan></text>
+                      <text y="191"><tspan x="96">Mon</tspan><tspan x="206">08:00</tspan><tspan x="323">16:00</tspan></text>
+                      <text y="235"><tspan x="96">Tue</tspan><tspan x="206">12:00</tspan><tspan x="323">18:00</tspan></text>
+                      <text y="279"><tspan x="96">Wed</tspan><tspan x="206">22:00</tspan><tspan x="323">06:00</tspan></text>
+                      <g class="results" font-weight="720" fill="#08684a">
+                        <text x="500" y="191">8</text><text x="500" y="235">6</text><text x="500" y="279">8</text>
+                        <text x="500" y="323">22</text>
+                      </g>
                     </g>
-                    <g transform="translate(474 247)">
-                      <rect class="audit-only" x="-23" y="-51" width="46" height="51" fill="url(#stripes)" stroke="#ae6411" stroke-dasharray="5 3" stroke-width="2"/>
-                      <rect class="bar" x="-23" y="-51" width="46" height="51" rx="2" fill="url(#bar-ink)"/>
-                      <text class="amount" y="-59">$80</text>
-                      <path class="audit-only" d="M-14-26Q0-43 14-26Q0-9-14-26M-12-38l24 24" fill="none" stroke="#874005" stroke-width="3"/>
+                    <text x="64" y="323" font-weight="700">Week total</text>
+                    <rect class="selection" x="44" y="118" width="104" height="43" fill="#00bb7317" stroke="#007546" stroke-width="4"/>
+                    <path class="inputs" fill="#68b7ff26" stroke="#3973ba" stroke-width="3" d="M148 249h234v44H148z"/>
+                  </g>
+
+                  <g class="editor" opacity="0">
+                    <path fill="#041411" opacity=".14" d="M-7 44h7v292h-7z"/>
+                    <path fill="#17283c" d="M0 44h620v292H0z"/>
+                    <path fill="#0c1a2a" d="M192 44h428v292H192z"/>
+                    <path fill="#243b54" d="M0 44h192v47H0z"/>
+                    <text fill="#e4f0ff" x="18" y="76" font-weight="700">VBA project</text>
+                    <g fill="#d2e3ef" font-size="21">
+                      <path stroke="#63819e" stroke-width="2" fill="none" d="M18 106v116h14M18 120h14m-14 52h14"/>
+                      <path fill="none" stroke="#70f5b2" stroke-width="2" d="M36 110h22v20H36zM36 117h22m-22 6h22m-11-6v13"/>
+                      <text x="72" y="127">Shifts</text>
+                      <path fill="#ffca78" d="M35 162h10l4 4h11v15H35z"/>
+                      <text x="72" y="179">Modules</text>
+                      <rect x="28" y="201" width="155" height="42" rx="5" fill="#35486b" stroke="#8897e1"/>
+                      <path fill="none" stroke="#d4b8ff" stroke-width="2.5" d="M45 215l-6 7 6 7m9-14 6 7-6 7"/>
+                      <text class="module" x="69" y="229" fill="#fff">Module1</text>
                     </g>
-                    <g transform="translate(558 247)">
-                      <rect class="bar" x="-23" y="-95" width="46" height="95" rx="2" fill="#ffb24c"/>
-                      <text class="amount" y="-103">$150</text>
+                    <path stroke="#324960" d="M192 44v292m0-245h428"/>
+                    <text x="211" y="76" fill="#d6b8ff" font-weight="700">VBA</text>
+                    <text x="272" y="76" fill="#d9e8ef" font-size="21">/ ShiftHours</text>
+                    <g clip-path="url(#typing)">
+                      <rect class="edit-line" x="198" y="151" width="422" height="28" fill="#59303e"/>
+                      <g class="source" fill="#e0edf3" font-size="22">
+                        <text x="211" y="116"><tspan fill="#d6adff">Function</tspan> <tspan fill="#71eac7">ShiftHours</tspan>(a, b)</text>
+                        <text x="237" y="144"><tspan fill="#d6adff">Dim</tspan> h <tspan fill="#d6adff">As Double</tspan></text>
+                        <text x="237" y="172">h = (b - a) * <tspan fill="#ffca78">24</tspan></text>
+                        <g class="fix" fill="#a5ffce">
+                          <text x="208" y="200">+</text>
+                          <text x="237" y="200">If h &lt; 0 Then h = h + 24</text>
+                        </g>
+                        <g class="return-lines">
+                          <text x="237" y="228">ShiftHours = <tspan fill="#83d8ff">Round</tspan>(h, 2)</text>
+                          <text x="211" y="256" fill="#d6adff">End Function</text>
+                        </g>
+                      </g>
+                    </g>
+                    <g class="test-run">
+                      <path fill="#081220" d="M0 270h620v66H0z"/>
+                      <path fill="#81cef3" d="M23 292l18 11-18 11Z"/>
+                      <text class="test-input" fill="#fff" x="60" y="311">08:00 → 16:00</text>
+                      <text class="test-value" x="318" y="312" font-size="26" text-anchor="middle" font-weight="750">8 h</text>
+                      <rect class="test-badge" x="403" y="281" width="199" height="44" rx="9"/>
+                      <text class="test-label" x="503" y="311" text-anchor="middle" font-weight="700">Passed</text>
                     </g>
                   </g>
-                  <text y="275" font-size="19"><tspan x="390">North</tspan><tspan x="474">South</tspan><tspan x="558">West</tspan></text>
+
+                  <g class="dashboard">
+                    <path fill="#f3f9f4" d="M0 44h620v292H0z"/>
+                    <text x="23" y="95" font-size="32" font-weight="740">Weekly hours</text>
+                    <rect class="total-check" x="289" y="55" width="111" height="51" rx="6" fill="#d0f9dd" stroke="#0c865b" stroke-width="3"/>
+                    <text x="301" y="95" font-size="38" font-weight="800" fill="#08734d">22 h</text>
+                    <text x="425" y="93" fill="#496d60">3 shifts</text>
+                    <g class="overnight">
+                      <rect x="20" y="116" width="253" height="201" rx="13" fill="url(#midnight)"/>
+                      <g fill="#eafbff">
+                        <text x="38" y="156" font-weight="670">Night shift</text>
+                        <text x="38" y="211" font-size="46" font-weight="750">8 h</text>
+                        <text x="38" y="247">22:00 → 06:00</text>
+                      </g>
+                      <g class="moon">
+                        <path d="M239 170a28 28 0 1 1-30-32 25 25 0 0 0 30 32" fill="#ffe397"/>
+                        <path fill="#fdfbd0" d="M166 176v4h4v3h-4v4h-3v-4h-4v-3h4v-4zm79-34h4v4h-4zm-26 60h4v4h-4zm-43-67h3v3h-3z"/>
+                      </g>
+                      <path fill="#155167" d="M20 306v-30h18v6h12v-15h20v21h9v-7h20v8h24v-17h11v-7h5v7h11v15h32v-14h14v11h21v-23h17v24h15v-16h24v37Z"/>
+                      <path fill="#091e35" d="M20 301h24v-15h18v19h20v-9h19v8h11v-22h15v11h15v-5h11v-9h6v9h11v10h24v-7h19v6h14v-14h25v18h21v4q0 12-13 12H33q-13 0-13-12Z"/>
+                      <path fill="#ffd891" d="M48 291h4v4h-4zm8 7h3v4h-3zm61-10h4v4h-4zm27 8h4v4h-4zm16 4h3v4h-3zm41-4h5v4h-5zm33-6h4v4h-4zm8 10h4v4h-4z"/>
+                    </g>
+                    <g text-anchor="middle" font-weight="670">
+                      <path stroke="#b3cdc0" stroke-dasharray="4 5" d="M301 167h299m-299 53h299"/>
+                      <path stroke="#537d6b" stroke-width="2" d="M301 275h299"/>
+                      <g transform="translate(353 274)">
+                        <rect class="bar" x="-29" y="-107" width="58" height="107" rx="4" fill="url(#hours-ink)"/>
+                        <text class="amount" y="-118">8 h</text><text y="33">Mon</text>
+                        <use class="bar-check" href="#tick" color="white" x="-10" y="-46"/>
+                      </g>
+                      <g transform="translate(451 274)">
+                        <rect class="bar" x="-29" y="-80.25" width="58" height="80.25" rx="4" fill="url(#hours-ink)"/>
+                        <text class="amount" y="-91">6 h</text><text y="33">Tue</text>
+                        <use class="bar-check" href="#tick" color="white" x="-10" y="-46"/>
+                      </g>
+                      <g transform="translate(549 274)">
+                        <rect class="bar" x="-29" y="-107" width="58" height="107" rx="4" fill="#f8a842"/>
+                        <text class="amount" y="-118">8 h</text><text y="33">Wed</text>
+                        <use class="bar-check" href="#tick" color="#422807" x="-10" y="-46"/>
+                      </g>
+                    </g>
+                  </g>
                 </g>
-                <path fill="#fff" d="M42 303h112v37H42z"/>
-                <path stroke="#08794d" stroke-width="5" d="M42 337h112"/>
-                <text x="72" y="328" fill="#126340" font-weight="700" font-size="18">Sales</text>
-                <text x="599" y="328" text-anchor="end" fill="#426456" font-size="17">Illustrated sample</text>
-                <path class="scanner" d="M43 0H328" stroke="#c26b0a" stroke-width="3" opacity="0"/>
-                <g class="agent-pointer" opacity="0">
-                  <path d="M0 0l8 29 6-10 12 13 6-6-13-12 10-6Z" fill="#0e392d" stroke="#fff" stroke-width="2.5"/>
-                  <rect x="27" y="22" width="41" height="26" rx="6" fill="#113c31" stroke="#9affc2" stroke-width="2"/>
-                  <text x="39" y="41" fill="#a2ffbc" font-size="16" font-weight="750">AI</text>
+                <path fill="#dfece5" d="M0 336h620v40H0z"/>
+                <g class="tabs" font-size="20" font-weight="690" fill="#386155" text-anchor="middle">
+                  <g class="active-tab" transform="translate(258 336)">
+                    <path fill="white" d="M0 0h116v40H0z"/><path stroke="#08794d" stroke-width="5" d="M0 37h116"/>
+                  </g>
+                  <text x="72" y="363">Shifts</text><text x="194" y="363">VBA</text><text x="316" y="363">Weekly</text>
                 </g>
+                <text x="596" y="362" text-anchor="end" fill="#436258" font-size="18">Illustration</text>
               </svg>
             </div>
             <div class="message reply">
@@ -238,9 +297,20 @@
                 <path d="M10 2Q10 13 0 13Q10 13 10 24Q10 13 20 13Q10 13 10 2M19 0Q19 5 14 5Q19 5 19 10Q19 5 24 5Q19 5 19 0"/>
                 <text x="27" y="19" font-size="18" font-weight="800">AI</text>
               </svg>
-              <span class="chart-only">West leads with $150.</span>
-              <span class="audit-only">Row 8 is hidden.</span>
-              <span class="in-progress">Building chart…</span>
+              <span data-at="0">Reading sheets and VBA…</span>
+              <span data-at="1.5">Renaming Module1…</span>
+              <span data-at="2.6">Writing VBA…</span>
+              <span data-at="4.8" data-state="pass">Day shift passed.</span>
+              <span data-at="5.6">Testing past midnight…</span>
+              <span data-at="6.3" data-state="fail">Found a bug. −16 hours.</span>
+              <span data-at="8.1">Fixing the calculation…</span>
+              <span data-at="9.35">Retesting all 3 shifts…</span>
+              <span data-at="10.4" data-state="pass">Night shift fixed. 8 hours.</span>
+              <span data-at="13.7">Building the dashboard…</span>
+              <span data-at="16.1">Saving the workbook…</span>
+              <span data-at="17.35">Reopening to check…</span>
+              <span data-at="18">Checking saved hours…</span>
+              <span data-at="19.5" data-state="pass" class="current">Verified. 3 shifts, 22 hours.</span>
               <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true">
                 <path d="m3 10 5 5L18 5"/>
               </svg>
@@ -249,10 +319,10 @@
           <button type="button" class="motion-control" aria-label="Pause animations" title="Pause animations" hidden></button>
         </div>
         <div class="hero-start">
-          <p class="intro">Your AI assistant can build charts, refresh Power Query and compare files in desktop Excel. No need to copy cells into chat.</p>
+          <p class="intro">Your AI agent can inspect a workbook, write VBA and run it in desktop Excel with your approval. It can catch a failed test, fix the code and check the saved result.</p>
           <div class="actions">
             <a class="primary" href="/quickstart/">Get started <span aria-hidden="true">→</span></a>
-            <a class="secondary" id="sample-guide" href="/compare-excel-files/"><img src="/disk.svg" width="21" height="21" alt="">View sample</a>
+            <a class="secondary" id="sample-guide" href="/vba/#shift-tracker"><img src="/disk.svg" width="21" height="21" alt="">See the VBA</a>
           </div>
           <p class="requirement"><span aria-hidden="true" class="windows"></span>Windows x64 <span aria-hidden="true">·</span> Excel 2016 or later</p>
         </div>
@@ -271,7 +341,7 @@
     <section class="frame section reasons" id="why" aria-labelledby="why-heading">
       <div class="section-title">
         <p class="eyebrow">Why the Antrakt fork</p>
-        <h2 id="why-heading">What changed in my workbook?</h2>
+        <h2 id="why-heading">How can I check the agent’s work?</h2>
         <p>Excel MCP connects your assistant to the Excel you already use. This fork adds ways to limit what the assistant can do, check an edit and inspect what Excel saved.</p>
       </div>
       <div class="benefits">

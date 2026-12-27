@@ -108,6 +108,54 @@
         </div>
       </dl>
 
+      <h2 id="shift-tracker">Build a shift tracker with VBA</h2>
+      <p>The <a href="/#workstation">homepage illustration</a> starts with three shifts and an empty VBA module. The agent turns them into a weekly dashboard. Here’s the brief you could give a connected assistant.</p>
+      <figure class="snippet">
+        <figcaption>Example request · ShiftTracker.xlsm</figcaption>
+        <pre><code>Work on a copy. Inspect the Shifts sheet and VBA project first.
+Calculate hours for each shift, including shifts across midnight.
+Show me the code and ask before saving or running it.
+Test all three rows, then fix any failures and test again.
+Build a weekly chart, save the copy and reopen it to check the totals.</code></pre>
+      </figure>
+      <p>Start with a trusted local XLSM copy opened for editing by the server. Have the agent inspect the modules with <code>vba_read.list</code> and <code>vba_read.view</code>. If Module1 is an unused, empty standard module, <code>vba.rename-component</code> can rename it to ShiftLogic. This requires an accessible project in Design mode. Check callers and controls first. The rename action doesn’t rewrite calls to the old name.</p>
+      <figure class="snippet">
+        <figcaption>ShiftLogic · VBA function</figcaption>
+        <pre><code>Function ShiftHours(a, b)
+    Dim h As Double
+    h = (b - a) * 24
+    If h &lt; 0 Then h = h + 24
+    ShiftHours = Round(h, 2)
+End Function</code></pre>
+      </figure>
+      <p>Excel stores times as fractions of a day. With time-only inputs, 06:00 minus 22:00 gives −16 hours. The extra line adds 24 for an overnight shift. This example assumes shifts under 24 hours, no breaks and no clock changes. Equal times mean zero hours.</p>
+      <dl class="decisions">
+        <div>
+          <dt>Write and inspect</dt>
+          <dd>Read ShiftLogic again after renaming it. Pass its current source hash to <code>vba.replace-module</code> to insert the function. Read the code back with <code>vba_read.view</code> and compare it with the intended function. For a later fix, use <code>vba_read.read</code> on the procedure and pass its fresh hash to <code>vba.replace-procedure</code>.</dd>
+        </div>
+        <div>
+          <dt>Save before enabling macros</dt>
+          <dd>Normal opens disable macros. Review the project, save the approved copy with <code>file.save</code> and confirm it has no unsaved changes. Check <code>file_read.notices</code>. Keep this workbook alone in its Excel instance.</dd>
+        </div>
+        <div>
+          <dt>Approve the reopen</dt>
+          <dd>Opening events can run. Only with explicit permission, use <code>file</code> action <code>enable-macros</code> with the copy’s <code>workbook_session_id</code>, <code>approved=true</code> and <code>allow_reopen=true</code>. This closes and reopens the saved copy. Stop if Excel policy blocks execution.</dd>
+        </div>
+        <div>
+          <dt>Run three tests</dt>
+          <dd>Call <code>ShiftLogic.ShiftHours</code> using <code>vba.invoke</code> with two numeric time fractions. Expect 8 hours for 08:00–16:00, 6 for 12:00–18:00 and 8 for 22:00–06:00. If any result differs, inspect the function, review the correction and run all three again with approval.</dd>
+        </div>
+        <div>
+          <dt>Build the dashboard</dt>
+          <dd>On Shifts, put Mon, Tue and Wed in A2:A4 and the numeric time pairs in B2:C4. Fill D2:D4 from <code>=ShiftHours(B2,C2)</code>. Sum the hours with <code>=SUM(D2:D4)</code> in D5. Chart D2:D4 by day on Weekly and save the copy.</dd>
+        </div>
+        <div>
+          <dt>Reopen and verify</dt>
+          <dd>Confirm the save, close the copy and open it in a fresh session. To run the function again, repeat the macro approval and <code>enable-macros</code> step above. Recalculate and verify the three results, the 22-hour sum and the chart source. A cached total alone cannot confirm a fresh VBA calculation.</dd>
+        </div>
+      </dl>
+      <p>The animation runs locally in the browser. It illustrates the steps without opening Excel. The <a href="/demo/">recorded workbook audit</a> above uses a separate file.</p>
       <h2>Start with a review</h2>
       <p>Use this prompt with the session ID of a read-only workbook whose VBA you’re authorized to inspect. Substitute the real module name. Your assistant may send source code to its model provider.</p>
       <div class="prompt">

@@ -146,8 +146,8 @@
   box-shadow: inset 0 1px #fff, 0 4px #337762, 0 9px 0 -2px #122e2b,
     0 14px 32px #0006, 0 0 60px #41e39e1c;
 }
-.formula { font-family: var(--mono); }
-.story:not(.audit) .worksheet .audit-only, .story.audit .worksheet .chart-only { display: none; }
+.worksheet .formula, .worksheet .source { font-family: var(--mono); }
+.worksheet .source { font-weight: 500; }
 .reply {
   margin: clamp(1rem, 4cqi, 1.5rem) 2% 0 auto;
   border-top-right-radius: .2em;
@@ -160,11 +160,16 @@
 .reply svg { color: var(--accent); }
 .reply svg:first-child { width: 2.7em; }
 .reply svg:last-child { width: 1em; }
-/* Reserve space for the longer reply before the first frame. */
+/* Stack the cues to reserve the widest line and keep the sheet still. */
 .message span { grid-area: 1 / 2; }
 .message svg:last-child { grid-column: 3; }
-.story:not(.audit) .message .audit-only, .story.audit .message .chart-only,
-.story:not(.busy) .in-progress, .story.busy .reply :is(.audit-only, .chart-only, svg:last-child) { visibility: hidden; }
+.message span:not(.current) { visibility: hidden; }
+.reply[data-state="fail"] {
+  color: #ffe6dd;
+  background: #422432;
+  border-color: #bf686b;
+}
+.reply[data-state="fail"] svg { color: #ffaba2; }
 .night .motion-control {
   position: absolute;
   left: 0;
