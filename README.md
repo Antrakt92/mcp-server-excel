@@ -1,56 +1,55 @@
-<h1 align="center">Excel MCP Server for Windows</h1>
-
-<p align="center">Use your AI assistant or PowerShell to work in desktop Excel.<br>Inspect formulas, refresh Power Query, edit VBA and check what changed after saving.</p>
-
 <p align="center">
-  <a href="https://excelmcp-antrakt.vercel.app/quickstart/"><strong>Quick Start</strong></a>
-  · <a href="https://excelmcp-antrakt.vercel.app/tools/"><strong>Search tools</strong></a>
+  <a href="https://excelmcp-antrakt.vercel.app/quickstart/?via=github"><strong>Setup</strong></a>
   · <a href="https://github.com/Antrakt92/mcp-server-excel/releases/latest"><strong>Download</strong></a>
-  · <a href="https://excelmcp-antrakt.vercel.app/demo/"><strong>Watch the 35-second demo</strong></a>
-  · <a href="https://excelmcp-antrakt.vercel.app/"><strong>Website</strong></a>
+  · <a href="https://excelmcp-antrakt.vercel.app/tools/?via=github"><strong>Tools</strong></a>
+  · <a href="https://excelmcp-antrakt.vercel.app/?via=github"><strong>Website</strong></a>
 </p>
 
-<p align="center">
-  <a href="https://github.com/Antrakt92/mcp-server-excel/releases/latest"><img src="https://img.shields.io/github/v/release/Antrakt92/mcp-server-excel?color=14745a" alt="Latest release"></a>
-  <a href="https://registry.modelcontextprotocol.io/v0.1/servers/io.github.Antrakt92%2Fmcp-server-excel/versions/latest"><img src="https://img.shields.io/badge/MCP_Registry-view_listing-1c5555" alt="View the official MCP Registry entry"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/github/license/Antrakt92/mcp-server-excel" alt="MIT license"></a>
-</p>
+<a href="https://excelmcp-antrakt.vercel.app/?via=github">
+  <picture>
+    <source media="(max-width: 600px)" srcset="docs/fork/shift-studio.svg#mobile">
+    <img width="1280" src="docs/fork/shift-studio.svg" alt="Excel MCP, Antrakt Fork. An AI agent builds a shift tracker, fixes a VBA bug in the overnight calculation and checks that three shifts total 22 hours. Illustrated example.">
+  </picture>
+</a>
 
-<a href="#try-a-read-only-audit"><img width="1120" src="docs/fork/sample-audit.svg" alt="Try the sample audit. West leads with $150 of $350 in fictional revenue across 10 units."></a>
+# Excel MCP Server for Windows
 
-**Did a row disappear, or did the numbers change?** [Compare two example files](https://excelmcp-antrakt.vercel.app/quickstart/#compare-files) without opening Excel. The comparison finds one hidden row and no edits to values or formulas. [Find an MCP action](https://excelmcp-antrakt.vercel.app/tools/) for tasks like exporting a PDF, tracing formulas or refreshing Power Query.
+Give your AI agent a job in **desktop Excel**. It can inspect a workbook, edit a VBA procedure, run tests with your approval and check what Excel saved. For repeatable scripts, `excelcli` uses the same C# engine.
 
-**Requires Windows x64, Microsoft Excel 2016 or later and an interactive desktop.** The portable packages include the .NET runtime. Install Excel separately.
+> Build me a shift tracker. Make sure a shift from 22:00 to 06:00 counts as eight hours. Test the calculation and add a weekly dashboard.
 
-**Antrakt Fork** builds on [Stefan Broenner’s ExcelMcp](https://github.com/sbroenne/mcp-server-excel) and uses the native Excel COM interface. For this fork, use the downloads below. The package links in the [upstream README](README.upstream.md) install the original distribution.
+In the illustration, the first calculation gives **−16 hours**. The agent fixes the midnight case, checks all three shifts and verifies the **22-hour** total. [See the VBA and test cases](https://excelmcp-antrakt.vercel.app/vba/?via=github#shift-tracker).
 
-**Step-by-step guides** · [Claude Desktop](https://excelmcp-antrakt.vercel.app/claude-desktop/?via=github) · [ChatGPT](https://excelmcp-antrakt.vercel.app/chatgpt/?via=github) · [VS Code](https://excelmcp-antrakt.vercel.app/vs-code/?via=github) · [Excel VBA](https://excelmcp-antrakt.vercel.app/vba/?via=github) · [Power Query](https://excelmcp-antrakt.vercel.app/power-query/?via=github)
+**Want to see a real workbook change?** [Watch the 35-second recording](https://excelmcp-antrakt.vercel.app/demo/?via=github). A one-word VBA edit also changes document metadata. The [saved comparison](docs/fork/landing/demo-receipt.json) flags the extra change.
 
 ## Choose a package
 
-Choose **one** file under **Assets** in the [latest Windows release](https://github.com/Antrakt92/mcp-server-excel/releases/latest). If you found this server on [Glama](https://glama.ai/mcp/servers/Antrakt92/mcp-server-excel) or in the [MCP Registry](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.Antrakt92%2Fmcp-server-excel/versions/latest), use these same local packages. The server runs on your PC alongside Excel.
+You need **Windows x64, desktop Excel 2016 or later and an interactive desktop**. The packages include the .NET runtime. Install Excel separately.
 
-| Your setup | Download | Get started |
-| --- | --- | --- |
-| VS Code, Codex or a local stdio client | **MCP** ZIP | [Connect the server](#connect-an-mcp-client) |
-| Claude Desktop or another MCPB client | **MCPB** extension | [Install the bundle](#connect-an-mcp-client) |
-| PowerShell or a script | **CLI** ZIP | [Run the CLI](#use-the-cli) |
+Choose one file under **Assets** in the [latest Windows release](https://github.com/Antrakt92/mcp-server-excel/releases/latest).
 
-These packages are unsigned. Compare `Get-FileHash -LiteralPath 'PATH-TO-DOWNLOADED-ASSET'` with the matching filename in [SHA256SUMS](https://github.com/Antrakt92/mcp-server-excel/releases/latest/download/SHA256SUMS) from the same release before installing.
+| Your setup | Download and connect |
+| --- | --- |
+| [VS Code](https://excelmcp-antrakt.vercel.app/vs-code/?via=github), Codex or a local stdio client | **MCP ZIP** · [Configure the server](#connect-an-mcp-client) |
+| [Claude Desktop](https://excelmcp-antrakt.vercel.app/claude-desktop/?via=github) or another MCPB client | **MCPB** · [Install the bundle](#connect-an-mcp-client) |
+| PowerShell or a script | **CLI ZIP** · [Run the CLI](#use-the-cli) |
 
-[Release manifest](https://github.com/Antrakt92/mcp-server-excel/releases/latest/download/RELEASE-MANIFEST.json) · [Verification results](https://github.com/Antrakt92/mcp-server-excel/releases/latest/download/VERIFICATION-RESULTS.json) · [Changelog](docs/fork/CHANGELOG.md)
+These packages are unsigned. Before installing, compare the output of `Get-FileHash -LiteralPath 'PATH-TO-DOWNLOADED-ASSET'` with the matching filename in [SHA256SUMS](https://github.com/Antrakt92/mcp-server-excel/releases/latest/download/SHA256SUMS) from the same release.
+
+[Release manifest](https://github.com/Antrakt92/mcp-server-excel/releases/latest/download/RELEASE-MANIFEST.json) · [Verification results](https://github.com/Antrakt92/mcp-server-excel/releases/latest/download/VERIFICATION-RESULTS.json) · [Changelog](docs/fork/CHANGELOG.md) · [Upgrade help](#upgrading)
 
 ## What this fork adds
 
-| When you want to… | Try this |
-| --- | --- |
-| Inspect a closed workbook without saving it | Open a [read-only session](#try-a-read-only-audit). Page through large ranges with agent edits and macros blocked. |
-| Check a report before exporting a PDF | [Inspect saved print areas](docs/reference/workbook.md#check-a-report-before-printing) for visible errors, hidden rows and missing formula results. |
-| Change a VBA module | [Pass its source hash](docs/fork/AGENT-WORKFLOWS.md) before writing, then check the source Excel stored. |
-| Find out what a save changed | [Try two sample files](https://excelmcp-antrakt.vercel.app/quickstart/#compare-files) to spot a hidden row. For a VBA change, [see the demo results](docs/fork/landing/demo-receipt.json). |
-| Work out whether to retry a write | [Check the controller and original operation](docs/fork/RECOVERY.md#when-an-mcp-connection-closes). A lost reply leaves the result uncertain. |
+The **Antrakt Fork** builds on [Stefan Broenner’s ExcelMcp](https://github.com/sbroenne/mcp-server-excel). Both use Excel’s native COM interface. This fork adds checks for the moments when an agent reads, edits or saves a workbook.
 
-[Browse Excel features](FEATURES.md) · [Agent workflows](docs/fork/AGENT-WORKFLOWS.md) · [Upgrade help](#upgrading)
+- **“Inspect this file without changing it.”** A [read-only audit](#try-a-read-only-audit) blocks edits, macro execution and saves through the session.
+- **“Did someone edit that cell?”** [Conditional edits](docs/reference/range.md#conditional-cell-edits) check the expected values before writing and verify the results. A late conflict can leave partial changes.
+- **“Fix just this procedure.”** [Guard a VBA edit](docs/fork/AGENT-WORKFLOWS.md#vba-source-and-function-results) with the source hash from the last read. A mismatch stops the replacement.
+- **“Why did sales drop?”** [Compare two sample files](https://excelmcp-antrakt.vercel.app/compare-excel-files/?via=github) without starting Excel. One row is hidden. Values and formulas are unchanged.
+- **“Will this print correctly?”** [Inspect saved print areas](docs/reference/workbook.md#check-a-report-before-printing) for visible errors, hidden rows and missing formula results before exporting a PDF.
+- **“Did that write finish?”** After a disconnect, [check the original operation](docs/fork/RECOVERY.md#when-an-mcp-connection-closes) before you retry.
+
+[Why this fork](https://excelmcp-antrakt.vercel.app/why/?via=github) · [Agent workflows](docs/fork/AGENT-WORKFLOWS.md) · [Power Query walkthrough](https://excelmcp-antrakt.vercel.app/power-query/?via=github) · [Sharing results with ChatGPT](https://excelmcp-antrakt.vercel.app/chatgpt/?via=github)
 
 ## Connect an MCP client
 
@@ -69,7 +68,7 @@ For a manual stdio connection, extract the MCP ZIP and configure your client to 
 }
 ```
 
-Restart or reconnect that client connection after changing its executable. Updating files does not replace a server already running in memory. For VS Code, follow the [Quick Start setup steps](https://excelmcp-antrakt.vercel.app/quickstart/#connection).
+Restart or reconnect that client connection after changing its executable. Updating files does not replace a server already running in memory. For VS Code, follow the [Quick Start setup steps](https://excelmcp-antrakt.vercel.app/quickstart/?via=github#connection).
 
 If a client reports `Transport closed`, see [how to reconnect and recover an
 open workbook](docs/fork/RECOVERY.md#when-an-mcp-connection-closes).
@@ -86,6 +85,8 @@ Extract the CLI ZIP. Check the command list and the local service from PowerShel
 MCP and CLI provide the same underlying Excel capabilities through different interfaces. Each has its own controller and session IDs. Use the connected tool descriptions or CLI help for the exact command and parameter spelling.
 
 ## Try a read-only audit
+
+<a href="https://excelmcp-antrakt.vercel.app/quickstart/?via=github#first-audit"><img width="1120" src="docs/fork/sample-audit.svg" alt="Sample sales workbook. West leads with $150 of $350 in fictional revenue across 10 units."></a>
 
 1. Download the [sample sales workbook](https://excelmcp-antrakt.vercel.app/quickstart/ExcelMcp-Sample-Sales.xlsx) and leave it closed. It contains three rows of fictional sales.
 2. Replace the path below with the path to your copy. Paste the prompt into your connected assistant.
@@ -189,13 +190,15 @@ Normal file opens disable VBA macros. Running a macro does not enable them: the 
 
 **Privacy** · Excel runs under your Windows account. Tool results can include data and paths sent to your chosen assistant. The portable fork packages default to telemetry off. See [privacy](PRIVACY.md) and [operating boundaries](SECURITY.md#system-and-trust-boundaries).
 
-Normal shutdown closes saved workbooks opened by the host, leaves unsaved workbooks open and visible without saving or discarding them, and leaves attached workbooks untouched. Cancellation stops the caller's wait; it does not authorize saving, closing, discarding or rolling back workbook changes. Inspect the current session and Excel window before retrying. Excel AutoSave may independently persist edits.
+Normal shutdown closes saved workbooks opened by the host, leaves unsaved workbooks open and visible without saving or discarding them, and leaves attached workbooks untouched. Cancellation stops the caller’s wait. It does not authorize saving, closing, discarding or rolling back workbook changes. Inspect the current session and Excel window before retrying. Excel AutoSave may independently persist edits.
 
 Do not terminate unrelated Excel or MCP processes during recovery. See [recovery](docs/fork/RECOVERY.md).
 
 ## Command coverage
 
-The combined catalogue provides **64 MCP tools across 33 feature areas, with 453 operations**. Browse [all 453 operations](FEATURES.md) or inspect the connected server's tool descriptions. Counts are checked against the compiled contracts.
+The combined catalogue provides **64 MCP tools across 33 feature areas, with 453 operations**. Browse [all 453 operations](FEATURES.md) or inspect the connected server's tool descriptions. The build checks these counts against the compiled contracts.
+
+Find this fork on [Glama](https://glama.ai/mcp/servers/Antrakt92/mcp-server-excel) and in the [MCP Registry](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.Antrakt92%2Fmcp-server-excel/versions/latest). The [upstream README](README.upstream.md) links to the original distribution.
 
 ## Source and contributions
 
