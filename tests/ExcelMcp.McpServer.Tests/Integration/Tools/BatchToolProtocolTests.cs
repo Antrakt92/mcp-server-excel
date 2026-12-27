@@ -174,6 +174,78 @@ public sealed class BatchToolProtocolTests(RecordingProgramTransportFixture fixt
         Assert.Equal(command, output.RootElement.GetProperty("results")[0].GetProperty("command").GetString());
     }
 
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData("""{"success":true}""", false)]
+    [InlineData("""{"saved":false}""", false)]
+    [InlineData("""{"saved":"true"}""", false)]
+    [InlineData("""{"saved":true,"sessionId":"other"}""", false)]
+    [InlineData("""{"saved":true,"workbook_session_id":"other"}""", false)]
+    [InlineData("""{"success":false,"sessionId":"other","errorCategory":"Busy"}""", false)]
+    [InlineData("""{"saved":false,"saved":true}""", false)]
+    [InlineData("""{"saved":true}""", true)]
+    public async Task SaveReceipt_RequiresConfirmationBeforeDiscardingTheWorkbook(string? payload, bool confirmed)
+    {
+        var arguments = Arguments("""[{"command":"session.save"},{"command":"session.close","args":{"save":false}}]""");
+        arguments.Remove("stop_on_error");
+        var call = await fixture.CallSequenceAsync("batch", arguments,
+            new ServiceResponse { Success = true, SessionId = "recording-session", Result = payload },
+            RecordingToolTest.Success("""{"success":true}"""));
+
+        Assert.Equal(!confirmed, call.Result.IsError == true);
+        Assert.Equal(confirmed ? 2 : 1, call.Requests.Length);
+        RecordingToolTest.AssertRequest(call.Requests[0], "session.save", "recording-session", null);
+        using var output = Parse(call.Result);
+        var root = output.RootElement;
+        Assert.Equal(confirmed, root.GetProperty("success").GetBoolean());
+        Assert.Equal(2, root.GetProperty("totalCount").GetInt32());
+        Assert.Equal(call.Requests.Length, root.GetProperty("executedCount").GetInt32());
+        Assert.Equal(!confirmed, root.GetProperty("stoppedEarly").GetBoolean());
+        var results = root.GetProperty("results");
+        Assert.Equal(call.Requests.Length, results.GetArrayLength());
+        var item = results[0];
+        Assert.Equal(0, item.GetProperty("index").GetInt32());
+        Assert.Equal("session.save", item.GetProperty("command").GetString());
+        Assert.Equal(confirmed, item.GetProperty("success").GetBoolean());
+        if (!confirmed)
+        {
+            Assert.Equal("InvalidResponse", item.GetProperty("errorCategory").GetString());
+            Assert.Equal("unknown", item.GetProperty("partialState").GetProperty("outcome").GetString());
+            return;
+        }
+
+        Assert.True(item.GetProperty("saved").GetBoolean());
+        RecordingToolTest.AssertRequest(call.Requests[1], "session.close", "recording-session", """{"save":false}""");
+        Assert.Equal("session.close", results[1].GetProperty("command").GetString());
+        Assert.True(results[1].GetProperty("success").GetBoolean());
+    }
+
+    [Theory]
+    [InlineData(true, "InvalidResponse")]
+    [InlineData(false, "Busy")]
+    public async Task SaveReceipt_RejectsRepliesForAnUnrelatedSession(bool delivered, string category)
+    {
+        var call = await fixture.CallSequenceAsync("file", new()
+        {
+            ["action"] = "save",
+            ["workbook_session_id"] = "recording-session"
+        }, new ServiceResponse
+        {
+            Success = delivered,
+            SessionId = "other",
+            ErrorCategory = delivered ? null : "Busy",
+            Result = delivered ? """{"saved":true}""" : null
+        });
+
+        Assert.True(call.Result.IsError);
+        using var output = Parse(call.Result);
+        var item = output.RootElement;
+        Assert.False(item.GetProperty("success").GetBoolean());
+        Assert.Equal("recording-session", item.GetProperty("workbook_session_id").GetString());
+        Assert.Equal(category, item.GetProperty("errorCategory").GetString());
+        Assert.Equal("unknown", item.GetProperty("partialState").GetProperty("outcome").GetString());
+    }
+
     [Fact]
     public async Task UnverifiedSave_StopsBeforeDiscardingTheWorkbook()
     {
@@ -345,6 +417,8 @@ public sealed class BatchToolProtocolTests(RecordingProgramTransportFixture fixt
     [InlineData("session.create", """{"success":true,"sessionId":42}""", false, null)]
     [InlineData("session.attach", """{"success":true,"sessionId":" "}""", true, null)]
     [InlineData("session.open", """{"success":true,"sessionId":"already-open"}""", false, "new-session")]
+    [InlineData("session.create", """{"sessionId":"opened","workbook_session_id":"other"}""", false, null)]
+    [InlineData("session.open", """{"sessionId":"opened","partialState":{"outcome":"unknown"}}""", false, null)]
     public async Task MalformedStartupReply_PreservesEarlierResultsAndStopsBatch(
         string command, string reply, bool explicitDefault, string? conflictingEnvelopeSessionId)
     {

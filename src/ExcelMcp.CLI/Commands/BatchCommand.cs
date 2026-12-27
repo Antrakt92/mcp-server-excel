@@ -524,7 +524,7 @@ internal sealed class BatchCommand : AsyncCommand<BatchCommand.Settings>
                 OperationReceipts.LookupCommand when lookupId.HasValue =>
                     SessionOperationResultCommand.ReadResponse(
                         response, runtime.DaemonConnection, _pipeName, lookupId.Value, ServiceProtocol.BatchResponseDocumentOptions),
-                _ => response.ReadCommandResult(request.Command, ServiceProtocol.BatchResponseDocumentOptions)
+                _ => response.ReadCommandResult(request.Command, ServiceProtocol.BatchResponseDocumentOptions, request.SessionId)
             };
 
         public void Dispose() => _client?.Dispose();

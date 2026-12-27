@@ -50,6 +50,25 @@ public sealed class CompletionRecordingFailureTests
     }
 
     [Theory]
+    [InlineData("session.open", "{}")]
+    [InlineData("session.create", """{"sessionId":"other"}""")]
+    [InlineData("session.attach", """{"sessionId":"opened","workbook_session_id":"other"}""")]
+    public void StartupReceipt_StaysUnknownWhenRecordingAnInvalidStartupFails(string command, string payload)
+    {
+        var request = new ServiceRequest { Command = command };
+        var original = new ServiceResponse { Success = true, SessionId = "opened", Result = payload };
+        var worker = original.WithCompletionFailure(request, new IOException("Worker publication failed."));
+        var controller = worker.WithCompletionFailure(request, new IOException("Controller publication failed."));
+
+        Assert.True(original.ReadCommandResult(command).CompletionUnconfirmed);
+        Assert.True(worker.ReadCommandResult(command).CompletionUnconfirmed);
+        Assert.True(controller.ReadCommandResult(command).CompletionUnconfirmed);
+        Assert.False(worker.ReadCompletionFailure()!.Value.CompletionKnown);
+        Assert.False(controller.ReadCompletionFailure()!.Value.CompletionKnown);
+        Assert.Equal(payload, worker.ReadCompletionFailure()!.Value.Response.Result);
+    }
+
+    [Theory]
     [InlineData("session.open", null, "opened", true, "opened")]
     [InlineData("session.create", null, "created", true, "created")]
     [InlineData("session.attach", null, "attached", true, "attached")]
@@ -59,6 +78,7 @@ public sealed class CompletionRecordingFailureTests
     [InlineData("session.attach", "previous", "attached", true, "attached")]
     [InlineData("session.open", "previous", "retained", false, "retained")]
     [InlineData("session.open", "previous", null, false, null)]
+    [InlineData("session.save", "requested", "requested", true, "requested")]
     [InlineData("session.save", "requested", "different", true, "requested")]
     [InlineData("session.test", null, null, false, null)]
     public void CompletionRecordingFailure_PreservesTheKnownSession(
@@ -70,7 +90,8 @@ public sealed class CompletionRecordingFailureTests
             Success = success,
             Command = command,
             SessionId = returnedSession,
-            Result = success ? """{"success":true}""" : null,
+            Result = !success ? null : command == "session.save"
+                ? """{"success":true,"saved":true}""" : JsonSerializer.Serialize(new { success, sessionId = returnedSession }),
             ErrorCategory = success ? null : "Busy",
             PartialState = success ? null : """{"outcome":"unknown"}"""
         };
@@ -86,7 +107,8 @@ public sealed class CompletionRecordingFailureTests
         Assert.NotNull(retainedWorkerFailure);
         var retainedOriginal = retainedWorkerFailure.Value.Response.ReadCompletionFailure();
         Assert.NotNull(retainedOriginal);
-        Assert.Equal(success, retainedOriginal.Value.CompletionKnown);
+        var sessionMismatch = command == "session.save" && requestedSession != returnedSession;
+        Assert.Equal(success && !sessionMismatch, retainedOriginal.Value.CompletionKnown);
         Assert.Equal(returnedSession, retainedOriginal.Value.Response.SessionId);
     }
 }

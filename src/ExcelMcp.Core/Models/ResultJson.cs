@@ -35,11 +35,11 @@ public sealed class ResultJson
     /// <summary>Whether a failed response leaves the original Excel operation's outcome unconfirmed.</summary>
     public bool CompletionUnconfirmed =>
         Error?["category"]?.GetValue<string>() is "Timeout" or "Cancelled" or "ExcelDisconnected" or "ExcelProcessDied" ||
-        PartialState is JsonObject state && state["outcome"] is JsonValue value &&
-        value.TryGetValue<string>(out var outcome) && outcome == "unknown" ||
-        !Success && PartialState is JsonObject diagnosticState &&
-        diagnosticState["diagnostics"] is JsonObject diagnostics &&
-        diagnostics["execution"] is JsonObject execution &&
+        ReadString(PartialState as JsonObject, "outcome") == "unknown" ||
+        !Success && PartialState is JsonObject state && CallbackReturned(state["diagnostics"]);
+
+    private static bool CallbackReturned(JsonNode? diagnostics) =>
+        diagnostics is JsonObject details && details["execution"] is JsonObject execution &&
         execution["complete"] is JsonValue complete && complete.TryGetValue<bool>(out var exact) && exact &&
         execution["callbackReturned"] is JsonValue returned && returned.TryGetValue<bool>(out var completed) && completed;
 
@@ -122,9 +122,7 @@ public sealed class ResultJson
             Data = data,
             HasData = json is not null && !missingReadResult,
             Warnings = ReadWarnings(root),
-            PartialState = partialState is not null
-                ? JsonNode.Parse(partialState, documentOptions: documentOptions)
-                : root?["partialState"]?.DeepClone()
+            PartialState = ReadPartialState(root?["partialState"], partialState, documentOptions)
         };
         if (failed)
         {
@@ -259,6 +257,43 @@ public sealed class ResultJson
 
     private static string? ReadString(JsonObject? root, string name) =>
         root?[name] is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;
+
+    private static JsonNode? ReadPartialState(JsonNode? inline, string? envelope, JsonDocumentOptions options)
+    {
+        if (envelope is null)
+            return inline?.DeepClone();
+
+        var state = JsonNode.Parse(envelope, documentOptions: options);
+        // Keep the controller's diagnostics, but never let them erase an unconfirmed worker outcome.
+        if (inline is not JsonObject detail)
+            return state;
+        var unknown = ReadString(detail, "outcome") == "unknown";
+        if (state is not JsonObject controller)
+            return unknown || state is null || CallbackReturned(detail["diagnostics"]) ? detail.DeepClone() : state;
+        if (unknown)
+            controller["outcome"] = "unknown";
+        if (detail["diagnostics"] is JsonObject workerDiagnostics)
+        {
+            if (controller["diagnostics"] is JsonObject controllerDiagnostics)
+            {
+                // Add controller evidence alongside worker execution. Never combine flags from two executions.
+                if (CallbackReturned(workerDiagnostics) && !CallbackReturned(controllerDiagnostics))
+                    controllerDiagnostics["execution"] = workerDiagnostics["execution"]!.DeepClone();
+                CopyMissing(workerDiagnostics, controllerDiagnostics);
+            }
+            else if (CallbackReturned(workerDiagnostics))
+                controller["diagnostics"] = workerDiagnostics.DeepClone();
+        }
+        CopyMissing(detail, controller);
+        return controller;
+
+        static void CopyMissing(JsonObject source, JsonObject destination)
+        {
+            foreach (var (key, value) in source)
+                if (!destination.ContainsKey(key))
+                    destination[key] = value?.DeepClone();
+        }
+    }
 
     private static JsonArray? ReadWarnings(JsonObject? root)
     {

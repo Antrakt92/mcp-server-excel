@@ -569,6 +569,11 @@ Save the current workbook in place with `excelcli session save -s <sessionId>`
 or MCP `file(action: 'save', workbook_session_id: sessionId)`. Saving after an
 expired wait remains a caller decision, not automatic recovery.
 
+A successful `session.save` response must include `saved: true`. If that
+confirmation is missing or contradicts the session being saved, the CLI and
+MCP report `InvalidResponse` with an unknown outcome. A batch stops even if
+`stop_on_error` is off. Check the original session before closing or retrying.
+
 If a save returns `partialState.save`, `hasUnsavedChanges: true` means Excel
 still reports changes in the open workbook. `null` means the saved state could
 not be confirmed, even if the save call returned normally. The response marks

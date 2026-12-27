@@ -98,6 +98,30 @@ public sealed class CliTelemetryTests
         Assert.True(trackedSuccess);
     }
 
+    [Theory]
+    [InlineData("target", true)]
+    [InlineData("other", false)]
+    public async Task SaveReceipt_TelemetryRequiresTheRequestedSession(string sessionId, bool confirmed)
+    {
+        var request = new ServiceRequest { Command = "session.save", SessionId = "target" };
+        bool? trackedSuccess = null;
+        string? failure = null;
+        await CliTelemetry.TrackCommandAsync(request,
+            () => Task.FromResult(new ServiceResponse
+            {
+                Success = true,
+                Result = JsonSerializer.Serialize(new { saved = true, sessionId })
+            }),
+            (_, _, succeeded, category, _) =>
+            {
+                trackedSuccess = succeeded;
+                failure = category;
+            });
+
+        Assert.Equal(confirmed, trackedSuccess);
+        Assert.Equal(confirmed ? null : "InvalidResponse", failure);
+    }
+
     [Fact]
     public void CreateCommandInvocationTelemetry_IdentifiesCliEntryPoint()
     {

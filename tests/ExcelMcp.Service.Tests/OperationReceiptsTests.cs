@@ -156,7 +156,7 @@ public sealed class OperationReceiptsTests
     }
 
     [Fact]
-    public async Task LateSuccessfulSaveRetainsTheFirstConfirmedBlockerAndTheInitialTimeout()
+    public async Task LateSaveReceiptRetainsTheFirstConfirmedBlockerAndTheInitialTimeout()
     {
         using var controller = new ExcelController(launcher: new("unused.exe", []));
         const System.Reflection.BindingFlags hidden = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
@@ -186,6 +186,7 @@ public sealed class OperationReceiptsTests
         var receipt = Lookup(receipts, id, session);
         Assert.Equal("completed", receipt.GetProperty("state").GetString());
         Assert.True(receipt.GetProperty("result").GetProperty("saved").GetBoolean());
+        Assert.Contains("Could not record the timeout", receipt.GetProperty("recordingError").GetString(), StringComparison.Ordinal);
         var evidence = receipt.GetProperty("operationEvidence");
         Assert.Equal("TimeoutException", evidence.GetProperty("initialFailure").GetProperty("exceptionType").GetString());
         var blocker = evidence.GetProperty("firstBlocker");
@@ -408,16 +409,168 @@ public sealed class OperationReceiptsTests
     }
 
     [Theory]
-    [InlineData("session.save", "{\"success\":true}", "unknown")]
-    [InlineData("session.save", "{\"saved\":false}", "unknown")]
-    [InlineData("table.append", "{\"success\":true}", "completed")]
-    public void SuccessfulTransportAloneDoesNotProveWorkbookChanges(string command, string payload, string state)
+    [InlineData(null)]
+    [InlineData("{}")]
+    [InlineData("""{"outcome":"completed","controller":"returning"}""")]
+    [InlineData("null")]
+    public void SaveReceipt_EnvelopeCannotClearAnUnconfirmedWorkerOutcome(string? envelope)
+    {
+        var receipts = new OperationReceipts();
+        var id = Guid.NewGuid();
+        Assert.Equal(OperationReceipts.Admission.Accepted, receipts.TryBegin(id, "session.save", "target", out var operation));
+        receipts.Complete(operation, new ServiceResponse
+        {
+            Success = true,
+            Result = """{"saved":true,"partialState":{"outcome":"unknown","phase":"verifying","save":{"hasUnsavedChanges":null}}}""",
+            PartialState = envelope
+        });
+
+        var receipt = Lookup(receipts, id, "target");
+        Assert.Equal("unknown", receipt.GetProperty("state").GetString());
+        var result = receipt.GetProperty("result");
+        Assert.False(result.GetProperty("success").GetBoolean());
+        var retained = result.GetProperty("partialState");
+        Assert.Equal("unknown", retained.GetProperty("outcome").GetString());
+        Assert.Equal("verifying", retained.GetProperty("phase").GetString());
+        Assert.Equal(JsonValueKind.Null, retained.GetProperty("save").GetProperty("hasUnsavedChanges").ValueKind);
+        if (envelope?.Contains("controller", StringComparison.Ordinal) == true)
+            Assert.Equal("returning", retained.GetProperty("controller").GetString());
+    }
+
+    [Theory]
+    [InlineData(true, "unknown")]
+    [InlineData(false, "failed")]
+    public void SaveReceipt_ControllerEvidencePreservesWorkerExecution(bool returned, string expectedState)
+    {
+        var receipts = new OperationReceipts();
+        var id = Guid.NewGuid();
+        Assert.Equal(OperationReceipts.Admission.Accepted, receipts.TryBegin(id, "session.save", "target", out var operation));
+        var execution = new { complete = true, callbackReturned = returned };
+        var response = new ServiceResponse
+        {
+            Success = false,
+            SessionId = "target",
+            ErrorCategory = "Busy",
+            Result = JsonSerializer.Serialize(new { partialState = new { diagnostics = new { execution } } })
+        };
+        receipts.Complete(operation, response);
+        var recorded = Lookup(receipts, id, "target");
+        Assert.Equal(expectedState, recorded.GetProperty("state").GetString());
+
+        var reply = receipts.IncludeEvidenceInFailure(operation, response).ReadCommandResult("session.save");
+        Assert.False(reply.Success);
+        Assert.Equal(returned, reply.CompletionUnconfirmed);
+        var diagnostics = reply.PartialState!["diagnostics"]!;
+        Assert.Equal("controllerAccepted", diagnostics["operationEvidence"]!["phase"]!.GetValue<string>());
+        Assert.True(diagnostics["execution"]!["complete"]!.GetValue<bool>());
+        Assert.Equal(returned, diagnostics["execution"]!["callbackReturned"]!.GetValue<bool>());
+    }
+
+    [Theory]
+    [InlineData(false, null)]
+    [InlineData(null, """{"controller":"returning"}""")]
+    public void SaveReceipt_KeepsWorkerEvidenceWhenConfirmationIsMissing(bool? saved, string? envelope)
+    {
+        var receipts = new OperationReceipts();
+        var id = Guid.NewGuid();
+        Assert.Equal(OperationReceipts.Admission.Accepted, receipts.TryBegin(id, "session.save", "target", out var operation));
+        var state = new { phase = "verifying", save = new { hasUnsavedChanges = true } };
+        receipts.Complete(operation, new ServiceResponse
+        {
+            Success = true,
+            Result = JsonSerializer.Serialize(new { sessionId = "target", saved, partialState = state }, ServiceProtocol.JsonOptions),
+            PartialState = envelope
+        });
+
+        var receipt = Lookup(receipts, id, "target");
+        Assert.Equal("unknown", receipt.GetProperty("state").GetString());
+        var result = receipt.GetProperty("result");
+        Assert.False(result.GetProperty("success").GetBoolean());
+        var partial = result.GetProperty("partialState");
+        Assert.Equal("unknown", partial.GetProperty("outcome").GetString());
+        var retained = partial.GetProperty("operationPartialState");
+        Assert.Equal("verifying", retained.GetProperty("phase").GetString());
+        Assert.True(retained.GetProperty("save").GetProperty("hasUnsavedChanges").GetBoolean());
+        if (envelope is not null)
+            Assert.Equal("returning", retained.GetProperty("controller").GetString());
+    }
+
+    [Theory]
+    [InlineData("session.save", null, "unknown")]
+    [InlineData("session.save", """{"success":true}""", "unknown")]
+    [InlineData("session.save", """{"saved":false}""", "unknown")]
+    [InlineData("session.save", """{"saved":"true"}""", "unknown")]
+    [InlineData("session.save", """{"saved":false,"saved":true}""", "unknown")]
+    [InlineData("session.save", """{"saved":true,"sessionId":"other"}""", "unknown")]
+    [InlineData("session.save", """{"saved":true,"sessionId":"target"}""", "completed")]
+    [InlineData("session.save", """{"saved":true,"partialState":{"outcome":"unknown"}}""", "unknown")]
+    [InlineData("session.save", """{"saved":true}""", "completed")]
+    [InlineData("table.append", """{"success":true}""", "completed")]
+    [InlineData("vba.invoke", """{"success":true}""", "completed")]
+    public void SaveReceipt_RequiresExplicitSaveConfirmationOnlyForSave(string command, string? payload, string state)
     {
         var receipts = new OperationReceipts();
         var id = Guid.NewGuid();
         Assert.Equal(OperationReceipts.Admission.Accepted, receipts.TryBegin(id, command, "target", out var operation));
         receipts.Complete(operation, new ServiceResponse { Success = true, Result = payload });
-        Assert.Equal(state, Lookup(receipts, id, "target").GetProperty("state").GetString());
+        var receipt = Lookup(receipts, id, "target");
+        Assert.Equal(state, receipt.GetProperty("state").GetString());
+        var result = receipt.GetProperty("result");
+        Assert.Equal(state == "completed", result.GetProperty("success").GetBoolean());
+        if (state == "unknown")
+        {
+            Assert.Equal("InvalidResponse", result.GetProperty("errorCategory").GetString());
+            Assert.Equal("unknown", result.GetProperty("partialState").GetProperty("outcome").GetString());
+        }
+    }
+
+    [Theory]
+    [InlineData(true, "InvalidResponse")]
+    [InlineData(false, "Busy")]
+    public void SaveReceipt_KeepsRequestedSessionWhenTheReplyNamesAnotherWorkbook(bool delivered, string category)
+    {
+        var receipts = new OperationReceipts();
+        var id = Guid.NewGuid();
+        Assert.Equal(OperationReceipts.Admission.Accepted, receipts.TryBegin(id, "session.save", "target", out var operation));
+        receipts.Complete(operation, new ServiceResponse
+        {
+            Success = delivered,
+            SessionId = "other",
+            ErrorCategory = delivered ? null : "Busy",
+            Result = delivered ? """{"saved":true}""" : null
+        });
+        var receipt = Lookup(receipts, id, "target");
+        Assert.Equal("unknown", receipt.GetProperty("state").GetString());
+        var result = receipt.GetProperty("result");
+        Assert.False(result.GetProperty("success").GetBoolean());
+        Assert.Equal("target", result.GetProperty("workbook_session_id").GetString());
+        Assert.Equal(category, result.GetProperty("errorCategory").GetString());
+        Assert.Equal("unknown", result.GetProperty("partialState").GetProperty("outcome").GetString());
+    }
+
+    [Theory]
+    [InlineData(false, "Busy")]
+    [InlineData(true, "Permissions")]
+    public void SaveReceipt_PreservesReportedFailureWithoutSaveConfirmation(bool delivered, string category)
+    {
+        const string message = "The original save was refused.";
+        var receipts = new OperationReceipts();
+        var id = Guid.NewGuid();
+        Assert.Equal(OperationReceipts.Admission.Accepted, receipts.TryBegin(id, "session.save", "target", out var operation));
+        receipts.Complete(operation, new ServiceResponse
+        {
+            Success = delivered,
+            ErrorCategory = delivered ? null : category,
+            ErrorMessage = delivered ? null : message,
+            Result = delivered ? JsonSerializer.Serialize(new { success = false, errorCategory = category, errorMessage = message }) : null
+        });
+
+        var receipt = Lookup(receipts, id, "target");
+        Assert.Equal("failed", receipt.GetProperty("state").GetString());
+        var result = receipt.GetProperty("result");
+        Assert.False(result.GetProperty("success").GetBoolean());
+        Assert.Equal(category, result.GetProperty("errorCategory").GetString());
+        Assert.Equal(message, result.GetProperty("errorMessage").GetString());
     }
 
     [Theory]

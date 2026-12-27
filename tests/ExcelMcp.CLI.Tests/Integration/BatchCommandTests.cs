@@ -151,6 +151,8 @@ public sealed class BatchCommandTests : IDisposable
     [InlineData("session.create", """{"success":true,"sessionId":42}""", false, null)]
     [InlineData("session.attach", """{"success":true,"sessionId":" "}""", true, null)]
     [InlineData("session.open", """{"success":true,"sessionId":"already-open"}""", false, "new-session")]
+    [InlineData("session.create", """{"sessionId":"opened","workbook_session_id":"other"}""", false, null)]
+    [InlineData("session.open", """{"sessionId":"opened","partialState":{"outcome":"unknown"}}""", false, null)]
     public async Task MalformedStartupReply_PreservesEarlierResultsAndStopsBatch(
         string command, string reply, bool explicitDefault, string? conflictingEnvelopeSessionId)
     {

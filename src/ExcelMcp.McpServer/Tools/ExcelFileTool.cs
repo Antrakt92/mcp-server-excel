@@ -275,7 +275,7 @@ public static partial class ExcelFileTool
             };
 
             var command = ServiceRegistry.GetMcpCommand(toolName, action.ToActionString());
-            var outcome = ExcelToolsBase.ReadServiceResponse(response, command);
+            var outcome = response.ReadCommandResult(command, requestSessionId: workbook_session_id);
             return ConvertSessionResult(outcome, action.ToActionString(), file_path).ToJsonString(ExcelToolsBase.JsonOptions);
         }, cancellationToken);
 

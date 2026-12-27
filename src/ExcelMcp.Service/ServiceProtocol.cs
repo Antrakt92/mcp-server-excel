@@ -89,38 +89,88 @@ public sealed class ServiceResponse
     /// <summary>JSON-serialized result data.</summary>
     public string? Result { get; init; }
 
-    private ResultJson ReadPayload(string command, JsonDocumentOptions options)
+    private const string UnconfirmedSave = "Excel did not confirm the save. Inspect the workbook before continuing.";
+    private const string InvalidStartup = "Workbook startup returned no valid session ID. Inspect session status before continuing.";
+
+    private static bool StartsSession(string command) => command is "session.open" or "session.create" or "session.attach";
+
+    private ResultJson ReadPayload(string command, JsonDocumentOptions options, string? requestSessionId = null)
     {
         var partialState = PartialState;
         // A successful service shutdown can carry a legacy plain-text warning.
         if (Success && command == "service.shutdown" && partialState is not null)
             partialState = JsonSerializer.Serialize(new { shutdownWarning = partialState }, ServiceProtocol.JsonOptions);
 
-        return ResultJson.Read(Result, command, options, Success, ErrorMessage, ErrorCategory,
+        if (StartsSession(command) || command == "session.save")
+            options.AllowDuplicateProperties = false;
+        var result = ResultJson.Read(Result, command, options, Success, ErrorMessage, ErrorCategory,
             SessionId, ExceptionType, HResult, InnerError, partialState, ServiceRegistry.GetResultContract(command));
+
+        if (StartsSession(command) && result.Success)
+        {
+            // Startup selects a new workbook, independently of any previous session.
+            if (result.Data is not JsonObject startup || !startup.ContainsKey("sessionId") ||
+                !MatchesSession(startup, requestSessionId: null))
+                throw new JsonException(InvalidStartup);
+            if (result.CompletionUnconfirmed)
+                return Unconfirmed("Workbook startup was not confirmed. Inspect session status before continuing.",
+                    startup["sessionId"]!.GetValue<string>());
+        }
+        else if (command == "session.save")
+        {
+            // Error normalization prefers the envelope ID over an ID in the payload.
+            // A refusal from a different workbook does not settle this save.
+            var data = !result.Success && Result is not null
+                ? JsonNode.Parse(Result, documentOptions: options) as JsonObject
+                : result.Data as JsonObject;
+            if (!MatchesSession(data, requestSessionId))
+                throw new JsonException(UnconfirmedSave);
+            if (result.Success && result.CompletionUnconfirmed)
+                return Unconfirmed(UnconfirmedSave, requestSessionId ?? SessionId);
+            if (result.Success && (data?["saved"] is not JsonValue field || !field.TryGetValue<bool>(out var saved) || !saved))
+                return ReadMalformedResult(command, requestSessionId, new JsonException(UnconfirmedSave),
+                    UnconfirmedSave, readOnly: false, result.PartialState);
+        }
+        return result;
+
+        // A contradictory success with a verified identity still carries useful worker diagnostics.
+        ResultJson Unconfirmed(string message, string? sessionId) =>
+            ResultJson.Read(null, command, options, delivered: false, category: "InvalidResponse",
+                message: message, sessionId: sessionId, partialState: result.PartialState?.ToJsonString());
     }
 
-    internal ResultJson ReadCommandResult(string command, JsonDocumentOptions documentOptions = default)
+    private bool MatchesSession(JsonObject? data, string? requestSessionId)
+    {
+        if (SessionId is not null && requestSessionId is not null && SessionId != requestSessionId)
+            return false;
+        var expected = requestSessionId ?? SessionId;
+        return data is null || Matches("sessionId") && Matches("workbook_session_id");
+
+        bool Matches(string property)
+        {
+            if (!data.TryGetPropertyValue(property, out var id))
+                return true;
+            if (id is not JsonValue value || !value.TryGetValue<string>(out var target) || string.IsNullOrWhiteSpace(target))
+                return false;
+            expected ??= target;
+            return target == expected;
+        }
+    }
+
+    internal ResultJson ReadCommandResult(string command, JsonDocumentOptions documentOptions = default, string? requestSessionId = null)
     {
         if (command == "service.status")
             return ReadServiceStatus(out _);
-        if (command is not ("session.open" or "session.create" or "session.attach"))
-            return ReadPayload(command, documentOptions);
-
-        const string message = "Workbook startup returned no valid session ID. Inspect session status before continuing.";
         try
         {
-            var result = ReadPayload(command, ServiceProtocol.BatchResponseDocumentOptions);
-            if (!result.Success || (result.Data is JsonObject data && data["sessionId"] is JsonValue value &&
-                value.TryGetValue<string>(out var sessionId) && !string.IsNullOrWhiteSpace(sessionId) &&
-                (SessionId is null || SessionId == sessionId)))
-                return result;
+            return ReadPayload(command, documentOptions, requestSessionId);
         }
-        catch (JsonException ex)
+        catch (JsonException ex) when (command == "session.save" || StartsSession(command))
         {
-            return ReadMalformedResult(command, requestSessionId: null, ex, message, readOnly: false);
+            var saving = command == "session.save";
+            return ReadMalformedResult(command, saving ? requestSessionId : null, ex,
+                saving ? UnconfirmedSave : InvalidStartup, readOnly: false);
         }
-        return ReadMalformedResult(command, requestSessionId: null, new JsonException(message), message, readOnly: false);
     }
 
     internal ResultJson ReadServiceStatus(out ServiceStatus? status)
@@ -155,10 +205,11 @@ public sealed class ServiceResponse
     [System.Diagnostics.CodeAnalysis.SuppressMessage("ErrorHandling", "EXL002",
         Justification = "The fallback preserves the original service error or reports an invalid reply explicitly. Only malformed optional state is omitted.")]
     internal ResultJson ReadMalformedResult(
-        string command, string? requestSessionId, Exception parseError, string invalidResponseMessage, bool readOnly)
+        string command, string? requestSessionId, Exception parseError, string invalidResponseMessage, bool readOnly,
+        JsonNode? verifiedState = null)
     {
         JsonElement? retainedState = null;
-        if (PartialState is { } state)
+        if ((verifiedState?.ToJsonString() ?? PartialState) is { } state)
         {
             try
             {
@@ -183,7 +234,8 @@ public sealed class ServiceResponse
         return ResultJson.Read(null, command, delivered: false,
             message: (!Success ? ErrorMessage : null) ?? invalidResponseMessage,
             category: (!Success ? ErrorCategory : null) ?? "InvalidResponse",
-            sessionId: SessionId ?? requestSessionId, exceptionType: ExceptionType ?? parseError.GetType().Name,
+            sessionId: command == "session.save" ? requestSessionId ?? SessionId : SessionId ?? requestSessionId,
+            exceptionType: ExceptionType ?? parseError.GetType().Name,
             hresult: HResult, innerError: InnerError, partialState: partialState);
     }
 
@@ -193,9 +245,7 @@ public sealed class ServiceResponse
         string? result = Result;
         try
         {
-            completionUnconfirmed = ResultJson.Read(Result, request.Command, delivered: Success,
-                category: ErrorCategory, partialState: PartialState,
-                contract: ServiceRegistry.GetResultContract(request.Command)).CompletionUnconfirmed;
+            completionUnconfirmed = ReadPayload(request.Command, default, request.SessionId).CompletionUnconfirmed;
         }
         catch (JsonException)
         {

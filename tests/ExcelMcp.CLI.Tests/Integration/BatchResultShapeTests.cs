@@ -406,6 +406,87 @@ public sealed class BatchResultShapeTests
         }
     }
 
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData("""{"success":true}""", false)]
+    [InlineData("""{"saved":false}""", false)]
+    [InlineData("""{"saved":"true"}""", false)]
+    [InlineData("""{"saved":true,"sessionId":"other"}""", false)]
+    [InlineData("""{"saved":true,"workbook_session_id":"other"}""", false)]
+    [InlineData("""{"success":false,"sessionId":"other","errorCategory":"Busy"}""", false)]
+    [InlineData("""{"saved":false,"saved":true}""", false)]
+    [InlineData("""{"saved":true}""", true)]
+    public async Task Batch_SaveReceipt_RequiresConfirmationBeforeDiscardingTheWorkbook(string? payload, bool confirmed)
+    {
+        var requests = new List<ServiceRequest>();
+        var result = await InProcessCliHelper.RunAsync(["batch", "--session", "target"],
+            request =>
+            {
+                requests.Add(request);
+                return new ServiceResponse
+                {
+                    Success = true,
+                    SessionId = request.SessionId,
+                    Result = request.Command == "session.save" ? payload : """{"success":true}"""
+                };
+            },
+            """
+            {"command":"session.save"}
+            {"command":"session.close","args":{"save":false}}
+            """);
+
+        Assert.Equal(confirmed ? 0 : 1, result.ExitCode);
+        Assert.Equal(confirmed ? 2 : 1, requests.Count);
+        Assert.Equal("session.save", requests[0].Command);
+        Assert.Equal("target", requests[0].SessionId);
+        Assert.Null(requests[0].Args);
+        var lines = result.Stdout.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries);
+        Assert.Equal(requests.Count, lines.Length);
+        using var first = JsonDocument.Parse(lines[0]);
+        var item = first.RootElement;
+        Assert.Equal(0, item.GetProperty("index").GetInt32());
+        Assert.Equal("session.save", item.GetProperty("command").GetString());
+        Assert.Equal(confirmed, item.GetProperty("success").GetBoolean());
+        if (!confirmed)
+        {
+            Assert.Equal("InvalidResponse", item.GetProperty("error").GetProperty("category").GetString());
+            Assert.Equal("unknown", item.GetProperty("partialState").GetProperty("outcome").GetString());
+            return;
+        }
+
+        Assert.True(item.GetProperty("data").GetProperty("saved").GetBoolean());
+        Assert.Equal("session.close", requests[1].Command);
+        Assert.Equal("target", requests[1].SessionId);
+        using var closeArgs = JsonDocument.Parse(requests[1].Args!);
+        Assert.False(closeArgs.RootElement.GetProperty("save").GetBoolean());
+        using var close = JsonDocument.Parse(lines[1]);
+        Assert.Equal("session.close", close.RootElement.GetProperty("command").GetString());
+        Assert.True(close.RootElement.GetProperty("success").GetBoolean());
+    }
+
+    [Theory]
+    [InlineData(true, "InvalidResponse")]
+    [InlineData(false, "Busy")]
+    public async Task SaveReceipt_RejectsRepliesForAnUnrelatedSession(bool delivered, string category)
+    {
+        var result = await InProcessCliHelper.RunAsync(["session", "save", "--session", "target"],
+            request => new ServiceResponse
+            {
+                Success = delivered,
+                SessionId = "other",
+                ErrorCategory = delivered ? null : "Busy",
+                Result = delivered ? """{"saved":true}""" : null
+            });
+
+        Assert.Equal(1, result.ExitCode);
+        using var output = JsonDocument.Parse(result.Stdout);
+        var item = output.RootElement;
+        Assert.False(item.GetProperty("success").GetBoolean());
+        Assert.Equal("target", item.GetProperty("error").GetProperty("sessionId").GetString());
+        Assert.Equal(category, item.GetProperty("error").GetProperty("category").GetString());
+        Assert.Equal("unknown", item.GetProperty("partialState").GetProperty("outcome").GetString());
+    }
+
     [Fact]
     public async Task Batch_InvalidTypePreservesOriginalCauseWithoutDispatch()
     {

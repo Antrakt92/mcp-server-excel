@@ -13,6 +13,34 @@ namespace Sbroenne.ExcelMcp.Core.Tests.Unit;
 [Trait("RequiresExcel", "false")]
 public sealed class ResultJsonTests
 {
+    [Fact]
+    public void SaveReceipt_DoesNotCombineCallbackFlagsFromDifferentExecutions()
+    {
+        var result = ResultJson.Read(
+            """{"partialState":{"diagnostics":{"execution":{"callbackReturned":true}}}}""",
+            "session.save", delivered: false, category: "Busy",
+            partialState: """{"diagnostics":{"execution":{"complete":true}}}""");
+
+        Assert.False(result.CompletionUnconfirmed);
+    }
+
+    [Theory]
+    [InlineData("unknown", "completed")]
+    [InlineData("completed", "unknown")]
+    public void SaveReceipt_PreservesUncertaintyFromEitherLayer(string worker, string controller)
+    {
+        var result = ResultJson.Read(
+            JsonSerializer.Serialize(new { saved = true, partialState = new { outcome = worker } }),
+            "session.save",
+            partialState: JsonSerializer.Serialize(new { outcome = controller, phase = "closing" }));
+
+        Assert.True(result.CompletionUnconfirmed);
+        Assert.Equal("unknown", result.PartialState!["outcome"]!.GetValue<string>());
+        Assert.Equal("closing", result.PartialState["phase"]!.GetValue<string>());
+        Assert.True(result.Data!["saved"]!.GetValue<bool>());
+        Assert.Null(result.Data["partialState"]);
+    }
+
     [Theory]
     [InlineData("{\"values\":[\"α\",null,1.25],\"warnings\":[{\"code\":\"info\"}]}", true)]
     [InlineData("{\"values\":[0,false],\"partialState\":{\"outcome\":\"unknown\"}}", false)]
