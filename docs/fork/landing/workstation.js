@@ -1,4 +1,4 @@
-import { createNightScene } from "./night-scene.js";
+import { createNightScene, snapshots } from "./night-scene.js";
 
 // Watch the illustration itself. The first lines of a tall panel can appear
 // long before the formula arrow or the sales rows are visible.
@@ -47,6 +47,7 @@ function start() {
   const paint = createNightScene(story, skyLight);
   const preference = matchMedia("(prefers-reduced-motion: reduce)");
   let playing = true;
+  let inspecting = false;
   let visible = false;
   let frame = null;
   let last = null;
@@ -82,10 +83,10 @@ function start() {
     control.classList.toggle("paused", !playing);
     control.title = playing ? "Pause animations" : "Play animations";
     control.setAttribute("aria-label", control.title);
-    // A user pause holds the current frame. Reduced motion shows the
-    // finished dashboard, even when enabled partway through the edit.
+    // Reduced motion defaults to the finished dashboard. A sheet chosen
+    // explicitly stays selected through changes to the system preference.
     ribbon.hidden = !ready || !skyLight;
-    if (!ready) paint(null);
+    paint(ready || inspecting ? clock : null);
     document.documentElement.classList.toggle("motion-on", animate());
     syncFrame();
   }
@@ -99,7 +100,18 @@ function start() {
   } else {
     visible = true;
   }
+  const choices = story.querySelector(".sheet-choices");
+  choices.hidden = false;
+  for (const button of choices.querySelectorAll("[data-view]")) {
+    button.addEventListener("click", () => {
+      inspecting = true;
+      playing = false;
+      clock = snapshots[button.dataset.view];
+      syncMotion();
+    });
+  }
   control.addEventListener("click", () => {
+    inspecting = false;
     playing = !playing;
     syncMotion();
   });

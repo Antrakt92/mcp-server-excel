@@ -44,3 +44,11 @@
   .directory-body nav { display: flex; flex-wrap: wrap; gap: .35rem; }
   .directory-body nav a { border: 1px solid var(--line); border-radius: .45rem; padding-inline: .62rem; font-size: .9rem; }
 }
+@media (max-width: 32rem) {
+  .finder { padding: .85rem; }
+  .directory-body nav { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: stretch; }
+  .directory-body nav a { justify-content: center; padding: .45rem .28rem; text-align: center; }
+  .examples { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .examples button { font-size: .87rem; padding: .35rem; justify-content: center; }
+  .directory-intro .watch-intro { margin-block: .6rem; font-size: 1rem; }
+}

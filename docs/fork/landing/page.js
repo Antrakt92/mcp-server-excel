@@ -116,60 +116,92 @@ if (captions && track) {
   });
 }
 
-const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
-
-if (demo && !reducedMotion.matches && !navigator.connection?.saveData && "IntersectionObserver" in window) {
-  const startFraction = 0.85;
-  const pauseFraction = 0.25;
+// A recording of the desktop is hard to read on small screens. Lead with
+// the result there and keep playback an explicit choice after any resize.
+function setupRecording(video, summary) {
+  const desktop = matchMedia("(min-width: 62rem) and (min-height: 36rem) and (hover: hover) and (pointer: fine)");
+  const reduced = matchMedia("(prefers-reduced-motion: reduce)");
+  const connection = navigator.connection;
+  let observer;
   let autoStarted = false;
+  let watching = true;
 
-  function stopObserving() {
-    observer.disconnect();
-    reducedMotion.removeEventListener?.("change", handleMotionChange);
+  function stopWatching() {
+    watching = false;
+    observer?.disconnect();
+    desktop.removeEventListener?.("change", adapt);
+    reduced.removeEventListener?.("change", adapt);
+    connection?.removeEventListener?.("change", adapt);
+    video.removeEventListener("play", onPlay);
   }
 
-  function finishAutoplay() {
-    delete demo.dataset.playbackMode;
-    demo.removeEventListener("pause", finishAutoplay);
-    demo.removeEventListener("ended", finishAutoplay);
-    stopObserving();
+  function onPlay() {
+    if (!autoStarted) stopWatching();
   }
 
-  function handleMotionChange() {
-    if (reducedMotion.matches) {
-      if (autoStarted) {
-        demo.pause();
-      }
-      stopObserving();
-    }
+  function finish() {
+    stopWatching();
+    delete video.dataset.playbackMode;
+    video.removeEventListener("pause", finish);
+    video.removeEventListener("ended", finish);
   }
 
-  const observer = new IntersectionObserver((entries) => {
-    const entry = entries[entries.length - 1];
+  function canAutoplay() {
+    return desktop.matches && !reduced.matches && !connection?.saveData;
+  }
+
+  function adapt() {
+    if (!watching || canAutoplay()) return;
+    observer?.disconnect();
     if (autoStarted) {
-      if (entry.intersectionRatio < pauseFraction) {
-        demo.pause();
-        stopObserving();
-      }
+      video.pause();
+      finish();
+    } else if (video.paused && video.currentTime === 0 && !desktop.matches && summary) {
+      stopWatching();
+      const play = summary.querySelector("button");
+      const transferFocus = document.activeElement === video || document.activeElement === captions;
+      summary.hidden = false;
+      video.hidden = true;
+      if (captions) captions.hidden = true;
+      if (transferFocus) play.focus();
+      play.addEventListener("click", () => {
+        summary.hidden = true;
+        video.hidden = false;
+        if (captions && track) captions.hidden = false;
+        video.focus({ preventScroll: true });
+        // The trigger sits below the diff. Reveal only the missing part of the player.
+        video.scrollIntoView({ block: "nearest", inline: "nearest" });
+        // Keep native controls available even when playback is blocked.
+        video.play()?.catch(() => {});
+      }, { once: true });
+    }
+  }
+
+  video.addEventListener("play", onPlay);
+  desktop.addEventListener?.("change", adapt);
+  if (!canAutoplay()) {
+    adapt();
+    return;
+  }
+  if (!("IntersectionObserver" in window)) return;
+  observer = new IntersectionObserver(entries => {
+    if (!watching) return;
+    const { intersectionRatio } = entries[entries.length - 1];
+    if (autoStarted) {
+      if (intersectionRatio < .25) video.pause();
       return;
     }
-    if (entry.intersectionRatio < startFraction) {
-      return;
-    }
-    if (reducedMotion.matches || !demo.paused || demo.currentTime !== 0) {
-      stopObserving();
-      return;
-    }
+    if (!canAutoplay() || intersectionRatio < .85 || !video.paused || video.currentTime !== 0) return;
     autoStarted = true;
-    demo.muted = true;
-    demo.dataset.playbackMode = "autoplay";
-    demo.addEventListener("pause", finishAutoplay);
-    demo.addEventListener("ended", finishAutoplay);
-    demo.play()?.catch(() => {
-      finishAutoplay();
-      // The native controls remain available if the browser blocks autoplay.
-    });
-  }, { threshold: [pauseFraction, startFraction] });
-  reducedMotion.addEventListener?.("change", handleMotionChange);
-  observer.observe(demo);
+    video.muted = true;
+    video.dataset.playbackMode = "autoplay";
+    video.addEventListener("pause", finish);
+    video.addEventListener("ended", finish);
+    video.play()?.catch(finish);
+  }, { threshold: [.25, .85] });
+  reduced.addEventListener?.("change", adapt);
+  connection?.addEventListener?.("change", adapt);
+  observer.observe(video);
 }
+
+if (demo) setupRecording(demo, document.querySelector(".audit-result"));
