@@ -38,6 +38,7 @@ a:hover { text-decoration-thickness: .14em; }
   left: calc(1rem + env(safe-area-inset-left, 0px));
 }
 .skip:not(:focus) { clip-path: inset(50%); }
+main#content:target { scroll-margin-top: 1rem; }
 .header, .footer { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
 .site-header {
   position: relative;

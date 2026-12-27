@@ -42,19 +42,23 @@ if (siteHeader && "ResizeObserver" in window) {
 }
 
 if (siteHeader) {
-  // Some engines treat focus behind a sticky header as already visible.
+  // Browsers can stop scrolling as soon as any part of the focused control is visible.
   document.addEventListener("focusin", ({ target }) => {
-    if (siteHeader.contains(target) || target.matches(".skip")) {
+    // WebKit can focus the main landmark on pointerdown. Scrolling it would move the link before pointerup.
+    if (target === document.getElementById("content") || siteHeader.contains(target) || target.matches(".skip")) {
       return;
     }
     requestAnimationFrame(() => {
-      if (document.activeElement !== target || getComputedStyle(siteHeader).position !== "sticky") {
+      if (document.activeElement !== target || !target.matches(":focus-visible")) {
         return;
       }
-      const top = target.getBoundingClientRect().top;
-      const clearance = siteHeader.getBoundingClientRect().bottom + 8;
-      if (top < clearance) {
-        window.scrollBy(0, top - clearance);
+      const { top, bottom } = target.getBoundingClientRect();
+      const pinned = getComputedStyle(siteHeader).position === "sticky";
+      const clearance = (pinned ? siteHeader.getBoundingClientRect().bottom : 0) + 8;
+      const overflow = bottom - (window.innerHeight - 8);
+      if (top < clearance || overflow > 0) {
+        // Keep the label visible even when the control is taller than the viewport.
+        window.scrollBy(0, top < clearance ? top - clearance : Math.min(overflow, top - clearance));
       }
     });
   });
