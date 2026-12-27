@@ -5,7 +5,6 @@ using Excel = Microsoft.Office.Interop.Excel;
 using Sbroenne.ExcelMcp.Core.Models;
 using Sbroenne.ExcelMcp.Core.Utilities;
 
-
 namespace Sbroenne.ExcelMcp.Core.Commands.Range;
 
 /// <summary>
@@ -14,6 +13,11 @@ namespace Sbroenne.ExcelMcp.Core.Commands.Range;
 /// </summary>
 public partial class RangeCommands
 {
+    private const string SheetToken = @"(?:'(?:[^']|'')+'|(?:\[[^\]]+\])?[\p{L}\p{Nd}_.$\\]+)";
+    private static readonly Regex FormulaQualifier = new(
+        $@"(?:(?<first>{SheetToken}):)?(?<last>{SheetToken})$",
+        RegexOptions.CultureInvariant | RegexOptions.RightToLeft);
+
     /// <inheritdoc />
     public RangeFormulaValidationResult ValidateFormulas(IExcelBatch batch, string sheetName, string rangeAddress, List<List<object?>>? formulas = null, string? formulasFile = null)
     {
@@ -28,7 +32,6 @@ public partial class RangeCommands
         var result = new RangeFormulaValidationResult
         {
             FilePath = batch.WorkbookPath,
-            SheetName = sheetName,
             RangeAddress = rangeAddress,
             Formulas = resolvedFormulas,
             FormulaCount = resolvedFormulas.Sum(row => row.Count),
@@ -67,7 +70,10 @@ public partial class RangeCommands
                     ?? throw new ArgumentException(targetError ?? RangeHelpers.GetResolveError(sheetName, rangeAddress), nameof(rangeAddress));
                 // Same rectangle/payload geometry as set-formulas, without inspecting or changing content.
                 ValidateContentWriteDimensions(target, resolvedFormulas, nameof(formulas), "Formula");
-                (startRow, startCol) = ParseCellAddress(target.Address.Split(':')[0]);
+                // Whole rows and columns have no A1 cell in their displayed address.
+                startRow = target.Row;
+                startCol = target.Column;
+                result.SheetName = GetResolvedSheetName(target);
             }
             finally { ComUtilities.Release(ref target); }
 
@@ -78,9 +84,6 @@ public partial class RangeCommands
                 foreach (var formula in formulaRow)
                 {
                     ct.ThrowIfCancellationRequested();
-                    // Generate cell address for error reporting
-                    string cellAddress = GetCellAddress(currentRow, currentCol);
-
                     // Empty cells and constants (text, numbers, booleans) are valid; only '=' formulas need checks
                     if (string.IsNullOrWhiteSpace(formula) || !formula.StartsWith('='))
                     {
@@ -89,7 +92,7 @@ public partial class RangeCommands
                         continue;
                     }
 
-                    // Validate formula
+                    string cellAddress = $"{GetColumnLetter(currentCol)}{currentRow}";
                     var validationErrors = ValidateSingleFormula(formula, cellAddress, currentRow, currentCol, sheetNames);
                     if (validationErrors.Count == 0)
                     {
@@ -174,38 +177,36 @@ public partial class RangeCommands
             if (character == '!') bangs.Add(index);
         }
         if (parentheses > 0) Error($"Missing {parentheses} closing parenthesis(es).");
+        if (sheetNames is null) return errors;
         foreach (int bang in bangs)
         {
+            // The slash splits this error literal into tokens, leaving a misleading "0!" suffix.
+            if (formula.AsSpan(0, bang).EndsWith("#DIV/0", StringComparison.OrdinalIgnoreCase)) continue;
             // Workbook-qualified UDF calls do not establish a local worksheet reference.
             if (Regex.IsMatch(formula[(bang + 1)..], @"^[\p{L}_][\p{L}\p{Nd}_.]*\s*\(", RegexOptions.CultureInvariant)) continue;
-            var match = Regex.Match(formula[..bang], @"('(?:[^']|'')+'|(?:\[[^\]]+\])?[\p{L}\p{Nd}_.$\\:]+)$", RegexOptions.CultureInvariant);
+            var match = FormulaQualifier.Match(formula, 0, bang);
             if (!match.Success || match.Index > 0 && formula[match.Index - 1] == '#') continue;
-            string qualifier = match.Value;
-            if (qualifier.StartsWith('\'')) qualifier = qualifier[1..^1].Replace("''", "'", StringComparison.Ordinal);
+
+            // In B6:Sheet!B8 the left token is a cell. In First:Last!B8 or 'B6:Last'!B8
+            // both endpoints are sheet names. Keep the quotes until after this distinction.
+            var first = match.Groups["first"];
+            bool startsWithRange = first.Success && (match.Index > 0 && formula[match.Index - 1] == '!' ||
+                RangeHelpers.TryParseCellReference(first.Value, out _, out _));
+            string qualifier = startsWithRange ? match.Groups["last"].Value : match.Value;
             // External references cannot be resolved without opening files, and are left unverified.
-            if (qualifier.Contains('[') || qualifier.Contains(']') || sheetNames is null) continue;
-            if (!sheetNames.Contains(qualifier) && Regex.IsMatch(qualifier, @"\.(?:xlsx?|xlsm|xlsb|xlam|xla|xll)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)) continue;
-            foreach (string name in qualifier.Split(':'))
-                if (!sheetNames.Contains(name)) Error($"Worksheet '{name}' does not exist in the selected workbook.", "invalid-reference");
+            if (qualifier.Contains('[') || qualifier.Contains(']') ||
+                qualifier.Contains('\\') || qualifier.Contains('/')) continue;
+            foreach (string token in qualifier.Split(':'))
+            {
+                string name = token.Trim('\'').Replace("''", "'", StringComparison.Ordinal);
+                if (sheetNames.Contains(name)) continue;
+                // A book-like suffix is ambiguous on a standalone name, never on a local 3D endpoint.
+                if (!qualifier.Contains(':') && Regex.IsMatch(name, @"\.(?:xlsx?|xlsm|xlsb|xlam|xla|xll)$",
+                        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)) continue;
+                Error($"Worksheet '{name}' does not exist in the selected workbook.", "invalid-reference");
+            }
         }
         return errors;
-    }
-
-    /// <summary>
-    /// Converts row,col (1-based) to Excel cell address (e.g., "A1", "B5")
-    /// </summary>
-    private static string GetCellAddress(int row, int col)
-    {
-        // Convert column number to letter(s)
-        string colLetter = "";
-        int temp = col;
-        while (temp > 0)
-        {
-            temp--;
-            colLetter = (char)('A' + (temp % 26)) + colLetter;
-            temp /= 26;
-        }
-        return colLetter + row;
     }
 
     /// <summary>

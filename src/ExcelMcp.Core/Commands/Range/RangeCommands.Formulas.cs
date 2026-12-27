@@ -39,11 +39,11 @@ public partial class RangeCommands
                 var values = new RangeValueResult
                 {
                     FilePath = result.FilePath,
-                    SheetName = result.SheetName,
                     Values = result.Values,
                     CellErrors = result.CellErrors
                 };
                 ReadValueGrid(ctx, range, values, ct, result.Formulas, referenceStyle);
+                result.SheetName = values.SheetName;
                 result.RangeAddress = values.RangeAddress;
                 result.RowCount = values.RowCount;
                 result.ColumnCount = values.ColumnCount;
@@ -162,6 +162,7 @@ public partial class RangeCommands
                 ValidateMergedCellsForWrite(range, rangeAddress, ct);
                 ValidateContentWriteDimensions(range, resolvedFormulas, nameof(formulas), "Formula");
                 EnsureDestinationWritable(ctx, range, overwritePolicy, ct);
+                ValidateTypedDestinations(range, arrayFormulas, ct);
                 ct.ThrowIfCancellationRequested();
 
                 // Calculation suppressed here (not in ExcelWriteGuard) because Data Model ops need it enabled

@@ -149,7 +149,36 @@ public static class ParameterTransforms
             position++;
     }
 
-    // === Options Object Construction ===
+    // === Local text files ===
+
+    private static string ReadInputFile(string path, string parameterName)
+    {
+        // StreamReader's automatic BOM detection can silently switch back to
+        // replacement fallback. Select a strict decoder on the same open file.
+        using var file = File.OpenRead(path);
+        Span<byte> prefix = stackalloc byte[4];
+        int length = file.ReadAtLeast(prefix, prefix.Length, throwOnEndOfStream: false);
+        file.Position = 0;
+        Encoding encoding = prefix[..length] switch
+        {
+            [0xff, 0xfe, 0, 0] => new UTF32Encoding(false, true, true),
+            [0, 0, 0xfe, 0xff] => new UTF32Encoding(true, true, true),
+            [0xff, 0xfe, ..] => new UnicodeEncoding(false, true, true),
+            [0xfe, 0xff, ..] => new UnicodeEncoding(true, true, true),
+            _ => new UTF8Encoding(true, true)
+        };
+        using var reader = new StreamReader(file, encoding, detectEncodingFromByteOrderMarks: false, leaveOpen: true);
+        try
+        {
+            return reader.ReadToEnd();
+        }
+        catch (DecoderFallbackException)
+        {
+            // The decoder exception includes bytes from the supplied data or source code.
+            throw new ArgumentException("Invalid file encoding. Use UTF-8 or BOM-marked UTF-16 or UTF-32.",
+                parameterName + "File");
+        }
+    }
 
     /// <summary>
     /// Resolves values from either a nonempty inline 2D array or a file path.
@@ -177,7 +206,7 @@ public static class ParameterTransforms
         if (!File.Exists(valuesFile))
             throw new FileNotFoundException($"Values file not found: {valuesFile}", valuesFile);
 
-        var content = File.ReadAllText(valuesFile);
+        var content = ReadInputFile(valuesFile, parameterName);
 
         if (valuesFile.EndsWith(".json", StringComparison.OrdinalIgnoreCase))
         {
@@ -225,7 +254,7 @@ public static class ParameterTransforms
         if (!File.Exists(formulasFile))
             throw new FileNotFoundException($"Formulas file not found: {formulasFile}", formulasFile);
 
-        var content = File.ReadAllText(formulasFile);
+        var content = ReadInputFile(formulasFile, parameterName);
         try
         {
             var parsed = JsonSerializer.Deserialize<List<List<string>>>(content, s_jsonOptions);
@@ -269,7 +298,7 @@ public static class ParameterTransforms
         if (!File.Exists(formulasFile))
             throw new FileNotFoundException($"Formulas file not found: {formulasFile}", formulasFile);
 
-        var content = File.ReadAllText(formulasFile);
+        var content = ReadInputFile(formulasFile, parameterName);
         List<List<object?>>? parsed;
         try
         {
@@ -376,7 +405,7 @@ public static class ParameterTransforms
                     $"File for '{parameterName}' was not found: {filePath}",
                     filePath);
             }
-            return File.ReadAllText(filePath);
+            return ReadInputFile(filePath, parameterName);
         }
         return directValue;
     }

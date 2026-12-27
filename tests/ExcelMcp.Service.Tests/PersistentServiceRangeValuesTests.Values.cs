@@ -11,6 +11,36 @@ namespace Sbroenne.ExcelMcp.Service.Tests;
 /// </summary>
 public sealed partial class PersistentServiceRangeValuesTests
 {
+    [Theory]
+    [InlineData("set-values", "=1+1")]
+    [InlineData("set-formulas", "=1+1")]
+    [InlineData("set-values", "2024-02-29")]
+    [InlineData("set-formulas", "2024-02-29")]
+    public async Task TextDestination_RejectsTypedInputBeforeAnyWrite(string action, string input)
+    {
+        var batch = _fixture.BatchToken;
+        var sheetName = _fixture.CreateTestSheet(batch);
+        RequireSuccess(_commands.SetNumberFormat(batch, sheetName, "D4", "@"));
+        List<List<object?>> data = [["first", 2], ["=2+2", input]];
+        var request = new Dictionary<string, object>
+        {
+            ["sheetName"] = sheetName,
+            ["rangeAddress"] = "C3:D4",
+            [action == "set-values" ? "values" : "formulas"] = data
+        };
+        var failure = await _fixture.SendForFailureAsync($"range.{action}", request);
+        Assert.Equal("InvalidInput", failure.ErrorCategory);
+        Assert.Contains("Text format", failure.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+        var unchanged = RequireSuccess(_commands.GetValues(batch, sheetName, "C3:D4"));
+        Assert.All(unchanged.Values.SelectMany(row => row), Assert.Null);
+
+        RequireSuccess(_commands.SetValues(batch, sheetName, "C3:D4", [["first", 2], ["=2+2", "id"]]));
+        var written = RequireSuccess(_commands.GetFormulas(batch, sheetName, "C4:D4"));
+        Assert.Equal("=2+2", written.Formulas[0][0]);
+        RangeReadAssertions.Number(4, written.Values[0][0]);
+        Assert.Equal("id", written.Values[0][1]);
+    }
+
     // === VALUE OPERATIONS TESTS ===
 
     [Theory]

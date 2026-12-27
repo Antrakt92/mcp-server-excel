@@ -130,6 +130,8 @@ public interface ITableCommands
 
     /// <summary>
     /// Retrieves data rows from a table, optionally limited to currently visible rows. Large results are bounded. Use table read for the worksheet and range, then range get-values-page to read large tables in parts.
+    /// Excel errors retain their names in data. Only native errors appear in cellErrors, with their code, name, worksheet and absolute address.
+    /// dataRow and dataColumn are one-based positions in the returned data after filtering.
     /// </summary>
     /// <param name="batch">Excel batch session</param>
     /// <param name="tableName">Name of the table to read data from</param>

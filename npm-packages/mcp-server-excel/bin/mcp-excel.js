@@ -4,7 +4,7 @@ import { createLauncher } from '../lib/launcher.js';
 
 const { main } = createLauncher({
   packageName: '@sbroenne/mcp-server-excel',
-  commandName: 'excel-mcp'
+  commandName: 'mcp-excel'
 });
 
 const exitCode = main();

@@ -1,3 +1,4 @@
+using System.Globalization;
 using Sbroenne.ExcelMcp.ComInterop;
 using Sbroenne.ExcelMcp.ComInterop.Session;
 using Sbroenne.ExcelMcp.Core.Utilities;
@@ -8,13 +9,17 @@ namespace Sbroenne.ExcelMcp.Core.Commands.Range;
 /// <summary>Reads native values from one rectangle without materializing its entire COM array.</summary>
 internal static class BoundedRangeValueReader
 {
+    internal readonly record struct CellError(
+        int SourceRowOffset, int OutputRowOffset, int ColumnOffset, int ErrorCode, string ErrorName);
+
     internal static void EnsureCellLimit((int Rows, int Columns) size) =>
         RangeReadWindow.EnsureCellLimit(size.Rows, size.Columns, RangeReadWindow.MaximumReadCells,
             "Use range get-values-page with the named range or a table worksheet range. No values were read.");
 
     internal static List<List<object?>> Read(
         ExcelContext context, Excel.Range range, (int Rows, int Columns) size, RangeReadBudget budget,
-        CancellationToken ct, Func<int, bool>? includeRow = null, Func<object?, object?>? convertValue = null)
+        CancellationToken ct, Func<int, bool>? includeRow = null, Func<object?, object?>? convertValue = null,
+        Action<CellError>? reportError = null)
     {
         EnsureCellLimit(size);
         int[]? outputRows = null;
@@ -86,6 +91,11 @@ internal static class BoundedRangeValueReader
                                 ref tileCells, ref functions);
                             var value = error?.Name ?? (convertValue is null ? raw : convertValue(raw));
                             budget.AddScalar(value);
+                            if (error is { } mapped && reportError is not null)
+                            {
+                                reportError(new(sourceRow, outputRow, window.ColumnOffset + column,
+                                    Convert.ToInt32(raw, CultureInfo.InvariantCulture), mapped.Name));
+                            }
                             rows[outputRow].Add(value);
                         }
                     }

@@ -1350,6 +1350,10 @@ public class RangeFindResult : ResultBase
 /// </summary>
 public class RangeCell
 {
+    /// <summary>Native Excel error code when Value is the corresponding error label.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? ExcelErrorCode { get; set; }
+
     /// <summary>
     /// Cell address (e.g., "A5")
     /// </summary>
@@ -2317,6 +2321,11 @@ public class TableDataResult : ResultBase
     public List<List<object?>> Data { get; set; } = [];
 
     /// <summary>
+    /// Recognized Excel errors in the returned rows. Literal text and numeric values have no entry.
+    /// </summary>
+    public List<TableDataCellError> CellErrors { get; set; } = [];
+
+    /// <summary>
     /// Number of rows (excluding header)
     /// </summary>
     public int RowCount { get; set; }
@@ -2326,6 +2335,16 @@ public class TableDataResult : ResultBase
     /// </summary>
     public int ColumnCount { get; set; }
 }
+
+/// <summary>One native Excel error and its position in the table result and source worksheet.</summary>
+/// <param name="DataRow">One-based row in Data after any visibility filtering.</param>
+/// <param name="DataColumn">One-based column in Data.</param>
+/// <param name="SheetName">Name of the source worksheet.</param>
+/// <param name="CellAddress">Absolute A1 address on the source worksheet.</param>
+/// <param name="ErrorCode">Signed native error code returned by Excel.</param>
+/// <param name="ErrorName">Canonical Excel error name displayed in Data.</param>
+public sealed record TableDataCellError(
+    int DataRow, int DataColumn, string SheetName, string CellAddress, int ErrorCode, string ErrorName);
 
 /// <summary>
 /// Result for getting filter state of an Excel Table

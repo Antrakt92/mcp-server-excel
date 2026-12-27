@@ -10,6 +10,46 @@ namespace Sbroenne.ExcelMcp.Service.Tests;
 /// </summary>
 public sealed partial class PersistentServiceRangeSearchTests
 {
+    [Fact]
+    public void Find_DistinguishesExcelErrorsFromNumbersAndLiteralLabels()
+    {
+        var batch = _fixture.BatchToken;
+        var sheet = _fixture.CreateTestSheet(batch);
+        RequireSuccess(_commands.SetFormulas(batch, sheet, "C8:E8", [["=1/0", "=-2146826281", "=\"#DIV/0!\""]]));
+        var matches = RequireSuccess(_commands.Find(batch, sheet, "C8:E8", "=",
+            new FindOptions { SearchFormulas = true, SearchValues = false })).MatchingCells.ToDictionary(x => x.Address);
+        Assert.Equal(3, matches.Count);
+        Assert.Equal("#DIV/0!", matches["$C$8"].Value);
+        Assert.Equal(-2146826281, matches["$C$8"].ExcelErrorCode);
+        RangeReadAssertions.Number(-2146826281, matches["$D$8"].Value);
+        Assert.Null(matches["$D$8"].ExcelErrorCode);
+        Assert.Equal("#DIV/0!", matches["$E$8"].Value);
+        Assert.Null(matches["$E$8"].ExcelErrorCode);
+    }
+
+    [Fact]
+    public async Task Replace_ExplicitEmptyAndWhitespaceAreDifferentFromMissingArguments()
+    {
+        var batch = _fixture.BatchToken;
+        var sheetName = _fixture.CreateTestSheet(batch);
+        const string rangeAddress = "A1:B1";
+        RequireSuccess(_commands.SetValues(batch, sheetName, rangeAddress, [["A-B", "A B"]]));
+        var missing = await _fixture.SendForFailureAsync("rangeedit.replace", new
+        {
+            sheetName,
+            rangeAddress,
+            findValue = "-",
+            replaceOptions = new { replaceAll = true }
+        });
+        Assert.Equal("InvalidInput", missing.ErrorCategory);
+        Assert.Equal<object?>(["A-B", "A B"], Assert.Single(RequireSuccess(_commands.GetValues(batch, sheetName, rangeAddress)).Values));
+
+        Assert.Equal("$B$1", Assert.Single(RequireSuccess(_commands.Find(batch, sheetName, rangeAddress, " ")).MatchingCells).Address);
+        RequireSuccess(_commands.Replace(batch, sheetName, rangeAddress, "-", "", new ReplaceOptions()));
+        RequireSuccess(_commands.Replace(batch, sheetName, rangeAddress, " ", "-", new ReplaceOptions()));
+        Assert.Equal<object?>(["AB", "A-B"], Assert.Single(RequireSuccess(_commands.GetValues(batch, sheetName, rangeAddress)).Values));
+    }
+
     // === FIND/REPLACE OPERATIONS TESTS ===
 
     [Theory]

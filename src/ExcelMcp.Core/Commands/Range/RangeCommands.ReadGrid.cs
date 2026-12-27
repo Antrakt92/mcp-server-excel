@@ -25,11 +25,23 @@ public partial class RangeCommands
         finally { ComUtilities.Release(ref areas); }
     }
 
+    private static string GetResolvedSheetName(Excel.Range range)
+    {
+        Excel.Worksheet? worksheet = null;
+        try
+        {
+            worksheet = range.Worksheet;
+            return worksheet.Name;
+        }
+        finally { ComUtilities.Release(ref worksheet); }
+    }
+
     private static void ReadValueGrid(ExcelContext ctx, Excel.Range range, RangeValueResult result, CancellationToken ct,
         List<List<string>>? formulaRows = null, FormulaReferenceStyle referenceStyle = FormulaReferenceStyle.A1)
     {
         var dimensions = RequireReadRectangle(range);
         RangeReadWindow.EnsureCellLimit(dimensions.Rows, dimensions.Columns, RangeReadWindow.MaximumReadCells);
+        result.SheetName = GetResolvedSheetName(range);
         result.RangeAddress = range.Address;
         result.RowCount = dimensions.Rows;
         result.ColumnCount = dimensions.Columns;
@@ -225,7 +237,6 @@ public partial class RangeCommands
                 var result = new RangeReadPageResult
                 {
                     FilePath = batch.WorkbookPath,
-                    SheetName = sheetName,
                     ScopeAddress = scope.Address,
                     TotalRowCount = dimensions.Rows,
                     TotalColumnCount = dimensions.Columns,

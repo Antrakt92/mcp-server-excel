@@ -232,7 +232,7 @@ public interface IRangeEditCommands
     /// Counts all matching cells and returns up to maxMatches cell details.
     /// Find returns exact totalCount, returnedCount, and truncated with optional case/cell matching.
     /// maxMatches (default: 10) bounds returned cell details, not search time.
-    /// Exact counting traverses every match.
+    /// Exact counting traverses every match. Native errors have a display label and excelErrorCode.
     /// </summary>
     /// <param name="batch">Excel batch session</param>
     /// <param name="sheetName">Name of the worksheet containing the range</param>
@@ -241,7 +241,7 @@ public interface IRangeEditCommands
     /// <param name="findOptions">Optional matching and search options. searchFormulas and searchValues default to true; matches in both are counted once. Enable searchComments to include notes and threaded comments.</param>
     /// <param name="maxMatches">Maximum matching cells to return (default: 10). Positive whole number from 1 through 2147483647. All matches are still counted.</param>
     [ServiceAction("find")]
-    RangeFindResult Find(IExcelBatch batch, string sheetName, [RequiredParameter] string rangeAddress, [RequiredParameter] string searchValue, FindOptions? findOptions = null, int maxMatches = 10);
+    RangeFindResult Find(IExcelBatch batch, string sheetName, [RequiredParameter] string rangeAddress, [RequiredParameter(AllowWhitespace = true)] string searchValue, FindOptions? findOptions = null, int maxMatches = 10);
 
     /// <summary>
     /// Replaces text or values in a range. With replaceAll=false, replaces one occurrence in the first
@@ -251,10 +251,10 @@ public interface IRangeEditCommands
     /// <param name="sheetName">Name of the worksheet containing the range</param>
     /// <param name="rangeAddress">Cell range address to search within (e.g., 'A1:D100')</param>
     /// <param name="findValue">Text or value to search for</param>
-    /// <param name="replaceValue">Text or value to replace matches with</param>
+    /// <param name="replaceValue">Replacement text. Pass an explicit empty string to remove matches.</param>
     /// <param name="replaceOptions">Replace options: matchCase (default: false), matchEntireCell (default: false), replaceAll (default: true). Replaces cell contents including formulas. Search scope flags are only configurable for find. For single-cell or first-only partial matches use literal text in strings or formulas.</param>
     [ServiceAction("replace")]
-    OperationResult Replace(IExcelBatch batch, string sheetName, [RequiredParameter] string rangeAddress, [RequiredParameter] string findValue, [RequiredParameter] string replaceValue, ReplaceOptions replaceOptions);
+    OperationResult Replace(IExcelBatch batch, string sheetName, [RequiredParameter] string rangeAddress, [RequiredParameter(AllowWhitespace = true)] string findValue, [RequiredParameter, AllowEmptyString] string replaceValue, ReplaceOptions replaceOptions);
 
     // === SORT OPERATIONS ===
 

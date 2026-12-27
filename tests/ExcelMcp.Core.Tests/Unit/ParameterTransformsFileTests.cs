@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 using Sbroenne.ExcelMcp.Core.Utilities;
 using Xunit;
@@ -36,6 +37,89 @@ public sealed class ParameterTransformsFileTests : IDisposable
         var path = Path.Combine(_tempDir, name);
         File.WriteAllText(path, content);
         return path;
+    }
+
+    [Theory]
+    [InlineData("utf8")]
+    [InlineData("utf8-bom")]
+    [InlineData("utf16le")]
+    [InlineData("utf16be")]
+    [InlineData("utf32le")]
+    [InlineData("utf32be")]
+    public void TextFiles_PreserveUnicodeAndLiteralReplacementCharacter(string format)
+    {
+        Encoding encoding = format switch
+        {
+            "utf8" => new UTF8Encoding(false),
+            "utf8-bom" => Encoding.UTF8,
+            "utf16le" => Encoding.Unicode,
+            "utf16be" => Encoding.BigEndianUnicode,
+            "utf32le" => Encoding.UTF32,
+            "utf32be" => new UTF32Encoding(true, true),
+            _ => throw new ArgumentOutOfRangeException(nameof(format))
+        };
+        const string text = "Café \uFFFD \U0001F680";
+        var csv = Path.Combine(_tempDir, "data.csv");
+        var json = Path.Combine(_tempDir, "data.json");
+        File.WriteAllText(csv, text + ",007\r\n", encoding);
+        File.WriteAllText(json, $"[[\"{text}\"]]", encoding);
+
+        var rows = ParameterTransforms.ResolveValuesOrFile(null, csv, "rows", literalText: true);
+        Assert.Equal(new object?[] { text, "007" }, Assert.Single(rows));
+        var values = ParameterTransforms.ResolveValuesOrFile(null, json);
+        Assert.Equal(text, Assert.IsType<JsonElement>(Assert.Single(Assert.Single(values))).GetString());
+        Assert.Equal(text, Assert.Single(Assert.Single(ParameterTransforms.ResolveFormulasOrFile(null, json, "formats"))));
+        Assert.Equal(text, Assert.Single(Assert.Single(ParameterTransforms.ResolveFormulaCellsOrFile(null, json))));
+        Assert.Equal(text + ",007\r\n", ParameterTransforms.ResolveFileOrValue(null, csv, "mCode"));
+    }
+
+    [Theory]
+    [InlineData("values", "data.csv", false)]
+    [InlineData("rows", "rows.csv", true)]
+    [InlineData("values", "data.json", false)]
+    [InlineData("formats", "formats.json", true)]
+    [InlineData("formulas", "formulas.json", false)]
+    [InlineData("vbaCode", "module.bas", true)]
+    public void TextFiles_RejectInvalidBytesInsideOtherwiseValidText(string parameter, string fileName, bool withBom)
+    {
+        var path = Path.Combine(_tempDir, fileName);
+        string text = fileName.EndsWith(".json", StringComparison.Ordinal) ? "[[\"Café\"]]" : "Café,007\r\n";
+        byte[] bytes = Encoding.Latin1.GetBytes(text);
+        if (withBom)
+            bytes = [.. Encoding.UTF8.GetPreamble(), .. bytes];
+        File.WriteAllBytes(path, bytes);
+
+        var error = Assert.Throws<ArgumentException>(() =>
+        {
+            switch (parameter)
+            {
+                case "values":
+                case "rows": ParameterTransforms.ResolveValuesOrFile(null, path, parameter, literalText: true); break;
+                case "formats": ParameterTransforms.ResolveFormulasOrFile(null, path, parameter); break;
+                case "formulas": ParameterTransforms.ResolveFormulaCellsOrFile(null, path); break;
+                case "vbaCode": ParameterTransforms.ResolveFileOrValue(null, path, parameter); break;
+                default: throw new ArgumentOutOfRangeException(nameof(parameter));
+            }
+        });
+
+        Assert.Equal(parameter + "File", error.ParamName);
+        Assert.Contains("UTF-8", error.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("Caf", error.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("FFFE410000D8")] // UTF-16 LE, unpaired high surrogate
+    [InlineData("FEFF0041D800")] // UTF-16 BE, unpaired high surrogate
+    [InlineData("FFFE00004100000000001100")] // UTF-32 LE, above U+10FFFF
+    [InlineData("0000FEFF0000004100110000")] // UTF-32 BE, above U+10FFFF
+    [InlineData("FFFE410042")] // Truncated UTF-16
+    public void TextFiles_RejectMalformedBomMarkedUnicode(string hex)
+    {
+        var path = Path.Combine(_tempDir, "invalid.csv");
+        File.WriteAllBytes(path, Convert.FromHexString(hex));
+        var error = Assert.Throws<ArgumentException>(() => ParameterTransforms.ResolveValuesOrFile(null, path));
+        Assert.Equal("valuesFile", error.ParamName);
+        Assert.Contains("encoding", error.Message, StringComparison.OrdinalIgnoreCase);
     }
 
     // === ResolveValuesOrFile: Inline values and file selection ===

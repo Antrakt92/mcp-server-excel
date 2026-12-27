@@ -101,34 +101,48 @@ MCP and CLI provide the same underlying Excel capabilities through different int
 Run this in the extracted CLI folder. Set the path to the downloaded sample and leave it closed.
 
 ```powershell
-$path = (Resolve-Path 'C:\Work\ExcelMcp-Sample-Sales.xlsx' -ErrorAction Stop).Path
-$before = (Get-FileHash -LiteralPath $path).Hash
-$opened = .\excelcli.exe -q session open $path --read-only | ConvertFrom-Json
-if (-not $opened.success) { throw $opened.error.message }
-
-$session = $opened.data.sessionId
-$listed = $false
-try {
-    if (-not $opened.data.auditOnly) { throw 'Expected an audit session.' }
-    .\excelcli.exe -q sheet list --session $session
-    if ($LASTEXITCODE -ne 0) { throw 'Sheet listing failed.' }
-    $listed = $true
-}
-finally {
-    .\excelcli.exe -q session close --session $session
-    $closeExit = $LASTEXITCODE
-    if ($closeExit -ne 0 -and -not $listed) {
-        Write-Warning "Closing failed. Check session $session before retrying."
+& {
+    $ErrorActionPreference = 'Stop'
+    $PSNativeCommandUseErrorActionPreference = $false
+    function Invoke-ExcelSampleCommand {
+        $command = $args[0..1] -join '.'
+        $raw = .\excelcli.exe -q @args
+        $code = $LASTEXITCODE
+        try { $reply = ($raw -join "`n") | ConvertFrom-Json -ErrorAction Stop }
+        catch { throw "$command returned invalid JSON (exit $code)." }
+        if ($code -ne 0 -or $reply.command -cne $command -or
+            $reply.success -isnot [bool] -or !$reply.success) {
+            throw "$command failed or was not confirmed (exit $code). $($reply.error.message)"
+        }
+        $reply.data
     }
+
+    $path = (Resolve-Path -LiteralPath 'C:\Work\ExcelMcp-Sample-Sales.xlsx').ProviderPath
+    $before = (Get-FileHash -LiteralPath $path).Hash
+    $opened = Invoke-ExcelSampleCommand session open $path --read-only
+    $session = $opened.sessionId
+    if ([string]::IsNullOrWhiteSpace($session) -or
+        $opened.auditOnly -isnot [bool] -or !$opened.auditOnly) {
+        throw 'No confirmed audit session. Check session list before continuing.'
+    }
+
+    $failures = @()
+    try {
+        $sheets = (Invoke-ExcelSampleCommand sheet list --session $session).worksheets
+        if (!$sheets) { throw 'No worksheets returned for the sample.' }
+        $sheets.name
+    } catch { $failures += $_.Exception.Message }
+    try { $null = Invoke-ExcelSampleCommand session close --session $session }
+    catch { $failures += $_.Exception.Message }
+    if ($failures) { throw "Session $session. $($failures -join ' ')" }
+    if ((Get-FileHash -LiteralPath $path).Hash -ne $before) {
+        throw 'The saved workbook changed.'
+    }
+    'Workbook SHA-256 unchanged.'
 }
-if ($closeExit -ne 0) { throw 'Closing the audit session failed.' }
-if ((Get-FileHash -LiteralPath $path).Hash -ne $before) {
-    throw 'The saved workbook changed.'
-}
-'Workbook SHA-256 unchanged.'
 ```
 
-The output includes the sheet list and close result.
+The script lists the worksheet names and checks the file hash after a confirmed close. If a reply is missing, run `.\excelcli.exe session list` and [check the session](docs/fork/RECOVERY.md#when-a-cli-subprocess-returns-no-json) before retrying.
 
 </details>
 

@@ -409,12 +409,14 @@ button { font: inherit; font-weight: 690; cursor: pointer; }
   .watch-layout { grid-template-columns: minmax(0, 2.5fr) minmax(0, 1fr); align-items: start; }
 }
 
-/* Keep the full player within a short landscape viewport without cropping it. */
-@media (orientation: landscape) and (max-height: 34rem) {
+/* The player can outgrow the space below the sticky header even above 34rem. */
+@media (orientation: landscape) {
   .demo {
     width: min(100%, 145vh);
     width: min(100%, 145svh);
   }
+}
+@media (orientation: landscape) and (max-height: 34rem) {
   .watch { padding-block-start: 1.5rem; }
 }
 
