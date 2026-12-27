@@ -139,6 +139,7 @@ public partial class TableCommands
             Excel.TableStyle? style = null;
             Excel.ListObjects? listObjects = null;
             Excel.ListObject? newTable = null;
+            bool named = false;
             try
             {
                 sheet = ComUtilities.FindSheet(ctx.Book, sheetName);
@@ -181,11 +182,29 @@ public partial class TableCommands
                 var headerOption = hasHeaders ? Excel.XlYesNoGuess.xlYes : Excel.XlYesNoGuess.xlNo;
                 newTable = listObjects.Add(Excel.XlListObjectSourceType.xlSrcRange, rangeObj, null, headerOption);
                 newTable.Name = tableName;
+                named = true;
 
                 if (styleName is not null)
                     newTable.TableStyle = styleName;
 
                 return new OperationResult { Success = true, FilePath = batch.WorkbookPath };
+            }
+            catch (Exception ex) when (newTable is not null && CreatedObjectFailure.CanReport(ex))
+            {
+                string step = named ? $"Applying table style '{tableStyle}'" : $"Naming the table '{tableName}'";
+                string retainedName;
+                try
+                {
+                    retainedName = newTable.Name;
+                }
+                catch (Exception inspection) when (inspection is System.Runtime.InteropServices.COMException
+                    or System.Runtime.InteropServices.InvalidComObjectException or ArgumentException)
+                {
+                    throw CreatedObjectFailure.CreateDescribed(step, $"a table on sheet '{sheetName}'",
+                        $"The current table name could not be confirmed. Inspect range '{rangeAddress}' before retrying.",
+                        new AggregateException(ex, inspection));
+                }
+                throw CreatedObjectFailure.Create("table", retainedName, sheetName, step, ex);
             }
             finally
             {
