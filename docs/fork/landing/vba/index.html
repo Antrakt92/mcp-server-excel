@@ -112,13 +112,13 @@
       <p>The <a href="/#workstation">homepage illustration</a> starts with three shifts and an empty VBA module. The agent turns them into a weekly dashboard. Here’s the brief you could give a connected assistant.</p>
       <figure class="snippet">
         <figcaption>Example request · ShiftTracker.xlsm</figcaption>
-        <pre><code>Work on a copy. Inspect the Shifts sheet and VBA project first.
+        <pre><code>In ShiftTracker.xlsm, inspect the Shifts sheet and VBA project first.
 Calculate hours for each shift, including shifts across midnight.
 Show me the code and ask before saving or running it.
 Test all three rows, then fix any failures and test again.
-Build a weekly chart, save the copy and reopen it to check the totals.</code></pre>
+Build a weekly chart, save the workbook and reopen it to check the totals.</code></pre>
       </figure>
-      <p>Start with a trusted local XLSM copy opened for editing by the server. Have the agent inspect the modules with <code>vba_read.list</code> and <code>vba_read.view</code>. If Module1 is an unused, empty standard module, <code>vba.rename-component</code> can rename it to ShiftLogic. This requires an accessible project in Design mode. Check callers and controls first. The rename action doesn’t rewrite calls to the old name.</p>
+      <p>Open the trusted local XLSM you want to edit in a writable session through the server. In the steps below, <code>tool.action</code> names an MCP tool and its action. Inspect the modules with <code>vba_read.list</code> and <code>vba_read.view</code>. If Module1 is an unused, empty standard module, <code>vba.rename-component</code> can rename it to ShiftLogic. This requires an accessible project in Design mode. Check callers and controls first. The rename action doesn’t rewrite calls to the old name.</p>
       <figure class="snippet">
         <figcaption>ShiftLogic · VBA function</figcaption>
         <pre><code>Function ShiftHours(a, b)
@@ -136,11 +136,11 @@ End Function</code></pre>
         </div>
         <div>
           <dt>Save before enabling macros</dt>
-          <dd>Normal opens disable macros. Review the project, save the approved copy with <code>file.save</code> and confirm it has no unsaved changes. Check <code>file_read.notices</code>. Keep this workbook alone in its Excel instance.</dd>
+          <dd>Normal opens disable macros. Review the project, save the approved edits with <code>file.save</code> and confirm it has no unsaved changes. Check <code>file_read.notices</code>. Keep this workbook alone in its Excel instance.</dd>
         </div>
         <div>
           <dt>Approve the reopen</dt>
-          <dd>Opening events can run. Only with explicit permission, use <code>file</code> action <code>enable-macros</code> with the copy’s <code>workbook_session_id</code>, <code>approved=true</code> and <code>allow_reopen=true</code>. This closes and reopens the saved copy. Stop if Excel policy blocks execution.</dd>
+          <dd>Opening events can run. Only with explicit permission, use <code>file</code> action <code>enable-macros</code> with the current <code>workbook_session_id</code>, <code>approved=true</code> and <code>allow_reopen=true</code>. This closes and reopens the saved workbook. Stop if Excel policy blocks execution.</dd>
         </div>
         <div>
           <dt>Run three tests</dt>
@@ -148,11 +148,11 @@ End Function</code></pre>
         </div>
         <div>
           <dt>Build the dashboard</dt>
-          <dd>On Shifts, put Mon, Tue and Wed in A2:A4 and the numeric time pairs in B2:C4. Fill D2:D4 from <code>=ShiftHours(B2,C2)</code>. Sum the hours with <code>=SUM(D2:D4)</code> in D5. Chart D2:D4 by day on Weekly and save the copy.</dd>
+          <dd>In this example, Shifts already has Mon, Tue and Wed in A2:A4 and the numeric time pairs in B2:C4. Fill the empty cells D2:D4 from <code>=ShiftHours(B2,C2)</code>. Sum the hours with <code>=SUM(D2:D4)</code> in D5. Chart D2:D4 by day on a new Weekly sheet and save the approved changes.</dd>
         </div>
         <div>
           <dt>Reopen and verify</dt>
-          <dd>Confirm the save, close the copy and open it in a fresh session. To run the function again, repeat the macro approval and <code>enable-macros</code> step above. Recalculate and verify the three results, the 22-hour sum and the chart source. A cached total alone cannot confirm a fresh VBA calculation.</dd>
+          <dd>Confirm the save, close the workbook and open it in a fresh session. To run the function again, repeat the macro approval and <code>enable-macros</code> step above. Recalculate and verify the three results, the 22-hour sum and the chart source. A cached total alone cannot confirm a fresh VBA calculation.</dd>
         </div>
       </dl>
       <p>The animation runs locally in the browser. It illustrates the steps without opening Excel. The <a href="/demo/">recorded workbook audit</a> above uses a separate file.</p>
