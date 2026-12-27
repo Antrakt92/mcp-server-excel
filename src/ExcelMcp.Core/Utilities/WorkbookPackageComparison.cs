@@ -445,6 +445,8 @@ public static partial class WorkbookPackageComparison
             if (reader.IsEmptyElement)
                 return null;
             bool inspectVisibility = printAudit && reader.LocalName == "worksheet";
+            if (inspectVisibility && WorkbookPackageStructure.HasProcessContent(reader))
+                return null; // The print scan reports the unsupported visibility and cell projection.
             while (reader.Read())
             {
                 cancellationToken.ThrowIfCancellationRequested();

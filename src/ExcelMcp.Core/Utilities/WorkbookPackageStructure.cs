@@ -19,6 +19,11 @@ internal static class WorkbookPackageStructure
     private static readonly XNamespace StrictSpreadsheet = "http://purl.oclc.org/ooxml/spreadsheetml/main";
     internal const string MarkupCompatibility = "http://schemas.openxmlformats.org/markup-compatibility/2006";
     private static readonly XName AlternateContent = XName.Get("AlternateContent", MarkupCompatibility);
+    internal static readonly XName ProcessContent = XName.Get("ProcessContent", MarkupCompatibility);
+
+    // mc:ProcessContent can promote a wrapper's children into indexed collections.
+    internal static bool HasProcessContent(XmlReader reader) =>
+        reader.NodeType == XmlNodeType.Element && reader.GetAttribute(ProcessContent.LocalName, MarkupCompatibility) is not null;
     private const string TransitionalRelationships = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/";
     private const string StrictRelationships = "http://purl.oclc.org/ooxml/officeDocument/relationships/";
 
@@ -238,6 +243,8 @@ internal static class WorkbookPackageStructure
     {
         XNamespace ns = workbook.Name.Namespace;
         var collections = workbook.Elements(ns + "definedNames");
+        if (selected is null && collections.DescendantsAndSelf().Any(element => element.Attribute(ProcessContent) is not null))
+            throw new InvalidDataException("Unsupported defined-name collection markup.");
         if (collections.Take(2).Count() > 1)
             throw new InvalidDataException("The workbook contains duplicate defined-name collections.");
 
@@ -252,22 +259,21 @@ internal static class WorkbookPackageStructure
 
         if (selected is null)
             RejectAlternateRecords(workbook, ns + "definedNames");
-        else
-        {
-            // A saved print area may itself be conditional, or its entire collection may be.
-            var alternatives = collections.Elements(AlternateContent)
-                .Concat(workbook.Elements(AlternateContent).Descendants(ns + "definedNames"));
-            foreach (var record in alternatives.Descendants(ns + "definedName"))
-            {
-                var identity = Identity(record);
-                if (selected(identity.Name, identity.Scope))
-                    throw new InvalidDataException("The selected print area has unsupported alternate records.");
-            }
-        }
-
         var identities = new HashSet<(string Name, int? Scope)>();
-        foreach (var record in collections.Elements(ns + "definedName"))
+        foreach (var record in workbook.Descendants(ns + "definedName"))
         {
+            // Compatibility markup can promote either the record or its entire collection.
+            // A print projection depends only on the selected sheets' print areas.
+            if (record.Parent?.Name != ns + "definedNames" || record.Parent.Parent != workbook)
+            {
+                if (!HasCompatibilityAncestor(record))
+                    continue;
+                var identity = Identity(record);
+                if (selected is null || selected(identity.Name, identity.Scope))
+                    throw new InvalidDataException("The selected defined name has unsupported alternate records.");
+                continue;
+            }
+
             var (name, scope) = Identity(record);
             if (!identities.Add((name.ToUpperInvariant(), scope)))
                 throw new InvalidDataException("The workbook contains an invalid or ambiguous defined-name scope.");
@@ -308,8 +314,17 @@ internal static class WorkbookPackageStructure
     // Use the same resolved dependencies for cell formatting and the parent-style report.
     internal static string[] CellStyleHashes(XElement root, CancellationToken cancellationToken)
     {
-        if (root.Descendants().Any(e => e.Name.LocalName == "AlternateContent"))
-            throw new InvalidDataException("Alternate style records are unsupported for cell comparison.");
+        // Differential formats are not referenced by a cell's style index. Only allow
+        // top-level choices limited to dxfs, never an alternate inside a style definition.
+        foreach (var choice in root.Descendants().Where(e => e.Name.LocalName == "AlternateContent"))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (choice.Name != AlternateContent || choice.Parent != root ||
+                choice.Elements().Any(branch => branch.Name.NamespaceName != MarkupCompatibility ||
+                    branch.Name.LocalName is not ("Choice" or "Fallback") ||
+                    branch.Elements().Any(element => element.Name != root.Name.Namespace + "dxfs")))
+                throw new InvalidDataException("Alternate style records are unsupported for cell comparison.");
+        }
         RequireSpreadsheetNamespace(root.Name.Namespace);
         var parentHash = StyleHasher(root, cancellationToken, out var hashCell);
         // Keep the same parent validation even when cell comparison defers lookup reads until after sheet matching.
@@ -390,8 +405,13 @@ internal static class WorkbookPackageStructure
 
     // Alternate records can change an index or hide a definition. Ignore unrelated
     // extensions outside the collection being inspected.
+    private static bool HasCompatibilityAncestor(XElement record) =>
+        record.Ancestors().Any(parent => parent.Name == AlternateContent || parent.Attribute(ProcessContent) is not null);
+
     private static bool HasAlternateCollection(XElement root, XName collection) =>
-        root.Elements(AlternateContent).Any(branch => branch.Descendants(collection).Any());
+        root.Descendants(collection).Any(element => element.Parent == root
+            ? element.Attribute(ProcessContent) is not null
+            : HasCompatibilityAncestor(element));
 
     private static void RejectAlternateRecords(XElement root, XName collection)
     {
@@ -526,6 +546,9 @@ internal static class WorkbookPackageStructure
                 while (boundedReader.Read())
                 {
                     cancellationToken.ThrowIfCancellationRequested();
+                    // Workbook projections inspect sheets and defined names independently.
+                    if (expectedRoot != "workbook" && HasProcessContent(boundedReader))
+                        throw new InvalidDataException("Unsupported structural markup compatibility instructions.");
                     if (boundedReader.Depth > 64)
                         throw new InvalidDataException("The package structural metadata exceeds the XML depth limit.");
                 }

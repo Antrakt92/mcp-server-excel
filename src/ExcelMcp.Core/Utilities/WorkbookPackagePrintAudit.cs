@@ -161,12 +161,25 @@ public static partial class WorkbookPackageComparison
         reader.MoveToContent();
         if (reader.LocalName != "worksheet")
             throw new InvalidDataException("A worksheet relationship has an unexpected target.");
+        bool UnsupportedProjection(XmlReader node)
+        {
+            if (!WorkbookPackageStructure.HasProcessContent(node))
+                return false;
+            report.MarkIncomplete("alternateMarkup", scanIncomplete: true);
+            return true;
+        }
+
+        if (UnsupportedProjection(reader))
+            return;
         string ns = reader.NamespaceURI;
         var hiddenColumns = new bool[16_385];
         var uncertain = new UncertainVisibility();
         int[]? rowsWithoutVisibility = null;
         var scalarBuffer = new char[1024];
         var cells = new List<WorkbookPrintCell>();
+        // Keep confirmed details even if a later record stops the scan. Shared
+        // references remain unknown until the complete set of masters is available.
+        report.Cells = cells;
         var masters = new Dictionary<uint, (PrintRectangle Area, bool? Direct)>();
         var shared = new List<(int Index, uint Group, int Column, int Row)>();
         bool inSheetData = false, inColumns = false, foundData = false, hiddenRow = false, uncertainRow = false;
@@ -179,6 +192,8 @@ public static partial class WorkbookPackageComparison
             token.ThrowIfCancellationRequested();
             if (reader.NodeType != XmlNodeType.Element)
                 continue;
+            if (UnsupportedProjection(reader))
+                return;
             if (reader.NamespaceURI != ns && (reader.Depth == 1 || inSheetData || inColumns) &&
                 HasAlternatePrintData(reader, ns, token, foundData ? null : uncertain))
                 report.MarkIncomplete("alternateMarkup", scanIncomplete: true);
@@ -261,6 +276,8 @@ public static partial class WorkbookPackageComparison
             while (subtree.Read())
             {
                 token.ThrowIfCancellationRequested();
+                if (UnsupportedProjection(subtree))
+                    return;
                 if (subtree.Depth != 1 || subtree.NodeType != XmlNodeType.Element)
                     continue;
                 if (subtree.NamespaceURI != ns)
@@ -371,7 +388,7 @@ public static partial class WorkbookPackageComparison
                 _ => "unknown"
             };
             cells.Add(new WorkbookPrintCell(address, formulaKind, error ? "error" : cached ? "present" : "missing",
-                direct, hiddenRow, hiddenColumns[column])
+                grouped ? null : direct, hiddenRow, hiddenColumns[column])
             {
                 VisibilityKnown = visibilityKnown
             });
@@ -404,7 +421,6 @@ public static partial class WorkbookPackageComparison
         }
         if (!foundData)
             report.MarkIncomplete("missingSheetData", scanIncomplete: true);
-        report.Cells = cells;
     }
 
     private sealed class UncertainVisibility
@@ -443,11 +459,13 @@ public static partial class WorkbookPackageComparison
     private static bool HasAlternatePrintData(XmlReader reader, string ns, CancellationToken token,
         UncertainVisibility? uncertain = null)
     {
+        // Always consume a foreign subtree. Ignorable children must never
+        // be read as if they were direct children of the preceding row.
+        using var branches = reader.ReadSubtree();
         if (reader.LocalName != "AlternateContent" || reader.NamespaceURI != WorkbookPackageStructure.MarkupCompatibility)
             return false;
 
         bool relevant = false;
-        using var branches = reader.ReadSubtree();
         while (branches.Read())
         {
             token.ThrowIfCancellationRequested();
