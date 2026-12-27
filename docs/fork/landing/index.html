@@ -18,10 +18,10 @@
   <meta property="og:url" content="https://excelmcp-antrakt.vercel.app/">
   <meta property="og:title" content="Excel MCP for Windows | Automate desktop Excel">
   <meta property="og:description" content="Build Excel reports, refresh data, work with VBA and verify saved workbook changes through your AI assistant.">
-  <meta property="og:image" content="https://excelmcp-antrakt.vercel.app/night-shift-card.png">
+  <meta property="og:image" content="https://excelmcp-antrakt.vercel.app/excel-chat-card.png">
   <meta property="og:image:width" content="1280">
   <meta property="og:image:height" content="640">
-  <meta property="og:image:alt" content="Excel MCP for Windows, with a sleeping orange cat on a vintage spreadsheet computer">
+  <meta property="og:image:alt" content="A chat request becomes a sales chart in Excel. The assistant identifies West as the top region at $150.">
   <meta name="twitter:card" content="summary_large_image">
   <script type="application/ld+json">
   {
@@ -57,7 +57,7 @@
         "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
         "screenshot": "https://excelmcp-antrakt.vercel.app/demo-poster.png",
         "featureList": ["Read-only workbook audits", "Power Query refresh", "VBA editing", "Saved workbook comparison"],
-        "image": "https://excelmcp-antrakt.vercel.app/night-shift-card.png",
+        "image": "https://excelmcp-antrakt.vercel.app/excel-chat-card.png",
         "sameAs": [
           "https://github.com/Antrakt92/mcp-server-excel",
           "https://registry.modelcontextprotocol.io/v0.1/servers/io.github.Antrakt92%2Fmcp-server-excel/versions/latest",
@@ -116,20 +116,147 @@
         <div class="hero-copy">
           <a class="release-note" data-release-link href="https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.21.0"><strong>v5.21.0</strong> Release notes <span aria-hidden="true">↗</span></a>
           <h1 id="headline"><img src="/wordmark.svg" alt="" width="820" height="100"><span class="sr-only">Excel MCP for desktop Excel on Windows</span></h1>
-          <p class="intro">Let your AI assistant work in desktop Excel. Refresh Power Query, edit VBA and check what changed after you save.</p>
+          <p class="promise">Ask in chat. See it in Excel.</p>
+        </div>
+
+        <div class="night">
+          <div class="story" role="img" aria-label="Illustrated example. You ask your AI assistant to chart sales in Excel. West leads with $150. When the visible total falls from $350 to $270, a comparison finds that row 8 is hidden. The $80 sale is still there.">
+            <div class="message ask">
+              <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <path d="M2 3h20v15H9l-5 4v-4H2zm2 2v11h16V5zM7 10h2v4H7zm4-3h2v7h-2zm4 2h2v5h-2z"/>
+              </svg>
+              <span class="chart-only">Chart sales by region.</span>
+              <span class="audit-only">Why did sales drop?</span>
+            </div>
+            <div class="bridge">
+              <svg viewBox="0 0 176 40" preserveAspectRatio="none" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <path d="M1 0v20h164v16m-6-6 6 6 6-6"/>
+                <path class="signal" d="M1 0v20h164v16" pathLength="100"/>
+              </svg>
+              <span>MCP</span>
+            </div>
+            <div class="book">
+              <svg class="desk-cat" viewBox="320 0 372 300" aria-hidden="true">
+                <defs>
+                  <clipPath id="tabby">
+                    <path d="M343 138Q342 124 355 118L350 111L327 121L353 108L327 104L352 105L359 89L349 60L349 49L361 50L390 62Q406 51 428 48L442 24L448 19L456 25L470 43Q550 0 615 30Q654 47 668 119Q695 170 658 224L651 275Q646 305 621 289Q593 260 625 202Q648 146 579 134L507 134Q491 134 489 155Q478 178 455 165L452 135L394 137Q380 149 343 138Z"/>
+                  </clipPath>
+                </defs>
+                <image href="/night-shift-sm.webp" width="768" height="512" clip-path="url(#tabby)"/>
+              </svg>
+              <svg class="worksheet" viewBox="0 0 620 340" aria-hidden="true">
+                <defs>
+                  <linearGradient id="title-ink">
+                    <stop stop-color="#106241"/><stop offset="1" stop-color="#168057"/>
+                  </linearGradient>
+                  <linearGradient id="bar-ink" x2="0" y2="1">
+                    <stop stop-color="#19be87"/><stop offset="1" stop-color="#087351"/>
+                  </linearGradient>
+                  <pattern id="stripes" width="9" height="9" patternUnits="userSpaceOnUse">
+                    <path stroke="#d6892c" opacity=".35" stroke-width="3" d="M-1 1l2-2M0 9l9-9M8 10l2-2"/>
+                  </pattern>
+                </defs>
+                <path fill="#f9fcf7" d="M0 0h620v340H0z"/>
+                <path fill="url(#title-ink)" d="M0 0h620v42H0z"/>
+                <path fill="#ecfff4" d="M14 9h15l6 6v18H14z"/>
+                <path stroke="#0c7349" stroke-width="2" d="M17 18h15m-15 5h15m-15 5h15m-10-10v10"/>
+                <g fill="#fff" font-weight="650">
+                  <text x="48" y="28" class="chart-only">Sales.xlsx</text>
+                  <text x="48" y="28" class="audit-only">Sales-After.xlsx</text>
+                </g>
+                <path class="chart-only" d="M235 16h205m-205 5h205m-205 5h205" stroke="#77deb0" stroke-width="2" opacity=".6"/>
+                <g class="audit-only" font-weight="700">
+                  <text x="258" y="28" fill="#fff">$350</text>
+                  <path d="M322 21h28m-7-7 7 7-7 7" fill="none" stroke="#fff" stroke-width="3"/>
+                  <text x="361" y="28" fill="#ffe5a7">$270</text>
+                </g>
+                <path fill="#e1ebe6" d="M0 82h620v30H0zM0 112h42v190H0zM0 302h620v38H0z"/>
+                <path fill="#c6efdc" d="M226 82h102v30H226zM0 264h42v38H0z"/>
+                <path fill="#235946" d="M33 90v15H18zM69 59h12l-6 7z"/>
+                <text x="14" y="69" font-weight="600">D10</text>
+                <text x="104" y="70" fill="#326657" font-family="Georgia, serif" font-style="italic" font-weight="bold" font-size="25">ƒx</text>
+                <text x="152" y="69" class="formula">=SUBTOTAL(109,<tspan fill="#00764a">D7:D9</tspan>)</text>
+                <path fill="#d2eddf" d="M42 112h286v38H42zM42 264h286v38H42z"/>
+                <path fill="none" stroke="#b6cec4" d="M93 42v40m47-40v40M42 82v220m112-220v220m72-220v220m102-220v220m97-220v220m97-220v220M0 82h620M0 112h620M0 150h620M0 188h620M0 226h620M0 264h620M0 302h620"/>
+                <g text-anchor="middle" fill="#45655b" font-size="18" font-weight="600">
+                  <text y="104"><tspan x="98">B</tspan><tspan x="190">C</tspan><tspan x="277">D</tspan><tspan x="376">E</tspan><tspan x="474">F</tspan><tspan x="571">G</tspan></text>
+                  <text x="21"><tspan x="21" y="138">6</tspan><tspan x="21" y="176">7</tspan><tspan x="21" y="214">8</tspan><tspan x="21" y="252">9</tspan><tspan x="21" y="290">10</tspan></text>
+                </g>
+                <g class="range" fill="#0bbc7333" stroke="#008651" stroke-width="3">
+                  <rect x="43" y="150" width="110" height="114"/>
+                  <rect x="227" y="150" width="100" height="114"/>
+                </g>
+                <g class="hidden-band" opacity="0">
+                  <rect x="43" y="189" width="284" height="36" fill="#fff0cb" stroke="#b47218" stroke-width="2" stroke-dasharray="6 4"/>
+                  <rect x="44" y="190" width="282" height="34" fill="url(#stripes)"/>
+                </g>
+                <text y="138" font-weight="700"><tspan x="52">Region</tspan><tspan x="165">Qty</tspan><tspan x="247">Sales</tspan></text>
+                <text y="176"><tspan x="52">North</tspan><tspan x="183">3</tspan><tspan x="315" text-anchor="end">$120</tspan></text>
+                <text class="south" y="214"><tspan x="52">South</tspan><tspan x="183">2</tspan><tspan x="315" text-anchor="end">$80</tspan></text>
+                <text y="252"><tspan x="52">West</tspan><tspan x="183">5</tspan><tspan x="315" text-anchor="end">$150</tspan></text>
+                <g font-weight="750">
+                  <text x="52" y="290">Total</text>
+                  <text class="chart-only" y="290"><tspan x="178">10</tspan><tspan x="315" text-anchor="end">$350</tspan></text>
+                  <text class="audit-only" y="290"><tspan x="183">8</tspan><tspan x="315" text-anchor="end">$270</tspan></text>
+                </g>
+                <path d="M227 265h100v36H227z" fill="none" stroke="#00744c" stroke-width="3"/>
+                <path d="M323 297h8v8h-8z" fill="#00744c"/>
+                <g text-anchor="middle">
+                  <rect x="339" y="122" width="270" height="170" fill="#fff" stroke="#bfd3ca" rx="4"/>
+                  <path d="M350 151h248m-248 32h248m-248 32h248" stroke="#d4e0da" stroke-dasharray="4 4"/>
+                  <path d="M350 248h248" stroke="#8da99e" stroke-width="2"/>
+                  <g font-weight="700" fill="#124b38">
+                    <g transform="translate(390 247)">
+                      <rect class="bar" x="-23" y="-76" width="46" height="76" rx="2" fill="url(#bar-ink)"/>
+                      <text class="amount" y="-84">$120</text>
+                    </g>
+                    <g transform="translate(474 247)">
+                      <rect class="audit-only" x="-23" y="-51" width="46" height="51" fill="url(#stripes)" stroke="#ae6411" stroke-dasharray="5 3" stroke-width="2"/>
+                      <rect class="bar" x="-23" y="-51" width="46" height="51" rx="2" fill="url(#bar-ink)"/>
+                      <text class="amount" y="-59">$80</text>
+                      <path class="audit-only" d="M-14-26Q0-43 14-26Q0-9-14-26M-12-38l24 24" fill="none" stroke="#874005" stroke-width="3"/>
+                    </g>
+                    <g transform="translate(558 247)">
+                      <rect class="bar" x="-23" y="-95" width="46" height="95" rx="2" fill="#ffb24c"/>
+                      <text class="amount" y="-103">$150</text>
+                    </g>
+                  </g>
+                  <text y="275" font-size="19"><tspan x="390">North</tspan><tspan x="474">South</tspan><tspan x="558">West</tspan></text>
+                </g>
+                <path fill="#fff" d="M42 303h112v37H42z"/>
+                <path stroke="#08794d" stroke-width="5" d="M42 337h112"/>
+                <text x="72" y="328" fill="#126340" font-weight="700" font-size="18">Sales</text>
+                <text x="599" y="328" text-anchor="end" fill="#426456" font-size="17">Illustrated sample</text>
+                <path class="scanner" d="M43 0H328" stroke="#c26b0a" stroke-width="3" opacity="0"/>
+                <g class="agent-pointer" opacity="0">
+                  <path d="M0 0l8 29 6-10 12 13 6-6-13-12 10-6Z" fill="#0e392d" stroke="#fff" stroke-width="2.5"/>
+                  <rect x="27" y="22" width="41" height="26" rx="6" fill="#113c31" stroke="#9affc2" stroke-width="2"/>
+                  <text x="39" y="41" fill="#a2ffbc" font-size="16" font-weight="750">AI</text>
+                </g>
+              </svg>
+            </div>
+            <div class="message reply">
+              <svg viewBox="0 0 50 24" fill="currentColor" aria-hidden="true">
+                <path d="M10 2Q10 13 0 13Q10 13 10 24Q10 13 20 13Q10 13 10 2M19 0Q19 5 14 5Q19 5 19 10Q19 5 24 5Q19 5 19 0"/>
+                <text x="27" y="19" font-size="18" font-weight="800">AI</text>
+              </svg>
+              <span class="chart-only">West leads with $150.</span>
+              <span class="audit-only">Row 8 is hidden.</span>
+              <span class="in-progress">Building chart…</span>
+              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true">
+                <path d="m3 10 5 5L18 5"/>
+              </svg>
+            </div>
+          </div>
+          <button type="button" class="motion-control" aria-label="Pause animations" title="Pause animations" hidden></button>
+        </div>
+        <div class="hero-start">
+          <p class="intro">Your AI assistant can build charts, refresh Power Query and compare files in desktop Excel. No need to copy cells into chat.</p>
           <div class="actions">
             <a class="primary" href="/quickstart/">Get started <span aria-hidden="true">→</span></a>
             <a class="secondary" id="sample-guide" href="/compare-excel-files/"><img src="/disk.svg" width="21" height="21" alt="">View sample</a>
           </div>
           <p class="requirement"><span aria-hidden="true" class="windows"></span>Windows x64 <span aria-hidden="true">·</span> Excel 2016 or later</p>
-        </div>
-
-        <div class="night">
-          <img class="key-art" src="/night-shift.webp" srcset="/night-shift-sm.webp 768w, /night-shift.webp 1536w"
-               sizes="(max-width: 760px) 100vw, (max-width: 1340px) 58vw, 784px"
-               alt="An orange cat asleep on a vintage computer showing a glowing green spreadsheet." width="1536" height="1024" fetchpriority="high">
-          <canvas id="night-motion" width="768" height="512" aria-hidden="true" hidden></canvas>
-          <button type="button" class="motion-control" aria-label="Pause animations" title="Pause animations" hidden></button>
         </div>
       </section>
     </div>
