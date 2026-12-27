@@ -185,7 +185,7 @@ internal sealed class Program
             config.SetInterceptor(new MissingValueInterceptor(filteredArgs));
             config.SetExceptionHandler((ex, _) =>
             {
-                CliErrorOutput.WriteException(ex);
+                CliErrorOutput.WriteException(ex, ex is CommandParseException ? "InvalidInput" : null);
             });
 
             // Service lifecycle commands
