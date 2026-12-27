@@ -115,6 +115,35 @@ h3 { font-size: 1.25rem; letter-spacing: -.024em; line-height: 1.25; }
 .demo-header h2 { font-size: 1.02rem; letter-spacing: -.018em; }
 .demo-header h2::before { content: ""; display: inline-block; width: .56rem; height: .56rem; background: var(--accent); border-radius: 50%; margin-right: .55rem; }
 .demo-header span { color: var(--muted); font: .78rem ui-monospace, Consolas, monospace; }
+.audit-result {
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: .85rem;
+  padding: clamp(.85rem, 3.8vw, 1.75rem);
+  background: radial-gradient(ellipse at 50% 0, #144439, transparent 80%), #081823;
+  border-bottom: 1px solid var(--line);
+}
+.edit-sample {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  width: min(100%, 24rem);
+  font: .95rem/1.6 var(--mono);
+  align-items: center;
+  border-radius: .4rem;
+  border: 1px solid #416261;
+  background: #102b30;
+  overflow: hidden;
+}
+.edit-sample > * { padding: .3rem .85rem; }
+.edit-sample span { font-size: .82rem; color: #b7cfc9; }
+.edit-sample del, .edit-sample ins { grid-column: 1 / -1; text-decoration: none; }
+.edit-sample del { background: #38252d; color: #ffb8a6; }
+.edit-sample ins { background: #0e3c30; color: #93fdc4; }
+.audit-result p { max-width: 42ch; margin: 0; text-align: center; font-size: .94rem; line-height: 1.45; }
+.audit-result code { color: var(--amber); }
+.audit-result button { padding: .6rem .95rem; font-size: .94rem; }
+.audit-result button::before { content: ""; border: .4rem solid transparent; border-left: .65rem solid currentColor; border-right: 0; }
 video { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; background: #0b151e; }
 video:focus-visible { outline-offset: -4px; }
 video::cue { font-size: clamp(.875rem, 2vw, 1.125rem); }
@@ -188,6 +217,7 @@ button { font: inherit; font-weight: 690; cursor: pointer; }
   }
   .demo-caption .link-row > * { justify-content: center; text-align: center; overflow-wrap: anywhere; }
   .caption-toggle { padding-inline: .2rem; }
+  .caption-toggle[hidden] + a { grid-column: 1 / -1; }
 }
 
 .footer-button {
@@ -315,7 +345,7 @@ button { font: inherit; font-weight: 690; cursor: pointer; }
   #sample-questions button { padding-inline: .6rem; }
   .sheet th, .sheet td { padding: .9em .6em; }
   .sheet-bar, .sheet a { padding-inline: .7rem; }
-  .facts a { font-size: .86rem; }
+  .facts a { font-size: .9rem; }
 }
 .watch { padding-block: clamp(1.6rem, 4vw, 3.75rem) 2rem; }
 .watch h1 { font-size: clamp(1.9rem, 4vw, 3.5rem); letter-spacing: -.045em; }
@@ -498,7 +528,33 @@ button { font: inherit; font-weight: 690; cursor: pointer; }
   .sheet-example { max-width: 30rem; }
 }
 @media (max-width: 38rem) {
-  .guide-sheets { grid-template-columns: minmax(0, 1fr); }
-  .guide-sheets a { grid-template-columns: auto 1fr; gap: .1rem .85rem; padding: .7rem 1rem; }
+  .guide-sheets { grid-template-columns: minmax(0, 1fr); gap: .5rem; margin-top: 1.1rem; }
+  .guide-sheets a { grid-template-columns: auto 1fr; gap: .1rem .85rem; padding: .55rem .85rem; }
   .guide-sheets span { grid-row: span 2; }
+  .guide-sheets strong { font-size: 1.1rem; }
+  .section { padding-block: 1.65rem; }
+  .section-title p:not(.eyebrow), .lesson h1 + p, .field-guide > p:not(.eyebrow) { font-size: 1rem; line-height: 1.52; }
+  .section h2, .field-guide h1, .watch h1 { text-wrap: balance; }
+  .field-guide { padding-block: 1.75rem; }
+  .field-guide h2 { margin-top: 1.35em; }
+  .lesson { gap: 1.25rem; padding-block: 1.4rem; }
+  .lesson h1 { font-size: clamp(1.95rem, 8.5vw, 2.45rem); }
+  .lesson .actions { margin-top: 1.1rem; align-items: stretch; }
+  .snippet figcaption, .snippet pre { padding: .8rem; }
+  .snippet figcaption::before { flex: none; }
+  .facts { padding-block: 1.05rem; }
+  .lab { margin-top: 1.15rem; }
+  #sample-questions button { flex: 1 1 auto; justify-content: center; }
+  .packages p:not(.package-type), .capabilities p:not(.package-type) { margin-bottom: .4rem; }
+  .walkthrough { gap: 1.6rem; }
+  .walkthrough .workflow { gap: 1.25rem; }
+  .walkthrough .workflow p { margin-top: .35rem; }
+}
+@media (max-height: 30rem) {
+  .header { min-height: 3.2rem; padding-block: .2rem; }
+  .watch { padding-block: 1rem; }
+  .lesson { padding-block: 1.2rem; }
+  .watch-layout, .walkthrough { justify-items: center; }
+  .watch-next { width: 100%; }
+  .demo { margin-inline: auto; }
 }
