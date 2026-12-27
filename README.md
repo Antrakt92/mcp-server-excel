@@ -1,16 +1,16 @@
-<a href="https://excelmcp-antrakt.vercel.app/?via=github">
-  <picture>
-    <source media="(max-width: 600px)" srcset="docs/fork/shift-studio.svg#mobile">
-    <img width="1280" src="docs/fork/shift-studio.svg" alt="Excel MCP, Antrakt Fork. An AI agent builds a shift tracker, fixes a VBA bug in the overnight calculation and checks that three shifts total 22 hours. Illustrated example.">
-  </picture>
-</a>
-
 <p align="center">
   <a href="https://excelmcp-antrakt.vercel.app/quickstart/?via=github"><strong>Setup</strong></a>
   · <a href="https://github.com/Antrakt92/mcp-server-excel/releases/latest"><strong>Download</strong></a>
   · <a href="https://excelmcp-antrakt.vercel.app/tools/?via=github"><strong>Tools</strong></a>
   · <a href="https://excelmcp-antrakt.vercel.app/?via=github"><strong>Website</strong></a>
 </p>
+
+<a href="https://excelmcp-antrakt.vercel.app/?via=github">
+  <picture>
+    <source media="(max-width: 600px)" srcset="docs/fork/shift-studio.svg#mobile">
+    <img width="1280" src="docs/fork/shift-studio.svg" alt="Excel MCP, Antrakt Fork. An AI agent builds a shift tracker, fixes a VBA bug in the overnight calculation and checks that three shifts total 22 hours. Illustrated example.">
+  </picture>
+</a>
 
 # Excel MCP Server for Windows
 
