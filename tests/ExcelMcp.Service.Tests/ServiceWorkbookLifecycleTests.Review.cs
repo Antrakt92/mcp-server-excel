@@ -2064,31 +2064,52 @@ public sealed partial class ServiceWorkbookLifecycleTests
             sessions[attachedId] = 0;
             var attached = Assert.IsType<AttachedWorkbookBatch>(service.SessionManager.GetSession(attachedId));
             var identity = Assert.IsType<ExcelProcessIdentity>(attached.Owner.ProcessIdentity);
+            using var observer = ExcelNativeProcessObserver.Capture(identity);
+            Assert.Equal(ExcelNativeProcessState.Alive, observer.Observe().State);
             await CloseSessionAsync(service, ownedId, save: false);
             sessions.TryRemove(ownedId, out _);
-            using var entered = new ManualResetEventSlim();
-            using var release = new ManualResetEventSlim();
+            var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             using var wait = new CancellationTokenSource();
-            var operation = Task.Run(() => attached.Execute((context, _) =>
+            var token = wait.Token;
+            Task? nativeCompletion = null;
+            var operation = Task.Run(() =>
             {
-                entered.Set();
-                Assert.True(release.Wait(TimeSpan.FromSeconds(15)));
-                if (closeWorkbook)
-                    context.Book.Close(SaveChanges: false);
-            }, wait.Token));
+                attached.Owner.SetOperationContext("test.attached", default, task => nativeCompletion = task, attachedId);
+                attached.Execute((context, _) =>
+                {
+                    entered.TrySetResult();
+                    release.Task.WaitAsync(TimeSpan.FromSeconds(15)).GetAwaiter().GetResult();
+                    if (closeWorkbook)
+                        context.Book.Close(SaveChanges: false);
+                }, token);
+            });
+            Task first;
             try
             {
-                Assert.True(entered.Wait(TimeSpan.FromSeconds(10)));
+                // Observe a pre-callback failure directly instead of reporting an entry timeout.
+                var deadline = Task.Delay(TimeSpan.FromSeconds(10), token);
+                first = await Task.WhenAny(entered.Task, operation, deadline);
+                if (first == operation)
+                {
+                    await operation;
+                    Assert.Fail("Attached execution finished before the callback started.");
+                }
                 wait.Cancel();
-                await Assert.ThrowsAnyAsync<OperationCanceledException>(() => operation);
-                Assert.True(attached.Owner.OperationStatus.ExecutionPending);
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(() => operation.WaitAsync(TimeSpan.FromSeconds(10)));
+                if (first == entered.Task)
+                    Assert.True(attached.Owner.OperationStatus.ExecutionPending);
             }
             finally
             {
-                release.Set();
+                release.TrySetResult();
+                // Cancelling the caller's wait does not stop work already taken by the Excel thread.
+                if (nativeCompletion is not null)
+                    await nativeCompletion.WaitAsync(TimeSpan.FromSeconds(10));
             }
-            Assert.True(SpinWait.SpinUntil(
-                () => !attached.Owner.OperationStatus.ExecutionPending, TimeSpan.FromSeconds(10)));
+            Assert.True(first == entered.Task, "The attached callback did not start within 10 seconds.");
+            Assert.NotNull(nativeCompletion);
+            Assert.False(attached.Owner.OperationStatus.ExecutionPending);
             Assert.True(attached.HasTimedOutOperation);
             service.SessionManager.Dispose();
             sessions.TryRemove(attachedId, out _);
@@ -2098,9 +2119,14 @@ public sealed partial class ServiceWorkbookLifecycleTests
                 Assert.True(SpinWait.SpinUntil(() => OwnedProcessGuard.TryConfirmExited(identity),
                     TimeSpan.FromSeconds(15)),
                     $"The empty test-owned Excel process did not exit: {identity}.");
+                var exit = observer.Observe();
+                Assert.Equal(ExcelNativeProcessState.Exited, exit.State);
+                Assert.Equal(0u, exit.ExitCode);
+                Assert.Null(exit.NativeError);
                 return;
             }
 
+            Assert.Equal(ExcelNativeProcessState.Alive, observer.Observe().State);
             using var verifier = new ExcelMcpService();
             var survivor = await DiscoverReviewWorkbookAsync(verifier, name);
             Assert.False(survivor.GetProperty("saved").GetBoolean());
