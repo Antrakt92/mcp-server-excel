@@ -45,7 +45,7 @@ After a lost reply, reconnect through the client. A changed controllerId indicat
 - [Interpret cell scan coverage and VBA differences](https://github.com/Antrakt92/mcp-server-excel/blob/main/docs/reference/workbook.md#compare-saved-workbook-packages)
 - [Check saved print areas and export a PDF](https://github.com/Antrakt92/mcp-server-excel/blob/main/docs/reference/workbook.md#check-a-report-before-printing)
 - [Agent workflows](https://github.com/Antrakt92/mcp-server-excel/blob/main/docs/fork/AGENT-WORKFLOWS.md)
-- [Search tools and actions](https://excelmcp-antrakt.vercel.app/tools/). This 5.21.0 index lists MCP tool names and action values. Check the connected server's tools/list for its current input schemas.
+- [Search tools and actions](https://excelmcp-antrakt.vercel.app/tools/). This 5.22.0 index lists MCP tool names and action values. Check the connected server's tools/list for its current input schemas.
 - [Feature guides](https://github.com/Antrakt92/mcp-server-excel/blob/main/FEATURES.md)
 - [Demo transcript](https://excelmcp-antrakt.vercel.app/demo/#demo-transcript)
 - [Demo result JSON](https://excelmcp-antrakt.vercel.app/demo-receipt.json)
