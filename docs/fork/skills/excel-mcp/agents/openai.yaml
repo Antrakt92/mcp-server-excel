@@ -1,0 +1,4 @@
+interface:
+  display_name: "Excel MCP"
+  short_description: "Build, inspect and verify workbooks in desktop Excel"
+  default_prompt: "Use $excel-mcp to choose the right workbook and verify the requested Excel task."

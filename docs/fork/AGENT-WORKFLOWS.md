@@ -3,6 +3,9 @@
 These workflows describe the development branch. Discover the running tool
 schema or CLI help before using an option with an older installed release.
 
+For a worked example, open the [optional Excel MCP skill](skills/excel-mcp/SKILL.md).
+It contains six short guides you can use independently of your client.
+
 ## Development build identity
 
 Before source validation, identify the checkout, branch/base and uncommitted

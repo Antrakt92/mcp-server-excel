@@ -51,6 +51,12 @@ The **Antrakt Fork** builds on [Stefan Broenner’s ExcelMcp](https://github.com
 
 [Why this fork](https://excelmcp-antrakt.vercel.app/why/?via=github) · [Agent workflows](docs/fork/AGENT-WORKFLOWS.md) · [Power Query walkthrough](https://excelmcp-antrakt.vercel.app/power-query/?via=github) · [Sharing results with ChatGPT](https://excelmcp-antrakt.vercel.app/chatgpt/?via=github)
 
+## Optional agent skill
+
+[Excel MCP skill](docs/fork/skills/excel-mcp/SKILL.md) · [Try the two-workbook exercise](docs/fork/skills/excel-mcp/references/audit.md) · [Build a shift tracker](docs/fork/skills/excel-mcp/references/application.md)
+
+If your client supports `SKILL.md`, copy the complete [`excel-mcp` folder](docs/fork/skills/excel-mcp) from this repository into its skills directory. Keep `references` and `agents` beside `SKILL.md`. Otherwise open a guide and share the relevant steps with your agent. The guides are optional and separate from the server downloads.
+
 ## Connect an MCP client
 
 For MCPB, verify the download, then use the desktop client's extension installer. In Claude Desktop, select the local bundle in the extension settings if your device policy allows unsigned extensions. If you already configured Excel MCP manually, keep one connection so the tool list stays unambiguous.
