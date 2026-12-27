@@ -68,7 +68,8 @@ test("all published pages have a canonical address and one set of opt-in control
     for (const needle of ['id="analytics-preferences"', 'id="open-analytics-preferences"', 'analytics.js"', 'rel="canonical" href="' + url + '"']) {
       assert.equal(html.split(needle).length, 2, url + " " + needle);
     }
-    assert.doesNotMatch(html, /googletagmanager\.com/);
+    // Scan the full HTML for any hard-coded tag, including in resource hints.
+    assert.equal(html.toLowerCase().includes("googletagmanager.com"), false, url);
     count++;
   }
   assert.ok(count > 0);
