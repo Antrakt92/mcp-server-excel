@@ -88,9 +88,9 @@ internal static class CliTelemetry
         {
             stopwatch.Stop();
             var invocationTelemetry = CurrentInvocationTelemetry.Value;
-            string? resultErrorCategory = null;
-            var negativeResult = response?.Success == true &&
-                ServiceResultOutcome.TryReadNegative(response.Result, out _, out resultErrorCategory, request.Command);
+            var resultErrorCategory = response?.Success == true
+                ? ServiceResultOutcome.ErrorCategory(response, request.Command) : null;
+            var negativeResult = resultErrorCategory is not null;
             var expectedNegative = resultErrorCategory != "InvalidResponse" && IsExpectedNegative(request, response);
             var succeeded = response?.Success == true && (!negativeResult || expectedNegative);
             var trackedFailureCategory = response?.ErrorCategory

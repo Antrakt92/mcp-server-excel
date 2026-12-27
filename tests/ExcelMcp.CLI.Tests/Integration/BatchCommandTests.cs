@@ -147,11 +147,12 @@ public sealed class BatchCommandTests : IDisposable
     // ============================================
 
     [Theory]
-    [InlineData("session.open", """{"success":true}""", false)]
-    [InlineData("session.create", """{"success":true,"sessionId":42}""", false)]
-    [InlineData("session.attach", """{"success":true,"sessionId":" "}""", true)]
+    [InlineData("session.open", """{"success":true}""", false, null)]
+    [InlineData("session.create", """{"success":true,"sessionId":42}""", false, null)]
+    [InlineData("session.attach", """{"success":true,"sessionId":" "}""", true, null)]
+    [InlineData("session.open", """{"success":true,"sessionId":"already-open"}""", false, "new-session")]
     public async Task MalformedStartupReply_PreservesEarlierResultsAndStopsBatch(
-        string command, string reply, bool explicitDefault)
+        string command, string reply, bool explicitDefault, string? conflictingEnvelopeSessionId)
     {
         var commands = JsonSerializer.Serialize(new object[]
         {
@@ -163,7 +164,9 @@ public sealed class BatchCommandTests : IDisposable
                     ? JsonSerializer.SerializeToElement(new { workbookId = "fixture-workbook" })
                     : JsonSerializer.SerializeToElement(new { filePath = @"C:\fixture.xlsx" })
             },
-            new { command = "sheet.list", sessionId = "already-open" }
+            conflictingEnvelopeSessionId is null
+                ? new { command = "sheet.list", sessionId = "already-open" }
+                : new { command = "sheet.list" }
         });
         var sent = new List<string>();
         var result = await InProcessCliHelper.RunAsync(
@@ -174,6 +177,7 @@ public sealed class BatchCommandTests : IDisposable
                 return new ServiceResponse
                 {
                     Success = true,
+                    SessionId = request.Command == command ? conflictingEnvelopeSessionId : null,
                     Result = request.Command == command ? reply : """{"success":true,"sheets":[]}"""
                 };
             },
@@ -489,6 +493,27 @@ public sealed class BatchCommandTests : IDisposable
     }
 
     [Theory]
+    [InlineData("{}")]
+    [InlineData("""{"running":true,"processId":12,"sessionCount":-1,"startTime":"2026-01-01T00:00:00Z"}""")]
+    public async Task Batch_InvalidServiceStatus_StopsBeforeNextCommandWhenRequested(string payload)
+    {
+        using var output = new FlushRecordingWriter();
+        var client = new StartupFailingBatchClient(
+            _ => Task.FromResult<ICliRequestClient>(new DeferredBatchClient()),
+            _ => new ServiceResponse { Success = true, Result = payload });
+        var runtime = new CliCommandRuntime(client,
+            new StringReader("""[{"command":"service.status"},{"command":"diag.ping"}]"""),
+            output, new StringWriter(), isOutputRedirected: true, daemonConnection: client);
+
+        Assert.Equal(1, await Program.RunAsync(["--quiet", "batch", "--stop-on-error"], runtime));
+        Assert.Equal(1, client.ControlRequests);
+        Assert.Equal(0, client.ConnectAttempts);
+        using var item = JsonDocument.Parse(output.ToString());
+        Assert.False(item.RootElement.GetProperty("success").GetBoolean());
+        Assert.Equal("InvalidResponse", item.RootElement.GetProperty("error").GetProperty("category").GetString());
+    }
+
+    [Theory]
     [InlineData("service.status", "{}")]
     [InlineData("service.ping", "{}")]
     [InlineData("service.shutdown", "{}")]
@@ -514,7 +539,9 @@ public sealed class BatchCommandTests : IDisposable
                 return new ServiceResponse
                 {
                     Success = true,
-                    Result = """{"message":"control"}"""
+                    Result = request.Command == "service.status"
+                        ? """{"message":"control","running":true,"processId":12,"sessionCount":0,"startTime":"2026-01-01T00:00:00Z"}"""
+                        : """{"message":"control"}"""
                 };
             });
         var runtime = new CliCommandRuntime(client,

@@ -44,13 +44,8 @@ public static class ExcelToolsBase
         return ReadServiceResponse(response, command);
     }
 
-    internal static ResultJson ReadServiceResponse(ServiceResponse response, string command, JsonDocumentOptions documentOptions = default)
-    {
-        var contract = ServiceRegistry.GetResultContract(command);
-        return ResultJson.Read(response.Result, command, documentOptions, response.Success, response.ErrorMessage,
-            response.ErrorCategory, response.SessionId, response.ExceptionType, response.HResult,
-            response.InnerError, response.PartialState, contract);
-    }
+    internal static ResultJson ReadServiceResponse(ServiceResponse response, string command) =>
+        response.ReadCommandResult(command);
 
     public static Task<CallToolResult> ExecuteToolActionAsync(
         string toolName,

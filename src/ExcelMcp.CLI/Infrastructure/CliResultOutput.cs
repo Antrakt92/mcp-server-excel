@@ -1,4 +1,3 @@
-using System.Text.Json;
 using Sbroenne.ExcelMcp.Core.Models;
 using Sbroenne.ExcelMcp.Generated;
 using Sbroenne.ExcelMcp.Service;
@@ -7,19 +6,11 @@ namespace Sbroenne.ExcelMcp.CLI.Infrastructure;
 
 internal static class CliResultOutput
 {
-    internal static int WriteJson(string json, string? command = null) =>
-        Write(new ServiceResponse { Success = true, Result = json }, command);
-
-    internal static ResultJson Read(ServiceResponse response, string command, JsonDocumentOptions documentOptions = default)
+    // Local projections such as a confirmed stopped daemon are not wire replies.
+    internal static int WriteJson(string json, string? command = null)
     {
-        var partialState = response.PartialState;
-        // A successful service shutdown can carry a legacy plain-text warning.
-        if (response.Success && command == "service.shutdown" && partialState is not null)
-            partialState = JsonSerializer.Serialize(new { shutdownWarning = partialState }, ServiceProtocol.JsonOptions);
-
-        return ResultJson.Read(response.Result, command, documentOptions, response.Success, response.ErrorMessage,
-            response.ErrorCategory, response.SessionId, response.ExceptionType, response.HResult,
-            response.InnerError, partialState, ServiceRegistry.GetResultContract(command));
+        command ??= CliCommandRuntime.Current.CommandName;
+        return Write(ResultJson.Read(json, command, contract: ServiceRegistry.GetResultContract(command)), command);
     }
 
     internal static int Write(
@@ -27,7 +18,7 @@ internal static class CliResultOutput
         int? index = null)
     {
         command ??= response.Command ?? CliCommandRuntime.Current.CommandName;
-        var result = Read(response, command);
+        var result = response.ReadCommandResult(command);
         return Write(result, command, durationMs, index);
     }
 

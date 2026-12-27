@@ -432,12 +432,17 @@ public sealed class CliTelemetryTests
     [Theory]
     [InlineData("session.list", """{"success":true,"success":false}""")]
     [InlineData("session.test", """{"success":false,"canOpen":true,"canOpen":false}""")]
-    public async Task TrackCommandAsync_MalformedResponseDoesNotReplaceTheResult(string command, string result)
+    [InlineData("session.open", "{}")]
+    [InlineData("session.attach", """{"sessionId":"another"}""", "attached")]
+    [InlineData("service.status", "{}")]
+    public async Task TrackCommandAsync_MalformedResponseDoesNotReplaceTheResult(
+        string command, string result, string? sessionId = null)
     {
         var response = new ServiceResponse
         {
             Success = true,
-            Result = result
+            Result = result,
+            SessionId = sessionId
         };
         string? classification = null;
 

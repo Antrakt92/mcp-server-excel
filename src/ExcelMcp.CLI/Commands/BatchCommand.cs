@@ -438,8 +438,7 @@ internal sealed class BatchCommand : AsyncCommand<BatchCommand.Settings>
             ResultJson outcome;
             try
             {
-                outcome = response.ValidateBatchStartupResult(command,
-                    connection.ReadResponse(request, response, receiptLookups[i]));
+                outcome = connection.ReadResponse(request, response, receiptLookups[i]);
             }
             // Duplicate JSON properties can throw ArgumentException when JsonObject first reads them.
             catch (Exception ex) when (ex is JsonException or ArgumentException)
@@ -448,7 +447,7 @@ internal sealed class BatchCommand : AsyncCommand<BatchCommand.Settings>
                 var message = readOnly
                     ? "The daemon returned an invalid response for this read operation."
                     : "The daemon returned an invalid response. Command completion could not be confirmed.";
-                outcome = response.ReadMalformedBatchResult(command, request.SessionId, ex, message, readOnly);
+                outcome = response.ReadMalformedResult(command, request.SessionId, ex, message, readOnly);
             }
             // Auto-capture sessionId from session.open/create/attach results
             if (outcome.Success && connection.ActiveSession == null &&
@@ -525,7 +524,7 @@ internal sealed class BatchCommand : AsyncCommand<BatchCommand.Settings>
                 OperationReceipts.LookupCommand when lookupId.HasValue =>
                     SessionOperationResultCommand.ReadResponse(
                         response, runtime.DaemonConnection, _pipeName, lookupId.Value, ServiceProtocol.BatchResponseDocumentOptions),
-                _ => CliResultOutput.Read(response, request.Command, ServiceProtocol.BatchResponseDocumentOptions)
+                _ => response.ReadCommandResult(request.Command, ServiceProtocol.BatchResponseDocumentOptions)
             };
 
         public void Dispose() => _client?.Dispose();

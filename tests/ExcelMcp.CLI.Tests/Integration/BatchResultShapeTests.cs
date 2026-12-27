@@ -221,7 +221,13 @@ public sealed class BatchResultShapeTests
                 calls++;
                 Assert.Equal(command, request.Command);
                 Assert.Equal("{}", request.Args);
-                return new ServiceResponse { Success = true, Result = """{"running":true}""" };
+                return new ServiceResponse
+                {
+                    Success = true,
+                    Result = command == "service.status"
+                        ? """{"running":true,"processId":12,"sessionCount":0,"startTime":"2026-01-01T00:00:00Z"}"""
+                        : """{"running":true}"""
+                };
             },
             $$$"""{"command":"{{{command}}}","args":{}}""");
 

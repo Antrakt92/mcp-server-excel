@@ -218,56 +218,22 @@ internal sealed class ServiceStatusCommand : AsyncCommand
                 pipeName,
                 request,
                 cancellationToken));
-        if (response.Success && response.Result != null)
-        {
-            ServiceStatus? status;
-            try
-            {
-                status = ServiceProtocol.Deserialize<ServiceStatus>(response.Result);
-            }
-            catch (JsonException)
-            {
-                CliTelemetry.RecordFinalFailure("InvalidResponse");
-                throw;
-            }
-            if (status != null)
-            {
-                var (retained, retainedError) = ReadRetainedExcelProcesses(pipeName, serviceRunning: true);
-                CliResultOutput.WriteJson(JsonSerializer.Serialize(new
-                {
-                    success = retainedError is null,
-                    daemonState = DaemonConnectionPolicy.RunningState,
-                    running = status.Running,
-                    processId = status.ProcessId,
-                    sessionCount = status.SessionCount,
-                    startTime = status.StartTime,
-                    uptime = status.Uptime.ToString(@"d\.hh\:mm\:ss", CultureInfo.InvariantCulture),
-                    retainedExcelProcessCount = retained?.Count,
-                    retainedExcelProcesses = retained,
-                    recoveryMessage = retained?.Count > 0 ? OwnedProcessCleanup.RecoveryMessage : null,
-                    retainedExcelError = retainedError,
-                    errorMessage = retainedError
-                }, ServiceProtocol.JsonOptions));
-                return retainedError is null ? 0 : 1;
-            }
-        }
-
         if (response.Success)
         {
-            response = new ServiceResponse
+            var result = response.ReadServiceStatus(out var status);
+            if (status is null)
             {
-                Success = false,
-                Command = "service.status",
-                ErrorCategory = "InvalidResponse",
-                ErrorMessage = "Service returned an invalid status response."
-            };
-            CliTelemetry.RecordFinalFailure(response.ErrorCategory);
+                CliTelemetry.RecordFinalFailure(result.Error?["category"]?.GetValue<string>() ?? "InvalidResponse");
+                return CliResultOutput.Write(result, request.Command);
+            }
+
+            return WriteStatus(pipeName, status);
         }
 
         var failureState = DaemonConnectionPolicy.ResolveFailureState(pipeName, response);
-        if (failureState.Name == DaemonConnectionPolicy.StoppedState)
+        if (failureState.Name == DaemonConnectionPolicy.StoppedState && response.PartialState is null)
         {
-            return WriteStoppedStatus(pipeName);
+            return WriteStatus(pipeName, status: null);
         }
 
         var (retainedProcesses, retainedErrorMessage) = ReadRetainedExcelProcesses(pipeName, failureState.Running);
@@ -275,25 +241,25 @@ internal sealed class ServiceStatusCommand : AsyncCommand
             retainedProcesses, retainedErrorMessage);
     }
 
-    private static int WriteStoppedStatus(string pipeName)
+    private static int WriteStatus(string pipeName, ServiceStatus? status)
     {
-        var (retained, retainedError) = ReadRetainedExcelProcesses(pipeName, serviceRunning: false);
-        CliResultOutput.WriteJson(JsonSerializer.Serialize(new
+        bool running = status is not null;
+        var (retained, retainedError) = ReadRetainedExcelProcesses(pipeName, running);
+        return CliResultOutput.WriteJson(JsonSerializer.Serialize(new
         {
             success = retainedError is null,
-            daemonState = DaemonConnectionPolicy.StoppedState,
-            running = false,
-            processId = 0,
-            sessionCount = 0,
-            startTime = (DateTime?)null,
-            uptime = TimeSpan.Zero.ToString(@"d\.hh\:mm\:ss", CultureInfo.InvariantCulture),
+            daemonState = running ? DaemonConnectionPolicy.RunningState : DaemonConnectionPolicy.StoppedState,
+            running,
+            processId = status?.ProcessId ?? 0,
+            sessionCount = status?.SessionCount ?? 0,
+            startTime = status?.StartTime,
+            uptime = (status?.Uptime ?? TimeSpan.Zero).ToString(@"d\.hh\:mm\:ss", CultureInfo.InvariantCulture),
             retainedExcelProcessCount = retained?.Count,
             retainedExcelProcesses = retained,
             recoveryMessage = retained?.Count > 0 ? OwnedProcessCleanup.RecoveryMessage : null,
             retainedExcelError = retainedError,
             errorMessage = retainedError
         }, ServiceProtocol.JsonOptions));
-        return retainedError is null ? 0 : 1;
     }
 
     private static (IReadOnlyList<OwnedProcessCleanup.RetainedExcelProcess>? Processes, string? Error)

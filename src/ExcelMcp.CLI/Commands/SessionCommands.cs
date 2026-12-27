@@ -22,8 +22,6 @@ internal sealed class SessionDiscoverCommand : AsyncCommand
         var request = new ServiceRequest { Command = "session.discover" };
         var response = await CliTelemetry.TrackCommandAsync(
             request, () => client.SendAsync(request, cancellationToken));
-        if (!response.Success)
-            return CliErrorOutput.WriteServiceError(response);
         return CliResultOutput.Write(response, request.Command);
     }
 }
@@ -45,8 +43,6 @@ internal sealed class SessionAttachCommand : AsyncCommand<SessionAttachCommand.S
         };
         var response = await CliTelemetry.TrackCommandAsync(
             request, () => client.SendAsync(request, cancellationToken));
-        if (!response.Success)
-            return CliErrorOutput.WriteServiceError(response);
         return CliResultOutput.Write(response, request.Command);
     }
 
@@ -95,14 +91,7 @@ internal sealed class SessionCreateCommand : AsyncCommand<SessionCreateCommand.S
             request,
             () => client.SendAsync(request, cancellationToken));
 
-        if (response.Success)
-        {
-            return CliResultOutput.Write(response, request.Command);
-        }
-        else
-        {
-            return CliErrorOutput.WriteServiceError(response);
-        }
+        return CliResultOutput.Write(response, request.Command);
     }
 
     internal sealed class Settings : CommandSettings
@@ -160,14 +149,7 @@ internal sealed class SessionOpenCommand : AsyncCommand<SessionOpenCommand.Setti
             request,
             () => client.SendAsync(request, cancellationToken));
 
-        if (response.Success)
-        {
-            return CliResultOutput.Write(response, request.Command);
-        }
-        else
-        {
-            return CliErrorOutput.WriteServiceError(response);
-        }
+        return CliResultOutput.Write(response, request.Command);
     }
 
     internal sealed class Settings : CommandSettings
@@ -202,9 +184,6 @@ internal sealed class SessionSaveCommand : AsyncCommand<SessionSaveCommand.Setti
         var request = new ServiceRequest { Command = "session.save", SessionId = settings.SessionId };
         var response = await CliTelemetry.TrackCommandAsync(
             request, () => client.SendAsync(request, cancellationToken));
-        if (!response.Success)
-            return CliErrorOutput.WriteServiceError(response);
-
         return CliResultOutput.Write(response, request.Command);
     }
 
@@ -361,7 +340,8 @@ internal sealed class SessionOperationResultCommand : AsyncCommand<SessionOperat
         Guid operationId,
         JsonDocumentOptions documentOptions = default)
     {
-        if (!response.Success && connection.ResolveFailureState(pipeName, response).Name == DaemonConnectionPolicy.StoppedState)
+        if (!response.Success && response.PartialState is null &&
+            connection.ResolveFailureState(pipeName, response).Name == DaemonConnectionPolicy.StoppedState)
         {
             return ResultJson.Read(JsonSerializer.Serialize(new
             {
@@ -372,7 +352,7 @@ internal sealed class SessionOperationResultCommand : AsyncCommand<SessionOperat
             }, ServiceProtocol.JsonOptions), OperationReceipts.LookupCommand);
         }
 
-        return CliResultOutput.Read(response, OperationReceipts.LookupCommand, documentOptions);
+        return response.ReadCommandResult(OperationReceipts.LookupCommand, documentOptions);
     }
 
     internal sealed class Settings : CommandSettings
@@ -565,7 +545,7 @@ internal sealed class SessionTestCommand : AsyncCommand<SessionTestCommand.Setti
         ResultJson result;
         try
         {
-            result = CliResultOutput.Read(response, request.Command);
+            result = response.ReadCommandResult(request.Command);
         }
         catch (JsonException)
         {

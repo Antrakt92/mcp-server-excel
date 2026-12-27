@@ -174,6 +174,23 @@ public sealed class BatchToolProtocolTests(RecordingProgramTransportFixture fixt
         Assert.Equal(command, output.RootElement.GetProperty("results")[0].GetProperty("command").GetString());
     }
 
+    [Fact]
+    public async Task UnverifiedSave_StopsBeforeDiscardingTheWorkbook()
+    {
+        var arguments = Arguments("""[{"command":"session.save"},{"command":"session.close","args":{"save":false}}]""");
+        arguments.Remove("stop_on_error");
+        var call = await fixture.CallSequenceAsync("batch", arguments, new ServiceResponse
+        {
+            ErrorCategory = "Busy",
+            PartialState = """{"outcome":"unknown","save":{"hasUnsavedChanges":null}}"""
+        });
+
+        Assert.True(call.Result.IsError);
+        RecordingToolTest.AssertRequest(Assert.Single(call.Requests), "session.save", "recording-session", null);
+        using var output = Parse(call.Result);
+        Assert.Equal(1, output.RootElement.GetProperty("executedCount").GetInt32());
+    }
+
     [Theory]
     [InlineData("Timeout", null)]
     [InlineData("Cancelled", null)]
@@ -324,11 +341,12 @@ public sealed class BatchToolProtocolTests(RecordingProgramTransportFixture fixt
     }
 
     [Theory]
-    [InlineData("session.open", """{"success":true}""", false)]
-    [InlineData("session.create", """{"success":true,"sessionId":42}""", false)]
-    [InlineData("session.attach", """{"success":true,"sessionId":" "}""", true)]
+    [InlineData("session.open", """{"success":true}""", false, null)]
+    [InlineData("session.create", """{"success":true,"sessionId":42}""", false, null)]
+    [InlineData("session.attach", """{"success":true,"sessionId":" "}""", true, null)]
+    [InlineData("session.open", """{"success":true,"sessionId":"already-open"}""", false, "new-session")]
     public async Task MalformedStartupReply_PreservesEarlierResultsAndStopsBatch(
-        string command, string reply, bool explicitDefault)
+        string command, string reply, bool explicitDefault, string? conflictingEnvelopeSessionId)
     {
         var arguments = Arguments(JsonSerializer.Serialize(new object[]
         {
@@ -340,13 +358,15 @@ public sealed class BatchToolProtocolTests(RecordingProgramTransportFixture fixt
                     ? JsonSerializer.SerializeToElement(new { workbookId = "fixture-workbook" })
                     : JsonSerializer.SerializeToElement(new { filePath = @"C:\fixture.xlsx" })
             },
-            new { command = "sheet.list", sessionId = "already-open" }
+            conflictingEnvelopeSessionId is null
+                ? new { command = "sheet.list", sessionId = "already-open" }
+                : new { command = "sheet.list" }
         }));
         if (!explicitDefault)
             arguments.Remove("workbook_session_id");
         var call = await fixture.CallSequenceAsync("batch", arguments,
             RecordingToolTest.Success("""{"success":true,"sheets":[]}"""),
-            RecordingToolTest.Success(reply),
+            new ServiceResponse { Success = true, SessionId = conflictingEnvelopeSessionId, Result = reply },
             RecordingToolTest.Success("""{"success":true,"sheets":[]}"""));
 
         Assert.True(call.Result.IsError);

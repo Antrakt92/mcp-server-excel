@@ -242,8 +242,7 @@ public static partial class ExcelBatchTool
             cancellationToken: cancellationToken, operationId: operationId);
         try
         {
-            return response.ValidateBatchStartupResult(command,
-                ExcelToolsBase.ReadServiceResponse(response, command, ServiceProtocol.BatchResponseDocumentOptions));
+            return response.ReadCommandResult(command, ServiceProtocol.BatchResponseDocumentOptions);
         }
         // JsonObject can also reject duplicate reply properties on first access.
         catch (Exception ex) when (ex is JsonException or ArgumentException)
@@ -252,7 +251,7 @@ public static partial class ExcelBatchTool
             var message = readOnly
                 ? "The service returned an invalid response for this read operation."
                 : "The service returned an invalid response. Command completion could not be confirmed.";
-            return response.ReadMalformedBatchResult(command, sessionId, ex, message, readOnly);
+            return response.ReadMalformedResult(command, sessionId, ex, message, readOnly);
         }
     }
 

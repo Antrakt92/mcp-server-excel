@@ -89,22 +89,72 @@ public sealed class ServiceResponse
     /// <summary>JSON-serialized result data.</summary>
     public string? Result { get; init; }
 
-    internal ResultJson ValidateBatchStartupResult(string command, ResultJson result)
+    private ResultJson ReadPayload(string command, JsonDocumentOptions options)
     {
-        if (!result.Success || command is not ("session.open" or "session.create" or "session.attach"))
-            return result;
+        var partialState = PartialState;
+        // A successful service shutdown can carry a legacy plain-text warning.
+        if (Success && command == "service.shutdown" && partialState is not null)
+            partialState = JsonSerializer.Serialize(new { shutdownWarning = partialState }, ServiceProtocol.JsonOptions);
 
-        if (result.Data is JsonObject data && data["sessionId"] is JsonValue value &&
-            value.TryGetValue<string>(out var sessionId) && !string.IsNullOrWhiteSpace(sessionId))
-            return result;
+        return ResultJson.Read(Result, command, options, Success, ErrorMessage, ErrorCategory,
+            SessionId, ExceptionType, HResult, InnerError, partialState, ServiceRegistry.GetResultContract(command));
+    }
+
+    internal ResultJson ReadCommandResult(string command, JsonDocumentOptions documentOptions = default)
+    {
+        if (command == "service.status")
+            return ReadServiceStatus(out _);
+        if (command is not ("session.open" or "session.create" or "session.attach"))
+            return ReadPayload(command, documentOptions);
 
         const string message = "Workbook startup returned no valid session ID. Inspect session status before continuing.";
-        return ReadMalformedBatchResult(command, requestSessionId: null, new JsonException(message), message, readOnly: false);
+        try
+        {
+            var result = ReadPayload(command, ServiceProtocol.BatchResponseDocumentOptions);
+            if (!result.Success || (result.Data is JsonObject data && data["sessionId"] is JsonValue value &&
+                value.TryGetValue<string>(out var sessionId) && !string.IsNullOrWhiteSpace(sessionId) &&
+                (SessionId is null || SessionId == sessionId)))
+                return result;
+        }
+        catch (JsonException ex)
+        {
+            return ReadMalformedResult(command, requestSessionId: null, ex, message, readOnly: false);
+        }
+        return ReadMalformedResult(command, requestSessionId: null, new JsonException(message), message, readOnly: false);
+    }
+
+    internal ResultJson ReadServiceStatus(out ServiceStatus? status)
+    {
+        const string command = "service.status";
+        const string message = "Service returned an invalid status response.";
+        status = null;
+        try
+        {
+            var result = ReadPayload(command, ServiceProtocol.BatchResponseDocumentOptions);
+            if (!result.Success)
+                return result;
+
+            // An empty object deserializes as a stopped service with zero sessions.
+            // Only a live controller can issue a successful status reply.
+            var observed = result.Data is JsonObject data && data["sessionCount"] is not null
+                ? data.Deserialize<ServiceStatus>(ServiceProtocol.JsonOptions)
+                : null;
+            if (observed is { Running: true, ProcessId: > 0, SessionCount: >= 0 } && observed.StartTime != default)
+            {
+                status = observed;
+                return result;
+            }
+        }
+        catch (JsonException ex)
+        {
+            return ReadMalformedResult(command, null, ex, message, readOnly: true);
+        }
+        return ReadMalformedResult(command, null, new JsonException(message), message, readOnly: true);
     }
 
     [System.Diagnostics.CodeAnalysis.SuppressMessage("ErrorHandling", "EXL002",
         Justification = "The fallback preserves the original service error or reports an invalid reply explicitly. Only malformed optional state is omitted.")]
-    internal ResultJson ReadMalformedBatchResult(
+    internal ResultJson ReadMalformedResult(
         string command, string? requestSessionId, Exception parseError, string invalidResponseMessage, bool readOnly)
     {
         JsonElement? retainedState = null;
