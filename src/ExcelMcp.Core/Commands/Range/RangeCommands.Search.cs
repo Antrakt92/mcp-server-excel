@@ -65,7 +65,7 @@ public partial class RangeCommands
                 for (int index = 0; index < lookIns.Count; index++)
                 {
                     // The final pass only checks earlier addresses; its new matches need no storage.
-                    AddFindMatches(range, singleCell, result, findOptions, maxMatches, lookIns[index], ct, matchedAddresses,
+                    AddFindMatches(ctx, range, singleCell, result, findOptions, maxMatches, lookIns[index], ct, matchedAddresses,
                         recordMatches: index < lookIns.Count - 1);
                 }
 
@@ -119,7 +119,7 @@ public partial class RangeCommands
             SearchOrder: Excel.XlSearchOrder.xlByRows, SearchDirection: Excel.XlSearchDirection.xlNext,
             MatchCase: matchCase, MatchByte: false, SearchFormat: false);
 
-    private static void AddFindMatches(Excel.Range range, bool singleCell, RangeFindResult result, FindOptions options, int maxMatches,
+    private static void AddFindMatches(ExcelContext context, Excel.Range range, bool singleCell, RangeFindResult result, FindOptions options, int maxMatches,
         Excel.XlFindLookIn lookIn, CancellationToken ct, HashSet<string>? matchedAddresses, bool recordMatches)
     {
         VisitMatches(range, singleCell, result.SearchValue, options, lookIn, ct,
@@ -132,12 +132,14 @@ public partial class RangeCommands
                     result.TotalCount++;
                     if (result.MatchingCells.Count < maxMatches)
                     {
+                        var value = ReadCellValue(context, cell, out int? errorCode);
                         result.MatchingCells.Add(new RangeCell
                         {
                             Address = address,
                             Row = cell.Row,
                             Column = cell.Column,
-                            Value = cell.Value2
+                            Value = value,
+                            ExcelErrorCode = errorCode
                         });
                     }
                 }

@@ -1,4 +1,5 @@
 using Sbroenne.ExcelMcp.Core.Commands.Range;
+using Sbroenne.ExcelMcp.Core.Models;
 using Xunit;
 
 namespace Sbroenne.ExcelMcp.Service.Tests;
@@ -23,6 +24,7 @@ public sealed partial class PersistentServiceTablePreflightTests
         Assert.Equal(1, result.ColumnCount);
         Assert.Equal(1, result.RowCount);
         Assert.Null(Assert.Single(Assert.Single(result.Data)));
+        Assert.Empty(result.CellErrors);
     }
 
     [Fact]
@@ -31,16 +33,81 @@ public sealed partial class PersistentServiceTablePreflightTests
         const int number = -2146826281;
         var batch = _fixture.BatchToken;
         var sheet = _fixture.CreateTestSheet(batch);
-        RequireSuccess(_rangeCommands.SetValues(batch, sheet, "D8:E9", [["Number", "Formula"], [number, null]]));
-        RequireSuccess(_tableCommands.Create(batch, sheet, "TypedErrorTable", "D8:E9", true));
+        RequireSuccess(_rangeCommands.SetValues(batch, sheet, "D8:F9",
+            [["Number", "Formula", "Text"], [number, null, "'#DIV/0!"]]));
+        RequireSuccess(_tableCommands.Create(batch, sheet, "TypedErrorTable", "D8:F9", true));
         RequireSuccess(_rangeCommands.SetFormulas(batch, sheet, "E9", [["=1/0"]]));
 
         var result = RequireSuccess(_tableCommands.GetData(batch, "TypedErrorTable"));
 
         var row = Assert.Single(result.Data);
-        Assert.Equal(2, row.Count);
+        Assert.Equal(3, row.Count);
         RangeReadAssertions.Number(number, row[0]);
         Assert.Equal("#DIV/0!", row[1]);
+        Assert.Equal("#DIV/0!", row[2]);
+        Assert.Equal(new TableDataCellError(1, 2, sheet, "$E$9", number, "#DIV/0!"), Assert.Single(result.CellErrors));
+    }
+
+    [Fact]
+    public void GetData_VisibleErrorsUseOutputIndicesAndOriginalCellsAcrossTiles()
+    {
+        var batch = _fixture.BatchToken;
+        var sheet = _fixture.CreateTestSheet(batch);
+        List<List<object?>> rows = [["Item", "Status"]];
+        for (int item = 1; item <= 502; item++)
+        {
+            rows.Add([item, item switch
+            {
+                1 => "'#N/A",
+                2 => "=1/0",
+                501 => "=NA()",
+                _ => "ok"
+            }]);
+        }
+        RequireSuccess(_rangeCommands.SetValues(batch, sheet, "Z8:AA510", rows));
+        RequireSuccess(_tableCommands.Create(batch, sheet, "TiledErrors", "Z8:AA510", true));
+        RequireSuccess(_rangeCommands.SetVisibility(batch, sheet, "Z10:Z508", VisibilityAxis.Rows, hidden: true));
+
+        var all = RequireSuccess(_tableCommands.GetData(batch, "TiledErrors"));
+        var visible = RequireSuccess(_tableCommands.GetData(batch, "TiledErrors", visibleOnly: true));
+
+        Assert.Equal(502, all.RowCount);
+        Assert.Collection(all.CellErrors,
+            error => Assert.Equal(new TableDataCellError(2, 2, sheet, "$AA$10", -2146826281, "#DIV/0!"), error),
+            error => Assert.Equal(new TableDataCellError(501, 2, sheet, "$AA$509", -2146826246, "#N/A"), error));
+        Assert.Equal(3, visible.RowCount);
+        Assert.Equal(["#N/A", "#N/A", "ok"], visible.Data.Select(row => Assert.IsType<string>(row[1])));
+        Assert.Equal(new TableDataCellError(2, 2, sheet, "$AA$509", -2146826246, "#N/A"), Assert.Single(visible.CellErrors));
+    }
+
+    [Fact]
+    public async Task GetData_ErrorDetailsShareTheResponseBudgetWithData()
+    {
+        var batch = _fixture.BatchToken;
+        var sheet = _fixture.CreateTestSheet(batch);
+        const string tableName = "BudgetErrors";
+        string payload = new('x', 720);
+        List<List<object?>> rows = [["Payload", "Status"]];
+        rows.AddRange(Enumerable.Range(1, 300).Select(_ => new List<object?> { payload, "'#N/A" }));
+        RequireSuccess(_rangeCommands.SetValues(batch, sheet, "A1:B301", rows));
+        RequireSuccess(_tableCommands.Create(batch, sheet, tableName, "A1:B301", true));
+        var literal = RequireSuccess(_tableCommands.GetData(batch, tableName));
+        Assert.Empty(literal.CellErrors);
+        Assert.Equal(300, literal.RowCount);
+        Assert.All(literal.Data, row => Assert.Equal("#N/A", row[1]));
+
+        // The displayed values stay identical. Only the new error details push the result over the limit.
+        var formulas = Enumerable.Range(1, 300).Select(_ => new List<object?> { "=NA()" }).ToList();
+        RequireSuccess(_rangeCommands.SetFormulas(batch, sheet, "B2:B301", formulas, overwritePolicy: OverwritePolicy.Allow));
+        var failure = await _fixture.SendForFailureAsync("table.get-data", new { tableName });
+        Assert.Equal("InvalidInput", failure.ErrorCategory);
+        Assert.Contains("4 MiB response byte budget", failure.ErrorMessage, StringComparison.Ordinal);
+        Assert.Null(failure.Result);
+
+        RequireSuccess(_rangeCommands.SetVisibility(batch, sheet, "B3:B301", VisibilityAxis.Rows, hidden: true));
+        var visible = RequireSuccess(_tableCommands.GetData(batch, tableName, visibleOnly: true));
+        Assert.Equal("#N/A", Assert.Single(visible.Data)[1]);
+        Assert.Equal(new TableDataCellError(1, 2, sheet, "$B$2", -2146826246, "#N/A"), Assert.Single(visible.CellErrors));
     }
 
     [Fact]

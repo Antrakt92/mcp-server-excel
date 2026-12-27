@@ -24,6 +24,12 @@ Metadata and data reads answer different questions. Ordinary data reads include
 filtered rows; explicitly inspect visible rows when the result should reflect
 the active filter.
 
+When `get-data` returns a label such as `#N/A`, check `cellErrors` before
+using it as ordinary text. Each native error identifies its one-based
+`dataRow` and `dataColumn` in the returned rows, plus `sheetName` and the
+original `cellAddress`. A hidden row can change the output position when
+using `visible_only`. It does not change the worksheet address.
+
 Every row in `rows` or `rows_file`
 (MCP) / `--rows` or `--rows-file` (CLI) must have exactly the Table's column
 count; include `null` for an intentionally blank cell. All row widths are checked

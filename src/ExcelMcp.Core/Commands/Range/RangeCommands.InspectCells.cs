@@ -1,6 +1,5 @@
 using Sbroenne.ExcelMcp.ComInterop;
 using Sbroenne.ExcelMcp.ComInterop.Session;
-using Sbroenne.ExcelMcp.Core.Utilities;
 using Excel = Microsoft.Office.Interop.Excel;
 
 namespace Sbroenne.ExcelMcp.Core.Commands.Range;
@@ -50,13 +49,7 @@ public partial class RangeCommands
     {
         const int maxTextLength = 512;
         string address = cell.Address;
-        object? value = cell.Value2;
-        int? errorCode = null;
-        if (ExcelErrorMapper.TryGet(value, out var code, out var error) && IsNativeError(context, cell, 1, 1))
-        {
-            value = error.Name;
-            errorCode = code;
-        }
+        object? value = ReadCellValue(context, cell, out int? errorCode);
 
         if ((object?)cell.HasFormula is not bool hasFormula)
             throw new InvalidOperationException($"Excel returned an indeterminate formula state for {address}.");

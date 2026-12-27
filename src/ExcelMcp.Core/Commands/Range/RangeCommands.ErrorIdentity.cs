@@ -7,6 +7,18 @@ namespace Sbroenne.ExcelMcp.Core.Commands.Range;
 
 public partial class RangeCommands
 {
+    private static object? ReadCellValue(ExcelContext context, Excel.Range cell, out int? errorCode)
+    {
+        object? value = cell.Value2;
+        if (ExcelErrorMapper.TryGet(value, out int code, out var error) && IsNativeError(context, cell, 1, 1))
+        {
+            errorCode = code;
+            return error.Name;
+        }
+        errorCode = null;
+        return value;
+    }
+
     internal static ExcelErrorMapper.ExcelErrorInfo? ReadNativeError(
         ExcelContext context, Excel.Range range, int row, int column, object? value) =>
         ExcelErrorMapper.TryGet(value, out _, out var error) && IsNativeError(context, range, row, column)

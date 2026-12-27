@@ -40,7 +40,7 @@ namespace Sbroenne.ExcelMcp.Core.Commands.Range;
 [ServiceCategory("Range")]
 [McpTool("range", Title = "Range Operations", Destructive = true, Category = "data",
     Description = "Write values and formulas, set number formats, copy ranges, and clear content or formatting. " +
-        "DATA FORMAT: 2D JSON arrays [[row1col1,row1col2],[row2col1,row2col2]]. In set-values, strings starting with '=' are written as formulas and strict ISO dates such as '2025-01-15' become Excel dates; prefix an apostrophe to keep either as text, or set literal_text=true to preserve nonempty strings as text. Empty strings remain blank. No NUL. Numbers must round-trip through Excel's double precision. For exact long identifiers send strings with literal_text=true. Limits in UTF-16 code units are 32,767 for cell text, 32,766 for literal_text and 8,192 for formulas. set-formulas accepts reference_style='a1' (default) or 'r1c1'; range addresses stay A1, and relative R1C1 references use each destination cell. FILE INPUT: values_file accepts JSON or CSV; formulas_file accepts JSON. These files replace inline data. NAMED RANGES: sheet_name='' and range_address=name. " +
+        "DATA FORMAT: 2D JSON arrays [[row1col1,row1col2],[row2col1,row2col2]]. In set-values, strings starting with '=' are written as formulas and strict ISO dates such as '2025-01-15' become Excel dates; prefix an apostrophe to keep either as text, or set literal_text=true to preserve nonempty strings as text. Empty strings remain blank. No NUL. set-values and set-formulas reject formulas and ISO dates targeting Excel's Text format (@) before writing. Use literal_text=true for literal strings. Numbers must round-trip through Excel's double precision. For exact long identifiers send strings with literal_text=true. Limits in UTF-16 code units are 32,767 for cell text, 32,766 for literal_text and 8,192 for formulas. set-formulas accepts reference_style='a1' (default) or 'r1c1'; range addresses stay A1, and relative R1C1 references use each destination cell. FILE INPUT: values_file accepts JSON or CSV; formulas_file accepts JSON. Use UTF-8 or BOM-marked UTF-16/32. These files replace inline data. NAMED RANGES: sheet_name='' and range_address=name. " +
         "OVERWRITE POLICY: set-values, set-formulas, and content-writing copy kinds default to overwrite_policy='reject-nonempty'. Values, whitespace, errors, and formulas displaying blank count as occupied. Conflicts or failed inspection stop before writing; errors list at most 10 conflicting addresses. Checks cover direct destinations, not future spills. Use overwrite_policy='allow' when the user's request authorizes replacement, without redundant confirmation. Never automatically retry a rejected write with allow. " +
         "COPY: Required paste_kind (all/values/formulas/formats/validation); transpose and skip_blanks default false. Formats/validation preserve content and need no overwrite permission; formats include number formats, protection, and applicable conditional rules. Copy checks exclude skipped source blanks. Source and destination must be unmerged rectangles; the destination is one anchor cell or a whole multiple of the (transposed) source size. Uses Excel's clipboard. " +
         "MERGED CELLS: Writes that intersect merged cells fail unless the target is only the merged range's top-left cell. " +
@@ -147,6 +147,7 @@ public interface IRangeCommands
     /// JSON file: must contain a 2D array like [[1,2],[3,4]].
     /// CSV file: rows become array rows, comma-separated values become columns.
     /// Every row must be rectangular and match the target range column count.
+    /// A formula or ISO date targeting Excel's Text format (@) is rejected before writing.
     /// Writes that intersect merged cells fail unless the target is only the merged range's top-left cell.
     /// Strict ISO dates such as "2025-01-15" are stored as native Excel dates.
     /// Prefix an ISO-looking value with an apostrophe to preserve it as text.
@@ -169,9 +170,10 @@ public interface IRangeCommands
     /// and recheck each cell before its write. Reports conflicts and confirmed addresses. Excel
     /// events and interactive edits can still intervene. Changes are not rolled back or saved.
     /// Tables, merged cells, spills and legacy arrays are excluded. Formulas use scalar A1 entry.
+    /// Expected formulas use exact stored spelling. Excel may normalize the case of replacement identifiers.
     /// </summary>
     /// <param name="sheetName">Exact worksheet name.</param>
-    /// <param name="patchOptions">Object with edits: [{address, expected, replacement}]. Each state specifies either formula (an A1 formula starting with '=') or value (number, boolean, literal text, or null for blank).</param>
+    /// <param name="patchOptions">Object with edits: [{address, expected, replacement}]. Each state specifies either formula (an A1 formula starting with '=') or value (number, boolean, literal text, or null for blank). Use exact stored text for expected.formula. Excel can recase replacement.formula identifiers. Change Text format (@) before writing a formula.</param>
     [ServiceAction("patch-cells")]
     RangePatchResult PatchCells(IExcelBatch batch, [RequiredParameter] string sheetName,
         [RequiredParameter] RangePatchOptions patchOptions);
@@ -216,17 +218,18 @@ public interface IRangeCommands
     /// Manual mode needs explicit calculation of dependent formulas.
     /// Provide EITHER formulas (inline JSON 2D array) OR formulasFile (path to .json file), not both.
     /// Every row must be rectangular and match the target range column count.
+    /// A formula or ISO date targeting Excel's Text format (@) is rejected before writing.
     /// Writes that intersect merged cells fail unless the target is only the merged range's top-left cell.
     /// </summary>
     /// <param name="batch">Excel batch session</param>
-    /// <param name="sheetName">Name of the worksheet containing the range</param>
+    /// <param name="sheetName">Worksheet name, or empty string for a named range</param>
     /// <param name="rangeAddress">Cell range address matching formulas dimensions (e.g., 'A1:B2' for 2x2 formula array)</param>
     /// <param name="formulas">2D array of cells to set. Formulas need the '=' prefix (e.g., [['=A1+B1', '=SUM(A:A)'], ['=C1*2', '=AVERAGE(B:B)']]). Cells may also be text, numbers, true/false, or null (empty cell), so labels and constants can sit beside formulas (e.g., [['Label', 5.86, true, null, '=1+1']]). Optional if formulasFile is provided.</param>
     /// <param name="formulasFile">Path to a JSON file containing the cells as a 2D array, with the same cell kinds as formulas. Alternative to inline formulas parameter.</param>
     /// <param name="overwritePolicy">reject-nonempty (default) rejects existing content before writing, including formulas displaying blank. allow permits authorized replacement. Checks cover direct destinations, not future formula spills; inspection failure stops the write.</param>
     /// <param name="referenceStyle">a1 (default) or r1c1 native formula notation; relative R1C1 references use each destination cell</param>
     [ServiceAction("set-formulas")]
-    OperationResult SetFormulas(IExcelBatch batch, string sheetName, [RequiredParameter] string rangeAddress,
+    OperationResult SetFormulas(IExcelBatch batch, [AllowEmptyString] string sheetName, [RequiredParameter] string rangeAddress,
         List<List<object?>>? formulas = null, [LocalInputFile] string? formulasFile = null,
         [FromString] OverwritePolicy overwritePolicy = OverwritePolicy.RejectNonempty,
         [FromString] FormulaReferenceStyle referenceStyle = FormulaReferenceStyle.A1);
@@ -241,12 +244,12 @@ public interface IRangeCommands
     /// Accepts the same cells as set-formulas; text, numbers, true/false, and empty cells count as valid constants.
     /// </summary>
     /// <param name="batch">Excel batch session</param>
-    /// <param name="sheetName">Name of the worksheet containing the range</param>
+    /// <param name="sheetName">Worksheet name, or empty string for a named range</param>
     /// <param name="rangeAddress">Cell range address to validate</param>
     /// <param name="formulas">2D array of cells to validate. Formulas need the '=' prefix; text, numbers, true/false, and null are valid constants.</param>
     /// <param name="formulasFile">Path to a JSON file containing the cells to validate. Alternative to inline formulas parameter.</param>
     [ServiceAction("validate-formulas")]
-    RangeFormulaValidationResult ValidateFormulas(IExcelBatch batch, string sheetName, [RequiredParameter] string rangeAddress, List<List<object?>>? formulas = null, [LocalInputFile] string? formulasFile = null);
+    RangeFormulaValidationResult ValidateFormulas(IExcelBatch batch, [AllowEmptyString] string sheetName, [RequiredParameter] string rangeAddress, List<List<object?>>? formulas = null, [LocalInputFile] string? formulasFile = null);
 
     // === CLEAR OPERATIONS ===
 

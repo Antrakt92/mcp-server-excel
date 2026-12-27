@@ -20,7 +20,7 @@ public partial class RangeCommands
                 cancellationToken.ThrowIfCancellationRequested();
                 if (!WithPatchCell(context, sheetName, edit.Address, cell =>
                 {
-                    ValidatePatchTarget(context, cell, edit.Address);
+                    ValidatePatchTarget(context, cell, edit);
                     return PatchCellMatches(context, cell, edit.Expected);
                 }))
                     result.ConflictAddresses.Add(edit.Address);
@@ -36,11 +36,11 @@ public partial class RangeCommands
                 var confirmedReplacement = edit.Replacement;
                 if (!WithPatchCell(context, sheetName, edit.Address, cell =>
                 {
-                    ValidatePatchTarget(context, cell, edit.Address);
+                    ValidatePatchTarget(context, cell, edit);
                     if (!PatchCellMatches(context, cell, edit.Expected))
                         return false;
 
-                    if (!Equals(edit.Expected, edit.Replacement))
+                    if (edit.RequiresWrite)
                     {
                         result.UnconfirmedAddress = edit.Address;
                         WritePatchCell(cell, edit.Replacement);
@@ -164,7 +164,7 @@ public partial class RangeCommands
         }
     }
 
-    private static void ValidatePatchTarget(ExcelContext context, Excel.Range cell, string address)
+    private static void ValidatePatchTarget(ExcelContext context, Excel.Range cell, PreparedCellEdit edit)
     {
         Excel.Worksheet? sheet = null;
         Excel.ListObject? table = null;
@@ -175,7 +175,9 @@ public partial class RangeCommands
             if (table is not null || cell.MergeCells is true || cell.HasArray
                 || (context.Capabilities.SupportsFormula2 && cell.HasSpill is not false)
                 || (sheet.ProtectContents && cell.Locked is not false))
-                throw new ArgumentException($"Cell {address} is in a table, merge, array, spill, or protected locked area.");
+                throw new ArgumentException($"Cell {edit.Address} is in a table, merge, array, spill, or protected locked area.");
+            if (edit.RequiresWrite && edit.Replacement.IsFormula && cell.NumberFormat is "@")
+                throw TextFormatConflict(edit.Address);
         }
         finally
         {
@@ -199,20 +201,58 @@ public partial class RangeCommands
         PreparedCellState requested, out PreparedCellState confirmed)
     {
         confirmed = requested;
-        if (!requested.IsFormula || !context.Capabilities.SupportsFormula2)
+        if (!requested.IsFormula)
             return PatchCellMatches(context, cell, requested);
         if (cell.HasFormula is not true || ReadFormulas(context, cell) is not string stored)
             return false;
-        if (Equals(stored, requested.Content))
+        string original = (string)requested.Content!;
+        if (MatchesFormulaEntry(original, stored))
+        {
+            confirmed = new(true, stored);
             return true;
+        }
 
         // Excel can expose its scalar Formula write with explicit implicit intersection in Formula2.
         // Verify the original spelling through Formula, then retain Formula2 for the final conflict check.
-        if (!Equals((object?)cell.Formula, requested.Content) || cell.HasArray ||
+        if (!context.Capabilities.SupportsFormula2 || cell.Formula is not string legacy ||
+            !MatchesFormulaEntry(original, legacy) || cell.HasArray ||
             cell.HasSpill is not false || cell.SavedAsArray is not false)
             return false;
         confirmed = new(true, stored);
         return true;
+    }
+
+    // Formula entry recases function names and references. Keep quoted text,
+    // bracketed labels, non-ASCII and every subsequent conflict check exact.
+    internal static bool MatchesFormulaEntry(string requested, string stored)
+    {
+        if (requested == stored) return true;
+        if (requested.Length != stored.Length) return false;
+        char quote = '\0';
+        int brackets = 0;
+        for (int i = 0; i < requested.Length; i++)
+        {
+            char ch = requested[i];
+            if (ch != stored[i])
+            {
+                if (quote != '\0' || brackets != 0 || !char.IsAsciiLetter(ch) ||
+                    !char.IsAsciiLetter(stored[i]) || char.ToUpperInvariant(ch) != char.ToUpperInvariant(stored[i]))
+                    return false;
+                continue;
+            }
+            if (quote != '\0')
+            {
+                if (ch == quote) quote = '\0';
+            }
+            else if (brackets > 0 && ch == '\'')
+            {
+                if (++i == requested.Length || requested[i] != stored[i]) return false;
+            }
+            else if (ch == '[') brackets++;
+            else if (brackets > 0 && ch == ']') brackets--;
+            else if (brackets == 0 && ch is '"' or '\'') quote = ch;
+        }
+        return quote == '\0' && brackets == 0;
     }
 
     private static void WritePatchCell(Excel.Range cell, PreparedCellState replacement)
@@ -225,6 +265,10 @@ public partial class RangeCommands
             cell.Value2 = replacement.Content is string text ? "'" + text : replacement.Content;
     }
 
-    private sealed record PreparedCellEdit(string Address, PreparedCellState Expected, PreparedCellState Replacement);
+    private sealed record PreparedCellEdit(string Address, PreparedCellState Expected, PreparedCellState Replacement)
+    {
+        internal bool RequiresWrite => Expected != Replacement;
+    }
+
     private sealed record PreparedCellState(bool IsFormula, object? Content);
 }

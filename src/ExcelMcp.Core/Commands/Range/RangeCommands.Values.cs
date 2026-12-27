@@ -84,6 +84,8 @@ public partial class RangeCommands
                 ValidateMergedCellsForWrite(range, rangeAddress, ct);
                 ValidateContentWriteDimensions(range, resolvedValues, nameof(values), "Value");
                 EnsureDestinationWritable(ctx, range, overwritePolicy, ct);
+                if (!literalText)
+                    ValidateTypedDestinations(range, arrayValues, ct);
 
                 ct.ThrowIfCancellationRequested();
 
@@ -141,6 +143,65 @@ public partial class RangeCommands
             }
         });
     }
+
+    // Excel accepts formula/date strings in Text cells without converting them.
+    // Check uniform rectangles in one call. Mixed formats are common across columns.
+    private static void ValidateTypedDestinations(Excel.Range range, object[,] values, CancellationToken ct)
+    {
+        static bool NeedsConversion(object value) => value is string text &&
+            (text.StartsWith('=') || text.Length == 10 && text[4] == '-' && text[7] == '-' &&
+                DateOnly.TryParseExact(text, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture,
+                    System.Globalization.DateTimeStyles.None, out _));
+
+        CheckBlock(range, 1, 1, values.GetLength(0), values.GetLength(1));
+
+        void CheckBlock(Excel.Range block, int top, int left, int height, int width)
+        {
+            ct.ThrowIfCancellationRequested();
+            for (int r = top; r < top + height; r++)
+            {
+                for (int c = left; c < left + width; c++)
+                {
+                    if (!NeedsConversion(values[r, c])) continue;
+                    if ((object?)block.NumberFormat is string format)
+                    {
+                        if (format == "@")
+                            throw TextFormatConflict(GetColumnLetter(block.Column + c - left) + (block.Row + r - top));
+                        return;
+                    }
+
+                    // Only split a mixed block containing a cell that needs conversion.
+                    if (height == 1 && width == 1)
+                        throw new InvalidOperationException($"Excel did not return a number format for {block.Address}.");
+                    int firstHeight = width > 1 ? height : height / 2;
+                    int firstWidth = width > 1 ? width / 2 : 1;
+                    int rowOffset = width > 1 ? 0 : firstHeight;
+                    int columnOffset = width > 1 ? firstWidth : 0;
+                    Excel.Range? first = null;
+                    Excel.Range? anchor = null;
+                    Excel.Range? second = null;
+                    try
+                    {
+                        first = block.Resize[firstHeight, firstWidth];
+                        CheckBlock(first, top, left, firstHeight, firstWidth);
+                        anchor = block[rowOffset + 1, columnOffset + 1];
+                        second = anchor.Resize[height - rowOffset, width - columnOffset];
+                        CheckBlock(second, top + rowOffset, left + columnOffset, height - rowOffset, width - columnOffset);
+                    }
+                    finally
+                    {
+                        ComUtilities.Release(ref second);
+                        ComUtilities.Release(ref anchor);
+                        ComUtilities.Release(ref first);
+                    }
+                    return;
+                }
+            }
+        }
+    }
+
+    private static ArgumentException TextFormatConflict(string address) =>
+        new($"Cell {address} uses Excel's Text format (@). Choose a different format before entering a formula or ISO date, or request literal text.");
 
     private static void ValidateMergedCellsForWrite(
         Excel.Range range,

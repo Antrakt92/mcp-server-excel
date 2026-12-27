@@ -34,6 +34,78 @@ public sealed class PersistentServiceRangePatchTests(PersistentServiceWorkbookFi
     }
 
     [Fact]
+    public void Patch_ExistingFormulaInTextFormatCanGuardANeighbourWithoutRewritingIt()
+    {
+        var batch = _fixture.BatchToken;
+        var sheetName = _fixture.CreateTestSheet(batch);
+        RequireSuccess(_commands.SetFormulas(batch, sheetName, "A1", [["=1"]]));
+        RequireSuccess(_commands.SetNumberFormat(batch, sheetName, "A1", "@"));
+        Assert.Equal("=1", RequireSuccess(_commands.GetFormulas(batch, sheetName, "A1")).Formulas[0][0]);
+        using var options = JsonDocument.Parse("""
+            {"edits":[
+              {"address":"A1","expected":{"formula":"=1"},"replacement":{"formula":"=1"}},
+              {"address":"B1","expected":{"value":null},"replacement":{"value":7}}
+            ]}
+            """);
+        var response = _fixture.Send("range.patch-cells", new { sheetName, patchOptions = options.RootElement });
+        using var result = JsonDocument.Parse(response.Result!);
+        Assert.True(result.RootElement.GetProperty("success").GetBoolean(), response.Result);
+        Assert.Equal(["A1", "B1"], result.RootElement.GetProperty("confirmedAddresses").EnumerateArray().Select(c => c.GetString()));
+        Assert.Equal("B1", Assert.Single(result.RootElement.GetProperty("writeReturnedAddresses").EnumerateArray()).GetString());
+        var read = RequireSuccess(_commands.GetFormulas(batch, sheetName, "A1:B1"));
+        Assert.Equal("=1", read.Formulas[0][0]);
+        RangeReadAssertions.Number(7, read.Values[0][1]);
+    }
+
+    [Fact]
+    public async Task Patch_TextFormattedFormulaDestinationStopsBeforeEarlierEdits()
+    {
+        var batch = _fixture.BatchToken;
+        var sheetName = _fixture.CreateTestSheet(batch);
+        RequireSuccess(_commands.SetNumberFormat(batch, sheetName, "B2", "@"));
+        using var options = JsonDocument.Parse("""
+            {"edits":[
+              {"address":"A2","expected":{"value":null},"replacement":{"value":7}},
+              {"address":"B2","expected":{"value":null},"replacement":{"formula":"=1+1"}}
+            ]}
+            """);
+        var failure = await _fixture.SendForFailureAsync("range.patch-cells", new { sheetName, patchOptions = options.RootElement });
+        Assert.Equal("InvalidInput", failure.ErrorCategory);
+        Assert.Contains("B2", failure.ErrorMessage, StringComparison.Ordinal);
+        Assert.All(Assert.Single(RequireSuccess(_commands.GetValues(batch, sheetName, "A2:B2")).Values), Assert.Null);
+    }
+
+    [Fact]
+    public void Patch_AcceptsExcelRecasingOnlyForReplacementAndKeepsLiterals()
+    {
+        var batch = _fixture.BatchToken;
+        var sheetName = _fixture.CreateTestSheet(batch);
+        RequireSuccess(_commands.SetValues(batch, sheetName, "A1:A2", [[2], [3]]));
+        using var options = JsonDocument.Parse("""
+            {"edits":[
+              {"address":"B1","expected":{"value":null},"replacement":{"formula":"=sum(a1:a2)"}},
+              {"address":"C1","expected":{"value":null},"replacement":{"formula":"=if(b1=5,\"aB\",\"AB\")"}}
+            ]}
+            """);
+        var response = _fixture.Send("range.patch-cells", new { sheetName, patchOptions = options.RootElement });
+        using var result = JsonDocument.Parse(response.Result!);
+        Assert.True(result.RootElement.GetProperty("success").GetBoolean(), response.Result);
+        Assert.Equal(["B1", "C1"], result.RootElement.GetProperty("confirmedAddresses").EnumerateArray().Select(c => c.GetString()));
+        var read = RequireSuccess(_commands.GetFormulas(batch, sheetName, "B1:C1"));
+        Assert.Equal("=SUM(A1:A2)", read.Formulas[0][0]);
+        RangeReadAssertions.Number(5, read.Values[0][0]);
+        Assert.Equal("aB", read.Values[0][1]);
+
+        using var stale = JsonDocument.Parse("""
+            {"edits":[{"address":"B1","expected":{"formula":"=sum(a1:a2)"},"replacement":{"value":0}}]}
+            """);
+        var conflict = _fixture.Send("range.patch-cells", new { sheetName, patchOptions = stale.RootElement });
+        using var conflictResult = JsonDocument.Parse(conflict.Result!);
+        Assert.Equal("B1", Assert.Single(conflictResult.RootElement.GetProperty("conflictAddresses").EnumerateArray()).GetString());
+        Assert.Equal("=SUM(A1:A2)", RequireSuccess(_commands.GetFormulas(batch, sheetName, "B1")).Formulas[0][0]);
+    }
+
+    [Fact]
     public void LiteralFormulaTextAndBlankAreDistinctFromFormulaAndZero()
     {
         var sheetName = _fixture.CreateTestSheet(_fixture.BatchToken);

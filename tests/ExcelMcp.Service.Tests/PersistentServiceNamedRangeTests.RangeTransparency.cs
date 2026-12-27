@@ -39,6 +39,40 @@ public sealed partial class PersistentServiceNamedRangeTests
     }
 
     [Fact]
+    public void NamedFormulaTarget_ReportsResolvedSheetAndWritesOnlyTheNamedRectangle()
+    {
+        var batch = _fixture.BatchToken;
+        var sheet = _fixture.CreateTestSheet(batch);
+        var name = CreateUniqueNamedRangeName();
+        RequireSuccess(_parameterCommands.Create(batch, name, $"{sheet}!$D$3:$E$3"));
+        _fixture.RegisterNamedRangeForCleanup(name);
+        RequireSuccess(_commands.SetValues(batch, sheet, "C3", [[4]]));
+        List<List<object?>> input = [["=C3*2", "=D3+1"]];
+
+        var validation = RequireSuccess(_commands.ValidateFormulas(batch, "", name, input));
+        Assert.True(validation.IsValid);
+        Assert.Equal(sheet, validation.SheetName);
+        var initial = RequireSuccess(_commands.GetValues(batch, "", name));
+        Assert.Equal(sheet, initial.SheetName);
+        Assert.All(Assert.Single(initial.Values), Assert.Null);
+
+        RequireSuccess(_commands.SetFormulas(batch, "", name, input));
+        var formulas = RequireSuccess(_commands.GetFormulas(batch, "", name));
+        Assert.Equal(sheet, formulas.SheetName);
+        Assert.Equal("$D$3:$E$3", formulas.RangeAddress);
+        Assert.Equal(["=C3*2", "=D3+1"], Assert.Single(formulas.Formulas));
+        var page = RequireSuccess(_commands.GetValuesPage(batch, "", name, 0, 1, 1, 1));
+        Assert.Equal(sheet, page.SheetName);
+        Assert.Equal("$E$3", page.RangeAddress);
+        RangeReadAssertions.Number(9, Assert.Single(Assert.Single(page.Values)));
+        var row = Assert.Single(RequireSuccess(_commands.GetValues(batch, sheet, "C3:F3")).Values);
+        RangeReadAssertions.Number(4, row[0]);
+        RangeReadAssertions.Number(8, row[1]);
+        RangeReadAssertions.Number(9, row[2]);
+        Assert.Null(row[3]);
+    }
+
+    [Fact]
     public void SetValues_WithNamedRange_WritesProperly()
     {
         var batch = _fixture.BatchToken;

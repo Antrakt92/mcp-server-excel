@@ -28,6 +28,15 @@ An array or object cannot be used as a single cell value.
 
 When sourcing a CSV file, quote fields whose surrounding spaces matter.
 Use JSON for unambiguous strings and typed numbers or Booleans.
+Save input files in UTF-8, or include a byte order mark for UTF-16 or UTF-32.
+Invalid byte sequences stop the import before writing. Convert older Windows
+code pages explicitly and verify accented characters in the result.
+
+Check the destination format before sending formulas or ISO dates. Excel can
+silently store them as strings in Text cells (`@`). Both `set-values` and
+`set-formulas` reject that combination before writing the grid. For a named
+range, pass an empty sheet name and the name as the range address. Check the
+resolved sheet and rectangle in the read result.
 
 ## Formula preflight
 
@@ -53,6 +62,9 @@ Use `value: null` for a blank. A string under `value` stays literal even if
 it starts with `=`. Use the stored A1 formula from the read result for
 `expected.formula`. The action writes `replacement.formula` as a scalar.
 Excel can show an explicit `@` in the stored formula after the write.
+The replacement check accepts Excel's ASCII case changes outside quoted
+text and bracketed labels. Read the stored spelling before the next patch.
+The expectation and final conflict checks use exact formula text.
 Tables, merged cells, spills, legacy arrays, and protected locked cells are
 excluded.
 
@@ -64,6 +76,13 @@ content at readback and may already have held it before the patch. The action
 operates on the open workbook and does not request a save.
 
 ## Finding matching cells
+
+For `range_edit_read` action `find`, a native error carries `excelErrorCode`
+alongside its label. A literal `#DIV/0!` or a number equal to the error code
+has no such field. An explicit space is a valid search term. In
+`range_edit` action `replace`, pass `replace_value: ""` to remove matches.
+Omitting the replacement is an error. For CLI values starting with a hyphen,
+use the joined form, for example `--find-value=-`.
 
 CLI `range get-special-cells` and MCP `range_read` action `get-special-cells`
 find errors, formulas, constants, blanks, or visible cells within the requested
