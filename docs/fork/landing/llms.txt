@@ -7,7 +7,7 @@ Requires Windows x64, desktop Excel 2016 or later, and an interactive Windows se
 ## Choose an Excel workflow
 
 - [When to choose the Antrakt fork, upstream or a file library](https://excelmcp-antrakt.vercel.app/why/)
-- [Compare two saved files for hidden rows and cell changes](https://excelmcp-antrakt.vercel.app/compare-excel-files/). The hosted inspector uses bundled public examples. Use local tools for your files. Check cellChanges.complete before interpreting counts. The homepage replays the sample without opening a workbook.
+- [Compare two saved files for hidden rows and cell changes](https://excelmcp-antrakt.vercel.app/compare-excel-files/). The hosted inspector uses bundled public examples. Use local tools for your files. Check cellChanges.complete before interpreting counts. The homepage illustrates chart creation and the hidden row using sample data. The animation neither opens a workbook nor contacts an AI client.
 
 ## Install and verify
 

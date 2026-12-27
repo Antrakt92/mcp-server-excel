@@ -65,15 +65,11 @@ function sheetProgress() {
 
 function start() {
   const scene = document.querySelector(".night");
-  const photo = scene.querySelector(".key-art");
-  const canvas = scene.querySelector("#night-motion");
+  const story = scene.querySelector(".story");
   const ribbon = document.querySelector("#aurora");
   const control = scene.querySelector(".motion-control");
-  const ctx = canvas.getContext("2d");
   const skyLight = ribbon.getContext("2d");
-  if (!ctx || !skyLight || !window.Path2D) return;
-
-  const paint = createNightScene(ctx, skyLight);
+  const paint = createNightScene(story, skyLight);
   const progress = sheetProgress();
   const preference = matchMedia("(prefers-reduced-motion: reduce)");
   const accents = document.querySelectorAll(".sheet, .benefits article, .capabilities article, .packages article");
@@ -81,7 +77,8 @@ function start() {
   let visible = false;
   let frame = null;
   let last = null;
-  let clock = 0;
+  // Open on a chart already taking shape, even if the visitor glances away.
+  let clock = 1.2;
 
   function draw(now) {
     frame = requestAnimationFrame(draw);
@@ -95,7 +92,7 @@ function start() {
   }
 
   function animate() {
-    return playing && !preference.matches && photo.naturalWidth > 0;
+    return playing && !preference.matches;
   }
 
   function syncFrame() {
@@ -114,14 +111,15 @@ function start() {
   }, { rootMargin: "0px 0px -6% 0px" }) : null;
 
   function syncMotion() {
-    const ready = photo.naturalWidth > 0 && !preference.matches;
+    const ready = !preference.matches;
     control.hidden = !ready;
     control.classList.toggle("paused", !playing);
     control.title = playing ? "Pause animations" : "Play animations";
     control.setAttribute("aria-label", control.title);
-    // Pause on the current frame for reading. A system preference for less
-    // motion always restores the original artwork, even during playback.
-    canvas.hidden = ribbon.hidden = !ready;
+    // A user pause holds the current frame. Reduced motion shows the
+    // finished chart, even when enabled partway through the comparison.
+    ribbon.hidden = !ready || !skyLight;
+    if (!ready) paint(null);
     progress(animate());
     for (const element of accents) {
       if (animate()) sections?.observe(element);
@@ -147,8 +145,6 @@ function start() {
   });
   document.addEventListener("visibilitychange", syncFrame);
   preference.addEventListener("change", syncMotion);
-  photo.addEventListener("load", syncMotion);
-  photo.addEventListener("error", syncMotion);
   syncMotion();
 }
 
