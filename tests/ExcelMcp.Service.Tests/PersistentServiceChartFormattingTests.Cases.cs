@@ -660,6 +660,42 @@ public sealed partial class PersistentServiceChartFormattingTests
         AssertSeriesData(created.ChartName, 1, "Measured", [10, 20, 30], [17, 29, 43]);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Trendline_OutOfRangeForecast_PreservesExistingState(bool update)
+    {
+        var batch = _fixture.BatchToken;
+        var chartName = RequireSuccess(_chartCommands.CreateFromRange(
+            batch, _sheetName, "A1:B5", ChartType.XYScatter)).ChartName;
+        if (update)
+            RequireSuccess(_chartCommands.AddTrendline(batch, chartName, 1, TrendlineType.Linear, forward: 4, backward: 1));
+
+        void AssertUnchanged()
+        {
+            var trendlines = RequireSuccess(_chartCommands.ListTrendlines(batch, chartName, 1)).Trendlines;
+            if (!update)
+            {
+                Assert.Empty(trendlines);
+                return;
+            }
+            var retained = Assert.Single(trendlines);
+            Assert.Equal(4d, retained.Forward);
+            Assert.Equal(1d, retained.Backward);
+        }
+
+        AssertUnchanged();
+        const double backward = 2_147_483_648d;
+        var failure = update
+            ? await _fixture.SendForFailureAsync("chartconfig.set-trendline",
+                new { chartName, seriesIndex = 1, trendlineIndex = 1, forward = 2d, backward })
+            : await _fixture.SendForFailureAsync("chartconfig.add-trendline",
+                new { chartName, seriesIndex = 1, trendlineType = "Linear", forward = 2d, backward });
+
+        AssertUnchanged();
+        Assert.Equal("InvalidInput", failure.ErrorCategory);
+    }
+
     [Fact]
     [Trait("Feature", "Charts")]
     public void DeleteTrendline_InvalidIndex_ThrowsException()

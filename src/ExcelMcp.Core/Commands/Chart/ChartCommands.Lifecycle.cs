@@ -129,84 +129,21 @@ public partial class ChartCommands : IChartCommands, IChartConfigCommands
         return batch.Execute((ctx, ct) =>
         {
             Excel.Worksheet? worksheet = null;
-            Excel.Shapes? shapes = null;
-            Excel.Shape? shape = null;
-            Excel.Chart? chart = null;
-            Excel.Range? targetRangeObj = null;
             Excel.Range? sourceRangeObj = null;
 
             try
             {
                 worksheet = Utilities.WorksheetLookup.Get(ctx.Book, sheetName);
-                shapes = worksheet.Shapes;
 
                 // Resolve the source before creating anything so a bad address leaves no chart behind.
                 sourceRangeObj = ChartSourceRange.Resolve(ctx.Book, sheetName, sourceRangeAddress, ct);
 
-                // Resolve final position: targetRange > explicit left/top > auto-position
-                double finalLeft = left;
-                double finalTop = top;
-                double finalWidth = width;
-                double finalHeight = height;
-
-                if (!string.IsNullOrWhiteSpace(targetRange))
-                {
-                    // targetRange takes precedence — resolve range geometry
-                    targetRangeObj = worksheet.Range[targetRange];
-                    finalLeft = Convert.ToDouble((object)targetRangeObj.Left, System.Globalization.CultureInfo.InvariantCulture);
-                    finalTop = Convert.ToDouble((object)targetRangeObj.Top, System.Globalization.CultureInfo.InvariantCulture);
-                    finalWidth = Convert.ToDouble((object)targetRangeObj.Width, System.Globalization.CultureInfo.InvariantCulture);
-                    finalHeight = Convert.ToDouble((object)targetRangeObj.Height, System.Globalization.CultureInfo.InvariantCulture);
-                }
-                else if (left == 0 && top == 0)
-                {
-                    // No explicit position — auto-position below content
-                    (double Left, double Top) autoPos = ChartPositionHelpers.FindAvailablePosition(worksheet);
-                    finalLeft = autoPos.Left;
-                    finalTop = autoPos.Top;
-                }
-
-                // Create chart using AddChart
-                shape = shapes.AddChart(
-                    XlChartType: (int)GetInitialChartType(chartType),
-                    Left: finalLeft,
-                    Top: finalTop,
-                    Width: finalWidth,
-                    Height: finalHeight
-                );
-
-                chart = shape.Chart;
-                string finalName = ConfigureCreatedChart(
-                    shape, chart, sourceRangeObj, sourceRangeAddress, sheetName, chartName, chartType);
-
-                // Collision detection — warn about overlaps after positioning
-                var warnings = ChartPositionHelpers.DetectCollisions(
-                    worksheet, finalLeft, finalTop, finalWidth, finalHeight, finalName);
-                int chartCount = ChartPositionHelpers.CountCharts(worksheet);
-
-                var result = new ChartCreateResult
-                {
-                    Success = true,
-                    ChartName = finalName,
-                    SheetName = sheetName,
-                    ChartType = chartType,
-                    IsPivotChart = false,
-                    Left = finalLeft,
-                    Top = finalTop,
-                    Width = finalWidth,
-                    Height = finalHeight,
-                    Message = ChartPositionHelpers.FormatCollisionWarnings(warnings, chartCount)
-                };
-
-                return result;
+                return CreateRegularChart(worksheet, sourceRangeObj, sourceRangeAddress, sheetName,
+                    chartType, chartName, targetRange, left, top, width, height);
             }
             finally
             {
-                ComUtilities.Release(ref sourceRangeObj!);
-                ComUtilities.Release(ref targetRangeObj!);
-                ComUtilities.Release(ref chart!);
-                ComUtilities.Release(ref shape!);
-                ComUtilities.Release(ref shapes!);
+                ComUtilities.Release(ref sourceRangeObj);
                 ComUtilities.Release(ref worksheet!);
             }
         });
@@ -230,10 +167,6 @@ public partial class ChartCommands : IChartCommands, IChartConfigCommands
             Excel.ListObject? table = null;
             Excel.Range? tableRange = null;
             Excel.Worksheet? worksheet = null;
-            Excel.Shapes? shapes = null;
-            Excel.Shape? shape = null;
-            Excel.Chart? chart = null;
-            Excel.Range? targetRangeObj = null;
 
             try
             {
@@ -245,69 +178,11 @@ public partial class ChartCommands : IChartCommands, IChartConfigCommands
 
                 // Get target worksheet
                 worksheet = Utilities.WorksheetLookup.Get(ctx.Book, sheetName);
-                shapes = worksheet.Shapes;
-
-                // Resolve final position: targetRange > explicit left/top > auto-position
-                double finalLeft = left;
-                double finalTop = top;
-                double finalWidth = width;
-                double finalHeight = height;
-
-                if (!string.IsNullOrWhiteSpace(targetRange))
-                {
-                    targetRangeObj = worksheet.Range[targetRange];
-                    finalLeft = Convert.ToDouble((object)targetRangeObj.Left, System.Globalization.CultureInfo.InvariantCulture);
-                    finalTop = Convert.ToDouble((object)targetRangeObj.Top, System.Globalization.CultureInfo.InvariantCulture);
-                    finalWidth = Convert.ToDouble((object)targetRangeObj.Width, System.Globalization.CultureInfo.InvariantCulture);
-                    finalHeight = Convert.ToDouble((object)targetRangeObj.Height, System.Globalization.CultureInfo.InvariantCulture);
-                }
-                else if (left == 0 && top == 0)
-                {
-                    (double Left, double Top) autoPos = ChartPositionHelpers.FindAvailablePosition(worksheet);
-                    finalLeft = autoPos.Left;
-                    finalTop = autoPos.Top;
-                }
-
-                // Create chart using AddChart
-                shape = shapes.AddChart(
-                    XlChartType: (int)GetInitialChartType(chartType),
-                    Left: finalLeft,
-                    Top: finalTop,
-                    Width: finalWidth,
-                    Height: finalHeight
-                );
-
-                chart = shape.Chart;
-                string finalName = ConfigureCreatedChart(
-                    shape, chart, tableRange, tableName, sheetName, chartName, chartType);
-
-                // Collision detection
-                var warnings = ChartPositionHelpers.DetectCollisions(
-                    worksheet, finalLeft, finalTop, finalWidth, finalHeight, finalName);
-                int chartCount = ChartPositionHelpers.CountCharts(worksheet);
-
-                var result = new ChartCreateResult
-                {
-                    Success = true,
-                    ChartName = finalName,
-                    SheetName = sheetName,
-                    ChartType = chartType,
-                    IsPivotChart = false,
-                    Left = finalLeft,
-                    Top = finalTop,
-                    Width = finalWidth,
-                    Height = finalHeight,
-                    Message = ChartPositionHelpers.FormatCollisionWarnings(warnings, chartCount)
-                };
-
-                return result;
+                return CreateRegularChart(worksheet, tableRange, tableName, sheetName,
+                    chartType, chartName, targetRange, left, top, width, height);
             }
             finally
             {
-                ComUtilities.Release(ref targetRangeObj!);
-                ComUtilities.Release(ref chart!);
-                ComUtilities.Release(ref shape!);
-                ComUtilities.Release(ref shapes!);
                 ComUtilities.Release(ref worksheet!);
                 ComUtilities.Release(ref tableRange!);
                 ComUtilities.Release(ref table!);
@@ -344,7 +219,6 @@ public partial class ChartCommands : IChartCommands, IChartConfigCommands
             Excel.Range? tableRange = null;
             Excel.Sheets? worksheets = null;
             Excel.Shapes? shapes = null;
-            Excel.Range? targetRangeObj = null;
             Excel.PivotLayout? pivotLayout = null;
             Excel.PivotTable? linkedPivotTable = null;
             string? createdChartName = null;
@@ -364,26 +238,8 @@ public partial class ChartCommands : IChartCommands, IChartConfigCommands
                 previousWorksheet = ctx.App.ActiveSheet as Excel.Worksheet;
                 previousCell = ctx.App.ActiveCell as Excel.Range;
 
-                // Resolve final position: targetRange > explicit left/top > auto-position
-                double finalLeft = left;
-                double finalTop = top;
-                double finalWidth = width;
-                double finalHeight = height;
-
-                if (!string.IsNullOrWhiteSpace(targetRange))
-                {
-                    targetRangeObj = worksheet.Range[targetRange];
-                    finalLeft = Convert.ToDouble((object)targetRangeObj.Left, System.Globalization.CultureInfo.InvariantCulture);
-                    finalTop = Convert.ToDouble((object)targetRangeObj.Top, System.Globalization.CultureInfo.InvariantCulture);
-                    finalWidth = Convert.ToDouble((object)targetRangeObj.Width, System.Globalization.CultureInfo.InvariantCulture);
-                    finalHeight = Convert.ToDouble((object)targetRangeObj.Height, System.Globalization.CultureInfo.InvariantCulture);
-                }
-                else if (left == 0 && top == 0)
-                {
-                    (double Left, double Top) autoPos = ChartPositionHelpers.FindAvailablePosition(worksheet);
-                    finalLeft = autoPos.Left;
-                    finalTop = autoPos.Top;
-                }
+                var (finalLeft, finalTop, finalWidth, finalHeight) =
+                    ResolveChartPosition(worksheet, targetRange, left, top, width, height);
 
                 // Match Excel's Insert PivotChart sequence: activate/select the source
                 // PivotTable before adding the chart, then bind the selected PivotTable range.
@@ -481,7 +337,6 @@ public partial class ChartCommands : IChartCommands, IChartConfigCommands
                 {
                     ComUtilities.Release(ref linkedPivotTable);
                     ComUtilities.Release(ref pivotLayout);
-                    ComUtilities.Release(ref targetRangeObj!);
                     ComUtilities.Release(ref chart!);
                     ComUtilities.Release(ref pivotChartShape!);
                     ComUtilities.Release(ref tableRange!);
@@ -495,6 +350,70 @@ public partial class ChartCommands : IChartCommands, IChartConfigCommands
                 }
             }
         });
+    }
+
+    private static ChartCreateResult CreateRegularChart(
+        Excel.Worksheet worksheet, Excel.Range source, string sourceDescription, string sheetName,
+        ChartType chartType, string? chartName, string? targetRange,
+        double left, double top, double width, double height)
+    {
+        (left, top, width, height) = ResolveChartPosition(worksheet, targetRange, left, top, width, height);
+        Excel.Shapes? shapes = null;
+        Excel.Shape? shape = null;
+        Excel.Chart? chart = null;
+        try
+        {
+            shapes = worksheet.Shapes;
+            shape = shapes.AddChart(XlChartType: (int)GetInitialChartType(chartType),
+                Left: left, Top: top, Width: width, Height: height);
+            chart = shape.Chart;
+            string name = ConfigureCreatedChart(shape, chart, source, sourceDescription, sheetName, chartName, chartType);
+            var warnings = ChartPositionHelpers.DetectCollisions(worksheet, left, top, width, height, name);
+            int chartCount = ChartPositionHelpers.CountCharts(worksheet);
+            return new ChartCreateResult
+            {
+                Success = true,
+                ChartName = name,
+                SheetName = sheetName,
+                ChartType = chartType,
+                IsPivotChart = false,
+                Left = left,
+                Top = top,
+                Width = width,
+                Height = height,
+                Message = ChartPositionHelpers.FormatCollisionWarnings(warnings, chartCount)
+            };
+        }
+        finally
+        {
+            ComUtilities.Release(ref chart);
+            ComUtilities.Release(ref shape);
+            ComUtilities.Release(ref shapes);
+        }
+    }
+
+    private static (double Left, double Top, double Width, double Height) ResolveChartPosition(
+        Excel.Worksheet worksheet, string? targetRange, double left, double top, double width, double height)
+    {
+        if (string.IsNullOrWhiteSpace(targetRange))
+        {
+            if (left == 0 && top == 0)
+                (left, top) = ChartPositionHelpers.FindAvailablePosition(worksheet);
+            return (left, top, width, height);
+        }
+
+        Excel.Range? target = null;
+        try
+        {
+            target = worksheet.Range[targetRange];
+            var culture = System.Globalization.CultureInfo.InvariantCulture;
+            return (Convert.ToDouble((object)target.Left, culture), Convert.ToDouble((object)target.Top, culture),
+                Convert.ToDouble((object)target.Width, culture), Convert.ToDouble((object)target.Height, culture));
+        }
+        finally
+        {
+            ComUtilities.Release(ref target);
+        }
     }
 
     private static string ConfigureCreatedChart(

@@ -1106,6 +1106,8 @@ public partial class ChartCommands
             throw new ArgumentException("Moving average trendline requires period parameter (2 or greater).");
         }
 
+        int? forwardPeriods = ForecastPeriods(forward, nameof(forward));
+        int? backwardPeriods = ForecastPeriods(backward, nameof(backward));
         return batch.Execute((ctx, ct) =>
         {
             var findResult = FindChart(ctx.Book, chartName);
@@ -1146,28 +1148,8 @@ public partial class ChartCommands
                     newTrendline.Period = period.Value;
                 }
 
-                if (forward.HasValue)
-                {
-                    newTrendline.Forward = Convert.ToInt32(forward.Value);
-                }
-
-                if (backward.HasValue)
-                {
-                    newTrendline.Backward = Convert.ToInt32(backward.Value);
-                }
-
-                if (intercept.HasValue)
-                {
-                    newTrendline.Intercept = intercept.Value;
-                }
-
-                newTrendline.DisplayEquation = displayEquation;
-                newTrendline.DisplayRSquared = displayRSquared;
-
-                if (!string.IsNullOrEmpty(name))
-                {
-                    newTrendline.Name = name;
-                }
+                ApplyTrendlineOptions(newTrendline, forwardPeriods, backwardPeriods, intercept,
+                    displayEquation, displayRSquared, name);
 
                 // Get the index of the newly added trendline
                 int trendlineIndex = trendlines.Count;
@@ -1195,56 +1177,8 @@ public partial class ChartCommands
     }
 
     /// <inheritdoc />
-    public OperationResult DeleteTrendline(IExcelBatch batch, string chartName, int seriesIndex, int trendlineIndex)
-    {
-        return batch.Execute((ctx, ct) =>
-        {
-            var findResult = FindChart(ctx.Book, chartName);
-            if (findResult.Chart == null)
-            {
-                throw new InvalidOperationException($"Chart '{chartName}' not found in workbook.");
-            }
-
-            Excel.SeriesCollection? seriesCollection = null;
-            Excel.Series? series = null;
-            Excel.Trendlines? trendlines = null;
-            Excel.Trendline? trendline = null;
-
-            try
-            {
-                seriesCollection = (Excel.SeriesCollection)findResult.Chart.SeriesCollection();
-                int seriesCount = seriesCollection.Count;
-
-                if (seriesIndex < 1 || seriesIndex > seriesCount)
-                {
-                    throw new ArgumentException($"Series index {seriesIndex} is out of range. Chart has {seriesCount} series (1-based indexing, use 1 for first series).");
-                }
-
-                series = seriesCollection.Item(seriesIndex);
-                trendlines = (Excel.Trendlines)series.Trendlines();
-                int trendlineCount = trendlines.Count;
-
-                if (trendlineIndex < 1 || trendlineIndex > trendlineCount)
-                {
-                    throw new ArgumentException($"Trendline index {trendlineIndex} is out of range. Series has {trendlineCount} trendlines.");
-                }
-
-                trendline = trendlines.Item(trendlineIndex);
-                trendline.Delete();
-
-                return new OperationResult { Success = true, FilePath = batch.WorkbookPath };
-            }
-            finally
-            {
-                ComUtilities.Release(ref trendline!);
-                ComUtilities.Release(ref trendlines!);
-                ComUtilities.Release(ref series!);
-                ComUtilities.Release(ref seriesCollection!);
-                if (findResult.Shape != null) ComUtilities.Release(ref findResult.Shape!);
-                if (findResult.Chart != null) ComUtilities.Release(ref findResult.Chart!);
-            }
-        });
-    }
+    public OperationResult DeleteTrendline(IExcelBatch batch, string chartName, int seriesIndex, int trendlineIndex) =>
+        EditExistingTrendline(batch, chartName, seriesIndex, trendlineIndex, line => line.Delete());
 
     /// <inheritdoc />
     public OperationResult SetTrendline(
@@ -1259,6 +1193,39 @@ public partial class ChartCommands
         bool? displayRSquared = null,
         string? name = null)
     {
+        int? forwardPeriods = ForecastPeriods(forward, nameof(forward));
+        int? backwardPeriods = ForecastPeriods(backward, nameof(backward));
+        return EditExistingTrendline(batch, chartName, seriesIndex, trendlineIndex, line =>
+            ApplyTrendlineOptions(line, forwardPeriods, backwardPeriods, intercept, displayEquation, displayRSquared, name));
+    }
+
+    // Excel's trendline properties use whole periods. Validate both directions
+    // before Add or the first property write, preserving midpoint-to-even rounding.
+    private static int? ForecastPeriods(double? value, string parameter)
+    {
+        if (value is null)
+            return null;
+        double periods = Math.Round(value.Value);
+        if (!double.IsFinite(periods) || periods is < int.MinValue or > int.MaxValue)
+            throw new ArgumentOutOfRangeException(parameter, "The forecast must fit in a whole number of periods.");
+        return (int)periods;
+    }
+
+    private static void ApplyTrendlineOptions(
+        Excel.Trendline line, int? forward, int? backward, double? intercept,
+        bool? displayEquation, bool? displayRSquared, string? name)
+    {
+        if (forward.HasValue) line.Forward = forward.Value;
+        if (backward.HasValue) line.Backward = backward.Value;
+        if (intercept.HasValue) line.Intercept = intercept.Value;
+        if (displayEquation.HasValue) line.DisplayEquation = displayEquation.Value;
+        if (displayRSquared.HasValue) line.DisplayRSquared = displayRSquared.Value;
+        if (!string.IsNullOrEmpty(name)) line.Name = name;
+    }
+
+    private static OperationResult EditExistingTrendline(
+        IExcelBatch batch, string chartName, int seriesIndex, int trendlineIndex, Action<Excel.Trendline> edit)
+    {
         return batch.Execute((ctx, ct) =>
         {
             var findResult = FindChart(ctx.Book, chartName);
@@ -1292,37 +1259,7 @@ public partial class ChartCommands
                 }
 
                 trendline = trendlines.Item(trendlineIndex);
-
-                // Update optional parameters
-                if (forward.HasValue)
-                {
-                    trendline.Forward = Convert.ToInt32(forward.Value);
-                }
-
-                if (backward.HasValue)
-                {
-                    trendline.Backward = Convert.ToInt32(backward.Value);
-                }
-
-                if (intercept.HasValue)
-                {
-                    trendline.Intercept = intercept.Value;
-                }
-
-                if (displayEquation.HasValue)
-                {
-                    trendline.DisplayEquation = displayEquation.Value;
-                }
-
-                if (displayRSquared.HasValue)
-                {
-                    trendline.DisplayRSquared = displayRSquared.Value;
-                }
-
-                if (!string.IsNullOrEmpty(name))
-                {
-                    trendline.Name = name;
-                }
+                edit(trendline);
 
                 return new OperationResult { Success = true, FilePath = batch.WorkbookPath };
             }
