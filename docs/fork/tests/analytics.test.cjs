@@ -68,8 +68,15 @@ test("all published pages have a canonical address and one set of opt-in control
     for (const needle of ['id="analytics-preferences"', 'id="open-analytics-preferences"', 'analytics.js"', 'rel="canonical" href="' + url + '"']) {
       assert.equal(html.split(needle).length, 2, url + " " + needle);
     }
-    // Scan the full HTML for any hard-coded tag, including in resource hints.
-    assert.equal(html.toLowerCase().includes("googletagmanager.com"), false, url);
+    // Tags, resource hints and media must all be local before a visitor opts in.
+    for (const [tag] of html.matchAll(/<(?:script|link|img|iframe|video|source|track)\b[^>]*>/gi)) {
+      const resource = tag.match(/\s(?:src|href|poster)\s*=\s*["']([^"']+)["']/i);
+      if (resource) {
+        assert.equal(new URL(resource[1], url).origin, origin, tag);
+      } else if (/^<script\b/i.test(tag)) {
+        assert.match(tag, /\btype="application\/ld\+json"/i, url);
+      }
+    }
     count++;
   }
   assert.ok(count > 0);
