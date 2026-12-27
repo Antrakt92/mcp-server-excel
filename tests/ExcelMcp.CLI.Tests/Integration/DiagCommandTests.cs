@@ -98,7 +98,23 @@ public sealed class DiagCommandTests
 
         Assert.NotEqual(0, result.ExitCode);
         Assert.False(json.RootElement.GetProperty("success").GetBoolean());
-        Assert.Contains("totally-bogus-flag", json.RootElement.GetProperty("error").GetProperty("message").GetString());
+        var error = json.RootElement.GetProperty("error");
+        Assert.Equal("InvalidInput", error.GetProperty("category").GetString());
+        Assert.Contains("totally-bogus-flag", error.GetProperty("message").GetString());
+    }
+
+    [Fact]
+    public async Task ValidateParams_InvalidBooleanArgument_ReturnsInvalidInput()
+    {
+        var (result, json) = await CliProcessHelper.RunJsonAsync(
+            "diag validate-params --name example --count 1 --verbose n/a");
+
+        Assert.NotEqual(0, result.ExitCode);
+        Assert.False(json.RootElement.GetProperty("success").GetBoolean());
+        Assert.Equal("diag.validate-params", json.RootElement.GetProperty("command").GetString());
+        var error = json.RootElement.GetProperty("error");
+        Assert.Equal("InvalidInput", error.GetProperty("category").GetString());
+        Assert.Contains("n/a", error.GetProperty("message").GetString());
     }
 
     [Fact]

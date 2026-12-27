@@ -40,7 +40,9 @@ public sealed class InProcessCliCommandTests
         Assert.Empty(daemon.Requests);
         using var result = JsonDocument.Parse(output.ToString());
         Assert.False(result.RootElement.GetProperty("success").GetBoolean());
-        Assert.Contains("fields", result.RootElement.GetProperty("error").GetProperty("message").GetString());
+        var error = result.RootElement.GetProperty("error");
+        Assert.Equal("InvalidInput", error.GetProperty("category").GetString());
+        Assert.Contains("fields", error.GetProperty("message").GetString());
     }
 
     [Fact]
