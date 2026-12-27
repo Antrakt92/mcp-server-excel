@@ -35,19 +35,41 @@ export function createLauncher({ packageName, commandName }) {
     platform = process.platform,
     arch = process.arch,
     resolvePackage,
-    foreground = foregroundChild
+    foreground = foregroundChild,
+    stderr = process.stderr
   } = {}) {
     const executable = resolveRuntime({ platform, arch, resolvePackage });
-    return foreground(executable, args, {
-      shell: false,
-      stdio: 'inherit',
-      windowsHide: true
+    const startupError = `Could not start ${packageName}. Check executable access or reinstall the package.`;
+    let started = false;
+    let startFailed = false;
+    let child;
+    try {
+      child = foreground(executable, args, {
+        shell: false,
+        stdio: 'inherit',
+        windowsHide: true
+      }, () => startFailed ? 1 : undefined);
+    } catch (cause) {
+      throw new Error(startupError, { cause });
+    }
+
+    // A failed spawn emits error then close, possibly without exit. Leave real
+    // child exits to foreground-child and never print the error's spawnargs.
+    child.once('spawn', () => { started = true; });
+    child.on('error', () => {
+      if (started) {
+        stderr.write(`${commandName}: Child process error after startup.\n`);
+      } else if (!startFailed) {
+        startFailed = true;
+        stderr.write(`${commandName}: ${startupError}\n`);
+      }
     });
+    return child;
   }
 
   function main({ launchProcess = launch, stderr = process.stderr } = {}) {
     try {
-      launchProcess();
+      launchProcess({ stderr });
       return undefined;
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
