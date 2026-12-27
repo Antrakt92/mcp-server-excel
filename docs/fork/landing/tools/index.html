@@ -83,6 +83,7 @@
   }
 }
   </script>
+  <script defer src="/analytics.js"></script>
 </head>
 <body>
   <a class="skip" href="#content">Skip to content</a>
@@ -127,6 +128,8 @@
         <p role="status" id="count"></p>
       </div>
     </div>
+
+    <aside id="analytics-preferences" class="frame analytics-panel" aria-label="Optional website analytics" hidden></aside>
 
     <div class="frame directory-body">
       <nav aria-label="Tool groups">
@@ -495,12 +498,13 @@
     </div>
     <aside class="frame directory-note">
       <h2>Before running a tool</h2>
-      <p>This index reflects the <a href="https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.21.0">5.21.0 Windows release</a>. Check the connected server’s schema for parameters and permissions. Some actions can change files or run macros. For a first check, <a href="/quickstart/#first-audit">audit the sample in read-only mode</a> or <a href="/compare-excel-files/">check two saved workbooks</a>.</p>
+      <p>This index reflects the <a data-release-link href="https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.21.0">5.21.0 Windows release</a>. Check the connected server’s schema for parameters and permissions. Some actions can change files or run macros. For a first check, <a href="/quickstart/#first-audit">audit the sample in read-only mode</a> or <a href="/compare-excel-files/">check two saved workbooks</a>.</p>
     </aside>
   </main>
   <footer class="frame footer">
     <p>Independent MIT-licensed fork of <a href="https://github.com/sbroenne/mcp-server-excel">Stefan Broenner’s ExcelMcp</a>.</p>
     <nav aria-label="Project links">
+      <a href="/#guides">Guides</a>
       <a href="/compare-excel-files/">Compare files</a>
       <a href="/#agents">Sample prompts</a>
       <a href="https://github.com/Antrakt92/mcp-server-excel/blob/main/docs/fork/CHANGELOG.md">Changelog</a>
@@ -508,6 +512,7 @@
       <a href="https://github.com/Antrakt92/mcp-server-excel/blob/main/SECURITY.md">Security</a>
       <a href="https://github.com/Antrakt92/mcp-server-excel/blob/main/PRIVACY.md">Privacy</a>
       <a href="https://github.com/Antrakt92/mcp-server-excel/issues/new/choose">Report an issue</a>
+      <button id="open-analytics-preferences" class="footer-button" type="button" aria-controls="analytics-preferences" aria-expanded="false" hidden>Analytics preferences</button>
     </nav>
   </footer>
 </body>

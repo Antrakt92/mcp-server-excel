@@ -74,19 +74,11 @@
       <div class="actions">
         <a class="primary" href="#packages">Downloads <span aria-hidden="true">↓</span></a>
         <a class="secondary" href="/demo/">Watch demo</a>
+        <a href="/#guides">Choose a client guide</a>
       </div>
     </section>
 
-    <aside id="analytics-preferences" class="frame analytics-panel" aria-labelledby="analytics-heading" hidden>
-      <h2 id="analytics-heading" tabindex="-1">Optional website analytics</h2>
-      <p>Allow cookies to count visits, video plays, release clicks and prompt copies? We remember your choice for up to 180 days.</p>
-      <p id="analytics-status" role="status"></p>
-      <p><a href="https://policies.google.com/technologies/partner-sites">How Google uses data</a> · <a href="https://github.com/Antrakt92/mcp-server-excel/blob/main/PRIVACY.md#project-website">Site privacy</a></p>
-      <div class="analytics-actions">
-        <button id="allow-analytics" type="button">Allow analytics</button>
-        <button id="decline-analytics" type="button">Decline analytics</button>
-      </div>
-    </aside>
+    <aside id="analytics-preferences" class="frame analytics-panel" aria-label="Optional website analytics" hidden></aside>
 
     <nav class="frame guide-steps" aria-label="Quick start steps">
       <a href="#packages"><span>1</span> Choose a package</a>
@@ -123,6 +115,9 @@
         <a href="https://github.com/Antrakt92/mcp-server-excel/releases/download/v5.21.0/SHA256SUMS">5.21.0 checksums</a>
         <a href="https://github.com/Antrakt92/mcp-server-excel/releases/download/v5.21.0/VERIFICATION-RESULTS.json">5.21.0 verification</a>
         <a href="https://github.com/Antrakt92/mcp-server-excel#connect-an-mcp-client">MCP configuration example</a>
+        <a href="/claude-desktop/">Claude Desktop setup</a>
+        <a href="/vs-code/">VS Code setup</a>
+        <a href="/chatgpt/">Using ChatGPT</a>
       </div>
     </section>
 
@@ -179,7 +174,7 @@
       <details class="quickstart-details">
         <summary>Check your result</summary>
         <p><strong>Row 8 on Sales is hidden.</strong> The completed scan finds one row visibility change, zero changed constants and zero changed formulas. The sample identifies the row without showing any cell values.</p>
-        <p>Check <code>cellChanges.complete</code> first. If it’s false, the counts are unavailable. Look at <code>reasonCode</code> to see why. With no allowed parts, <code>matchesAllowlist</code> is false here because the worksheet XML changed.</p>
+        <p>Check <code>cellChanges.complete</code> first. If it’s false, the counts are unavailable. Look at <code>reasonCode</code> to see why. If <code>rowVisibilityChanges</code> is missing, reconnect to the updated server before interpreting the sample. With no allowed parts, <code>matchesAllowlist</code> is false here because the worksheet XML changed.</p>
         <p><a href="https://github.com/Antrakt92/mcp-server-excel/blob/main/docs/reference/workbook.md#compare-saved-workbook-packages">CLI options and comparison guide <span aria-hidden="true">↗</span></a></p>
       </details>
       <a class="more" href="/compare-excel-files/">See the full comparison and try it in your browser →</a>
@@ -200,6 +195,7 @@
   <footer class="frame footer">
     <p>Independent MIT-licensed fork of <a href="https://github.com/sbroenne/mcp-server-excel">Stefan Broenner’s ExcelMcp</a>.</p>
     <nav aria-label="Project links">
+      <a href="/#guides">Guides</a>
       <a href="/compare-excel-files/">Compare files</a>
       <a href="/#agents">Sample prompts</a>
       <a href="https://github.com/Antrakt92/mcp-server-excel/blob/main/docs/fork/CHANGELOG.md">Changelog</a>

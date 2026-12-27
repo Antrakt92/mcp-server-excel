@@ -433,3 +433,72 @@ button { font: inherit; font-weight: 690; cursor: pointer; }
 @media (max-width: 41rem) {
   .decisions > div { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* The guides share the same worksheet layout as their worked examples. */
+.guide-sheets {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(12rem, 100%), 1fr));
+  align-items: stretch;
+  gap: .75rem;
+  margin-top: 1.5rem;
+}
+.guide-sheets a {
+  display: grid;
+  align-content: start;
+  gap: .25rem;
+  padding: 1.05rem;
+  border-radius: .65rem;
+  border: 1px solid var(--line);
+  border-top: 3px solid #477579;
+  color: var(--muted);
+  font-size: .95rem;
+  background: linear-gradient(160deg, #102d35, var(--bg));
+  text-decoration: none;
+}
+.guide-sheets span { color: var(--accent); font: bold .8rem/1.5 var(--mono); }
+.guide-sheets strong { color: var(--text); font-size: 1.2rem; }
+.guide-sheets a:is(:hover, :focus-visible) { border-color: var(--accent); text-decoration: none; }
+.guide-sheets a:is(:hover, :focus-visible) strong { color: var(--accent); }
+.lesson {
+  display: grid;
+  grid-template-columns: minmax(0, 1.45fr) minmax(18rem, 1fr);
+  gap: clamp(2rem, 6vw, 5rem);
+  align-items: center;
+  padding-block: clamp(2rem, 6vw, 5rem);
+}
+.lesson h1 { font-size: clamp(2.3rem, 5vw, 4.45rem); line-height: 1.04; }
+.lesson .eyebrow { color: var(--muted); }
+.lesson h1 + p { max-width: 53ch; color: #c6d6d8; font-size: clamp(1.12rem, 2vw, 1.3rem); }
+.sheet-example {
+  position: relative;
+  margin: 0;
+  box-shadow: .45rem .45rem 0 #103239, 0 1.5rem 4rem #0003;
+}
+.sheet-example table { width: 100%; border-collapse: collapse; }
+.sheet-example th, .sheet-example td {
+  width: 50%;
+  border-bottom: 1px solid var(--line);
+  font: clamp(.85rem, 1.5vw, 1rem)/1.45 var(--mono);
+  text-align: left;
+  padding: .8rem clamp(.6rem, 1.6vw, 1rem);
+  overflow-wrap: anywhere;
+}
+.sheet-example th:first-child { border-right: 1px solid var(--line); }
+.sheet-example thead { background: #102c37; color: var(--muted); }
+.sheet-example tr:last-child td { position: relative; color: var(--accent); background: #0c302b; box-shadow: inset 0 0 0 2px var(--accent); }
+.sheet-example tr:last-child td::after { content: ""; position: absolute; right: -.16rem; bottom: -.16rem; width: .5rem; height: .5rem; background: var(--accent); }
+.sheet-example p { font: .85rem/1.45 var(--mono); padding: .75rem 1rem; margin: 0; color: var(--amber); }
+.lesson-steps { border-top: 1px solid var(--line); padding-top: 2rem; }
+.lesson-steps > h2:first-child { margin-top: 0; }
+.field-guide .analytics-panel { width: 100%; }
+.field-guide .analytics-panel h2 { margin: 0; font-size: 1rem; }
+.field-guide code { overflow-wrap: anywhere; }
+@media (max-width: 48rem) {
+  .lesson { grid-template-columns: minmax(0, 1fr); gap: 1.6rem; }
+  .sheet-example { max-width: 30rem; }
+}
+@media (max-width: 38rem) {
+  .guide-sheets { grid-template-columns: minmax(0, 1fr); }
+  .guide-sheets a { grid-template-columns: auto 1fr; gap: .1rem .85rem; padding: .7rem 1rem; }
+  .guide-sheets span { grid-row: span 2; }
+}

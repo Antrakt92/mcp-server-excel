@@ -31,6 +31,31 @@
       "source": "/compare-excel-files/index.html",
       "destination": "/compare-excel-files/",
       "permanent": true
+    },
+    {
+      "source": "/claude-desktop/index.html",
+      "destination": "/claude-desktop/",
+      "permanent": true
+    },
+    {
+      "source": "/chatgpt/index.html",
+      "destination": "/chatgpt/",
+      "permanent": true
+    },
+    {
+      "source": "/vs-code/index.html",
+      "destination": "/vs-code/",
+      "permanent": true
+    },
+    {
+      "source": "/vba/index.html",
+      "destination": "/vba/",
+      "permanent": true
+    },
+    {
+      "source": "/power-query/index.html",
+      "destination": "/power-query/",
+      "permanent": true
     }
   ],
   "headers": [

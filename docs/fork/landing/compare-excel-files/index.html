@@ -44,6 +44,7 @@
   </script>
   <link rel="stylesheet" href="/style.css">
   <script defer src="/page.js"></script>
+  <script defer src="/analytics.js"></script>
 </head>
 <body>
   <a class="skip" href="#content">Skip to content</a>
@@ -75,6 +76,8 @@
       <a href="#result">See the answer</a>
     </div>
 
+    <aside id="analytics-preferences" class="frame analytics-panel" aria-label="Optional website analytics" hidden></aside>
+
     <h2 id="browser">Try the two public samples in Glama</h2>
     <p>Open the <a href="https://glama.ai/mcp/servers/Antrakt92/mcp-server-excel">Antrakt fork on Glama</a> and choose <strong>Try in Browser</strong>, then <strong>Start Inspector</strong>. Select <code>file_read</code> and use these arguments in the inspector.</p>
     <figure class="snippet">
@@ -96,7 +99,7 @@
     </div>
     <h3>Ask your MCP assistant</h3>
     <div class="prompt">
-      <p id="first-prompt">Use Excel MCP file_read with action compare-packages. Compare C:\Work\ExcelMcp-Sample-Sales.xlsx with C:\Work\ExcelMcp-Sales-After.xlsx in that order. Set include_cell_changes to true. Check cellChanges.complete first. If incomplete, report the reason and stop. Otherwise, report changes to row visibility, constants and formulas on Sales. Leave both files closed.</p>
+      <p id="first-prompt">Use Excel MCP file_read with action compare-packages. Compare C:\Work\ExcelMcp-Sample-Sales.xlsx with C:\Work\ExcelMcp-Sales-After.xlsx in that order. Set include_cell_changes to true. Check cellChanges.complete first. If the scan is incomplete or rowVisibilityChanges is missing, report that limitation and stop. Otherwise, report changes to row visibility, constants and formulas on Sales. Leave both files closed.</p>
       <button id="copy-prompt" type="button" hidden>Copy prompt</button>
       <span id="copy-status" role="status"></span>
     </div>
@@ -116,7 +119,7 @@
       </div>
       <div>
         <dt><code>rowVisibilityChanges</code></dt>
-        <dd>Expect <strong>1</strong>. The sample points to Sales, row 8. On larger files, <code>truncated</code> alone means the sample was shortened. The totals still apply to a complete scan.</dd>
+        <dd>Expect <strong>1</strong>. The sample points to Sales, row 8. If this field is missing, visibility is unknown. Use version 5.21.0 or later and reconnect your client after upgrading. On larger files, <code>truncated</code> alone means the sample was shortened. The totals still apply to a complete scan.</dd>
       </div>
       <div>
         <dt>Constants and formulas</dt>
@@ -136,6 +139,7 @@
   <footer class="frame footer">
     <p>Independent MIT-licensed fork of <a href="https://github.com/sbroenne/mcp-server-excel">Stefan Broenner’s ExcelMcp</a>.</p>
     <nav aria-label="Project links">
+      <a href="/#guides">Guides</a>
       <a href="/compare-excel-files/">Compare files</a>
       <a href="/#agents">Sample prompts</a>
       <a href="https://github.com/Antrakt92/mcp-server-excel/blob/main/docs/fork/CHANGELOG.md">Changelog</a>
@@ -143,6 +147,7 @@
       <a href="https://github.com/Antrakt92/mcp-server-excel/blob/main/SECURITY.md">Security</a>
       <a href="https://github.com/Antrakt92/mcp-server-excel/blob/main/PRIVACY.md">Privacy</a>
       <a href="https://github.com/Antrakt92/mcp-server-excel/issues/new/choose">Report an issue</a>
+      <button id="open-analytics-preferences" class="footer-button" type="button" aria-controls="analytics-preferences" aria-expanded="false" hidden>Analytics preferences</button>
     </nav>
   </footer>
 </body>
