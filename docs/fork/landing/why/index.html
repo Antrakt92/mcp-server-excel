@@ -44,6 +44,7 @@
   </script>
   <link rel="stylesheet" href="/style.css">
   <script defer src="/page.js"></script>
+  <script defer src="/analytics.js"></script>
 </head>
 <body>
   <a class="skip" href="#content">Skip to content</a>
@@ -74,12 +75,18 @@
       <a class="secondary" href="/demo/">Watch a VBA edit · 35s</a>
     </div>
 
+    <aside id="analytics-preferences" class="frame analytics-panel" aria-label="Optional website analytics" hidden></aside>
+
     <h2>What does the fork add?</h2>
-    <p>Both this fork and <a href="https://github.com/sbroenne/mcp-server-excel">Stefan Broenner’s original ExcelMcp</a> automate desktop Excel. Features like PivotTables, Power Query and VBA come from that shared foundation. Here are four reasons to choose the fork.</p>
+    <p>Both this fork and <a href="https://github.com/sbroenne/mcp-server-excel">Stefan Broenner’s original ExcelMcp</a> automate desktop Excel. Features like PivotTables, Power Query and VBA come from that shared foundation. Here are five reasons to choose the fork.</p>
     <dl class="decisions">
       <div>
         <dt>“Just check the report.”</dt>
         <dd>Open a closed workbook with <code>read_only=true</code>. The server blocks writing to that audit session, even if the assistant asks. <a href="/demo/#demo-transcript">See the refused write</a>.</dd>
+      </div>
+      <div>
+        <dt>“What if another edit landed first?”</dt>
+        <dd>With <a href="/tools/#tool-range"><code>range.patch-cells</code></a>, give the expected and replacement values. Excel MCP checks all targets before writing, checks each cell again just before its edit and verifies the results. A late conflict can leave partial changes. Review the reported addresses before continuing.</dd>
       </div>
       <div>
         <dt>“Has anyone edited this macro?”</dt>
@@ -95,6 +102,10 @@
       </div>
     </dl>
     <p>In the <a href="/demo/">recorded audit</a>, only the VBA project was on the allowed list. Excel saved document metadata too. The <a href="/demo-receipt.json">comparison result</a> flagged the extra change so the reviewer could decide whether to accept the file.</p>
+
+    <h2>One Excel engine, two ways to use it</h2>
+    <p>Use an MCP client for an interactive investigation or the CLI for a repeatable script. Both call the same C# core. Live operations use desktop Excel through COM. The saved-file comparison reads the two packages without starting Excel, so it can’t see unsaved changes in an open window.</p>
+    <p>Try <a href="/vba/">verifying a VBA change</a> or <a href="/power-query/">following a Power Query load</a> inside a workbook you’re authorized to inspect.</p>
 
     <h2>Which setup fits your work?</h2>
     <dl class="decisions">
@@ -114,12 +125,13 @@
     <h2>Before connecting an assistant</h2>
     <p>Use Windows x64 with Excel 2016 or later in an interactive desktop session. For an inspection, use the read-only workflow. In a writable session, saving can overwrite existing data.</p>
     <p>The server runs locally, but your MCP client may send tool results to its model provider. Check the <a href="https://github.com/Antrakt92/mcp-server-excel/blob/main/PRIVACY.md">privacy notes</a> before opening sensitive reports.</p>
-    <p>The fork has its own <a href="https://github.com/Antrakt92/mcp-server-excel/releases/latest">GitHub releases</a> and <a href="https://github.com/Antrakt92/mcp-server-excel/blob/main/docs/fork/OVERVIEW.md">upstream version history</a>. Download the MCPB, MCP ZIP or CLI ZIP from Antrakt92 to follow these examples.</p>
+    <p>The fork has its own <a data-release-link href="https://github.com/Antrakt92/mcp-server-excel/releases/latest">GitHub releases</a> and <a href="https://github.com/Antrakt92/mcp-server-excel/blob/main/docs/fork/OVERVIEW.md">upstream version history</a>. Download the MCPB, MCP ZIP or CLI ZIP from Antrakt92 to follow these examples.</p>
     <div class="actions"><a class="primary" href="/quickstart/">Set up Excel MCP <span aria-hidden="true">→</span></a></div>
   </main>
   <footer class="frame footer">
     <p>Independent MIT-licensed fork of <a href="https://github.com/sbroenne/mcp-server-excel">Stefan Broenner’s ExcelMcp</a>.</p>
     <nav aria-label="Project links">
+      <a href="/#guides">Guides</a>
       <a href="/compare-excel-files/">Compare files</a>
       <a href="/#agents">Sample prompts</a>
       <a href="https://github.com/Antrakt92/mcp-server-excel/blob/main/docs/fork/CHANGELOG.md">Changelog</a>
@@ -127,6 +139,7 @@
       <a href="https://github.com/Antrakt92/mcp-server-excel/blob/main/SECURITY.md">Security</a>
       <a href="https://github.com/Antrakt92/mcp-server-excel/blob/main/PRIVACY.md">Privacy</a>
       <a href="https://github.com/Antrakt92/mcp-server-excel/issues/new/choose">Report an issue</a>
+      <button id="open-analytics-preferences" class="footer-button" type="button" aria-controls="analytics-preferences" aria-expanded="false" hidden>Analytics preferences</button>
     </nav>
   </footer>
 </body>

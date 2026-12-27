@@ -1,6 +1,6 @@
 # Privacy Policy
 
-Updated December 25, 2026
+Updated December 27, 2026
 
 ## Overview
 
@@ -22,9 +22,16 @@ Choose **Analytics preferences** in the footer to change your decision. The site
 stores that choice in your browser for up to 180 days when storage is available.
 
 If you opt in, Google Analytics uses cookies. The site records page views,
-release link clicks, video playback and prompt copy events. The copy event
-contains no prompt text. A release click does not establish that someone
-installed the tool. See [how Google uses data](https://policies.google.com/technologies/partner-sites).
+visits to Quick Start, clicks on sample files, releases and packages (including
+the package type), video playback and prompt copies. Events omit prompt text.
+The site supplies canonical page addresses, selected referring origins and
+short source labels on our campaign links. A click cannot confirm that a
+download finished or that someone installed the tool.
+See [how Google uses data](https://policies.google.com/technologies/partner-sites).
+
+Opening a link with `?qa=1` skips analytics. A session storage flag keeps
+this exclusion active while you navigate in that tab when storage is available.
+
 Website preferences and the telemetry setting in the Windows packages are independent.
 
 ## Data Collection Summary

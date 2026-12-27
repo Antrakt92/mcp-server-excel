@@ -81,6 +81,14 @@ Upstream 2.6.0 isolates Excel work in private workers and defines workbook lifet
 
 The earlier cumulative 2.4.1 lifecycle patch is historical work. If distributed as a legacy recovery asset, it is labeled separately and is not the recommended current runtime. Its stress results and timings do not establish correctness or performance for the current release.
 
+## Measuring the website
+
+Start each production test tab at [the site in QA mode](https://excelmcp-antrakt.vercel.app/?qa=1). Keep that parameter on test links if session storage is disabled. Local and preview hosts always skip analytics. Run `node --test docs/fork/tests/analytics.test.cjs` to check events without contacting Google.
+
+Use the GA4 landing page report for consenting sessions. Compare the share that reached Quick Start (`setup_guide_view`) with the share that clicked a package (`package_download_click`). A direct visit to Quick Start counts as a view. For the ordered path use a same-session funnel with a page view, `setup_guide_click`, then `package_download_click`. Segment the final event by `package_type`. Keep release page clicks (`release_link_click`) separate. Before December 27, 2026 that event also included package clicks.
+
+Campaign links can use `?via=github`, `glama`, `mcpservers`, `reddit`, `excel`, `vba` or `mcp`. Attribute only visits with consent. GitHub download counters can include our own checks and automated downloads. Neither measure establishes installations.
+
 ## Distribution
 
 The MCP and CLI ZIPs are portable Windows x64 distributions with a bundled .NET runtime. Installed desktop Excel and an interactive Windows session are still required. Fork downloads come from this fork's GitHub releases; upstream npm, extension, marketplace and installer links remain upstream distributions unless explicitly identified otherwise.

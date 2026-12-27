@@ -6,6 +6,7 @@
   <title>Excel MCP Server for Windows | Check XLSX changes, Power Query &amp; VBA</title>
   <meta name="description" content="Connect AI to desktop Excel on Windows. Compare saved XLSX and XLSM files, audit workbooks read-only, refresh Power Query and edit VBA with source checks.">
   <meta name="theme-color" content="#020e16">
+  <meta name="msvalidate.01" content="F2E6FB2A65CB3D305F660E6DA9CE5748">
   <meta name="google-site-verification" content="85dJekvZxfvtBH5_Etc_kTrDP46qn6keD-psdYk3Wjs">
   <meta name="robots" content="max-image-preview:large">
   <meta name="color-scheme" content="dark">
@@ -265,6 +266,8 @@
       <a href="https://github.com/Antrakt92/mcp-server-excel/blob/main/LICENSE"><b>MIT</b> Open source</a>
     </nav>
 
+    <aside id="analytics-preferences" class="frame analytics-panel" aria-label="Optional website analytics" hidden></aside>
+
     <section class="frame section reasons" id="why" aria-labelledby="why-heading">
       <div class="section-title">
         <p class="eyebrow">Why the Antrakt fork</p>
@@ -483,6 +486,20 @@
       </div>
     </section>
 
+    <section id="guides" class="frame section" aria-labelledby="guides-heading">
+      <div class="section-title">
+        <p class="eyebrow">Field guides · Windows</p>
+        <h2 id="guides-heading">What do you want to try?</h2>
+      </div>
+      <nav class="guide-sheets" aria-label="Client and workflow guides">
+        <a href="/claude-desktop/"><span aria-hidden="true">A1</span><strong>Claude Desktop</strong>Install the MCPB</a>
+        <a href="/chatgpt/"><span aria-hidden="true">B1</span><strong>ChatGPT</strong>Share a summary</a>
+        <a href="/vs-code/"><span aria-hidden="true">C1</span><strong>VS Code</strong>Connect over stdio</a>
+        <a href="/vba/"><span aria-hidden="true">D1</span><strong>Excel VBA</strong>Verify a macro edit</a>
+        <a href="/power-query/"><span aria-hidden="true">E1</span><strong>Power Query</strong>Trace a stale table</a>
+      </nav>
+    </section>
+
     <section id="setup" class="frame section" aria-labelledby="setup-heading">
       <div class="section-title">
         <p class="eyebrow">Windows x64</p>
@@ -543,20 +560,11 @@
       </details>
     </section>
 
-    <aside id="analytics-preferences" class="frame analytics-panel" aria-labelledby="analytics-heading" hidden>
-      <h2 id="analytics-heading" tabindex="-1">Optional website analytics</h2>
-      <p>Allow cookies to count visits, video plays, release clicks and prompt copies? We remember your choice for up to 180 days.</p>
-      <p id="analytics-status" role="status"></p>
-      <p><a href="https://policies.google.com/technologies/partner-sites">How Google uses data</a> · <a href="https://github.com/Antrakt92/mcp-server-excel/blob/main/PRIVACY.md#project-website">Site privacy</a></p>
-      <div class="analytics-actions">
-        <button id="allow-analytics" type="button">Allow analytics</button>
-        <button id="decline-analytics" type="button">Decline analytics</button>
-      </div>
-    </aside>
   </main>
   <footer class="frame footer">
     <p>Independent MIT-licensed fork of <a href="https://github.com/sbroenne/mcp-server-excel">Stefan Broenner’s ExcelMcp</a>.</p>
     <nav aria-label="Project links">
+      <a href="/#guides">Guides</a>
       <a href="/compare-excel-files/">Compare files</a>
       <a href="/#agents">Sample prompts</a>
       <a href="https://github.com/Antrakt92/mcp-server-excel/blob/main/docs/fork/CHANGELOG.md">Changelog</a>

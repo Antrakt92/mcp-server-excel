@@ -24,6 +24,8 @@
 
 **Antrakt Fork** builds on [Stefan Broenner’s ExcelMcp](https://github.com/sbroenne/mcp-server-excel) and uses the native Excel COM interface. For this fork, use the downloads below. The package links in the [upstream README](README.upstream.md) install the original distribution.
 
+**Step-by-step guides** · [Claude Desktop](https://excelmcp-antrakt.vercel.app/claude-desktop/?via=github) · [ChatGPT](https://excelmcp-antrakt.vercel.app/chatgpt/?via=github) · [VS Code](https://excelmcp-antrakt.vercel.app/vs-code/?via=github) · [Excel VBA](https://excelmcp-antrakt.vercel.app/vba/?via=github) · [Power Query](https://excelmcp-antrakt.vercel.app/power-query/?via=github)
+
 ## Choose a package
 
 Choose **one** file under **Assets** in the [latest Windows release](https://github.com/Antrakt92/mcp-server-excel/releases/latest). If you found this server on [Glama](https://glama.ai/mcp/servers/Antrakt92/mcp-server-excel) or in the [MCP Registry](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.Antrakt92%2Fmcp-server-excel/versions/latest), use these same local packages. The server runs on your PC alongside Excel.

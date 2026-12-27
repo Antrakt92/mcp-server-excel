@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Excel MCP for Claude Desktop on Windows | Antrakt Fork</title>
+  <meta name="description" content="Install the local MCPB extension in Claude Desktop, check the connection and verify a read-only Excel audit with a free sample workbook and known totals.">
+  <meta name="theme-color" content="#020e16">
+  <meta name="robots" content="max-image-preview:large">
+  <meta name="color-scheme" content="dark">
+  <link rel="canonical" href="https://excelmcp-antrakt.vercel.app/claude-desktop/">
+  <link rel="icon" href="/icon.png" type="image/png" sizes="96x96">
+  <link rel="icon" type="image/svg+xml" href="/terminal.svg">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="Excel MCP · Antrakt Fork">
+  <meta property="og:url" content="https://excelmcp-antrakt.vercel.app/claude-desktop/">
+  <meta property="og:title" content="Excel MCP for Claude Desktop on Windows | Antrakt Fork">
+  <meta property="og:description" content="Install the local MCPB extension in Claude Desktop, check the connection and verify a read-only Excel audit with a free sample workbook and known totals.">
+  <meta property="og:image" content="https://excelmcp-antrakt.vercel.app/excel-chat-card.png">
+  <meta property="og:image:width" content="1280">
+  <meta property="og:image:height" content="640">
+  <meta property="og:image:alt" content="A chat request becomes a sales chart in Excel. The assistant identifies West as the top region at $150.">
+  <meta name="twitter:card" content="summary_large_image">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "WebPage",
+    "@id": "https://excelmcp-antrakt.vercel.app/claude-desktop/#page",
+    "url": "https://excelmcp-antrakt.vercel.app/claude-desktop/",
+    "name": "Excel MCP for Claude Desktop on Windows | Antrakt Fork",
+    "description": "Install the local MCPB extension in Claude Desktop, check the connection and verify a read-only Excel audit with a free sample workbook and known totals.",
+    "inLanguage": "en",
+    "isPartOf": { "@id": "https://excelmcp-antrakt.vercel.app/#website" },
+    "about": { "@id": "https://excelmcp-antrakt.vercel.app/#application" },
+    "breadcrumb": {
+      "@type": "BreadcrumbList",
+      "itemListElement": [
+        { "@type": "ListItem", "position": 1, "name": "Excel MCP", "item": "https://excelmcp-antrakt.vercel.app/" },
+        { "@type": "ListItem", "position": 2, "name": "Claude Desktop", "item": "https://excelmcp-antrakt.vercel.app/claude-desktop/" }
+      ]
+    }
+  }
+  </script>
+  <link rel="stylesheet" href="/style.css">
+  <script defer src="/page.js"></script>
+  <script defer src="/analytics.js"></script>
+</head>
+<body>
+  <a class="skip" href="#content">Skip to content</a>
+  <header class="site-header">
+    <div class="frame header">
+      <a class="brand" href="/" aria-label="Excel MCP home">
+        <img src="/terminal.svg" alt="" width="40" height="40">
+        <span>Excel MCP<small>Antrakt Fork</small></span>
+      </a>
+      <button type="button" class="menu-toggle" aria-expanded="false" aria-controls="navigation" hidden>
+        <span aria-hidden="true"></span>Menu
+      </button>
+      <nav id="navigation" aria-label="Main navigation">
+        <a href="/why/">Why this fork</a>
+        <a href="/tools/">Tools</a>
+        <a href="/demo/">Demo</a>
+        <a href="/quickstart/">Quick start</a>
+        <a class="github" href="https://github.com/Antrakt92/mcp-server-excel">GitHub <span aria-hidden="true">↗</span></a>
+      </nav>
+    </div>
+  </header>
+  <main id="content" tabindex="-1">
+    <div class="frame lesson">
+      <div>
+        <p class="eyebrow"><a href="/#guides">Excel MCP guides</a> / Claude Desktop</p>
+        <h1>Use Excel MCP in Claude Desktop</h1>
+        <p>Ask Claude which region sold the most. Start with a fictional sales report and a read-only session so you can check the answer yourself.</p>
+        <div class="actions">
+          <a class="primary" href="/quickstart/#extension">Get the MCPB <span aria-hidden="true">→</span></a>
+          <a class="secondary" href="/quickstart/#first-audit">Get the sample</a>
+        </div>
+      </div>
+      <figure class="snippet sheet-example">
+        <figcaption id="example-title">Sales · B6:D9</figcaption>
+        <table aria-labelledby="example-title">
+          <thead><tr><th scope="col">Check</th><th scope="col">Expected</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">Units</th><td>10</td></tr>
+            <tr><th scope="row">Revenue</th><td>$350</td></tr>
+            <tr><th scope="row">Top region</th><td>West · $150</td></tr>
+          </tbody>
+        </table>
+        <p>Read only · close without saving</p>
+      </figure>
+    </div>
+    <aside id="analytics-preferences" class="frame analytics-panel" aria-label="Optional website analytics" hidden></aside>
+    <div class="frame field-guide lesson-steps">
+      <h2>Install the local extension</h2>
+      <dl class="decisions">
+        <div>
+          <dt>Check your desktop</dt>
+          <dd>Use Claude Desktop on Windows x64, with desktop Excel 2016 or later installed. Download the MCPB and compare its SHA‑256 with the checksum on the same release. The bundle is unsigned. If your organization blocks it, ask your administrator about approved options.</dd>
+        </div>
+        <div>
+          <dt>Add one bundle</dt>
+          <dd>In Claude’s settings, open <strong>Desktop app</strong> and manage <strong>Extensions</strong>. Older versions show Extensions directly. Under <strong>Advanced settings</strong>, choose <strong>Install Extension</strong>, select the <code>.mcpb</code> file and review its permissions. A single bundle includes the local server.</dd>
+        </div>
+        <div>
+          <dt>Check the connection</dt>
+          <dd>In a new conversation, ask Claude to call <code>file_read</code> with <code>action=list</code>. An empty session list is a valid response. If the tools are missing, check that the extension is enabled and follow <a href="https://support.claude.com/en/articles/10949351-getting-started-with-local-mcp-servers-on-claude-desktop">Claude’s extension guide</a>.</dd>
+        </div>
+      </dl>
+
+      <h2>Which region leads the sample?</h2>
+      <p>Download the sample and leave it closed. Replace the path below with its full Windows path. Confirm that Claude requests a read-only open before allowing the operation.</p>
+      <div class="prompt">
+        <p id="first-prompt">Use Excel MCP to open C:\Work\ExcelMcp-Sample-Sales.xlsx with read_only=true. Read Sales!B6:D9. Report units, total revenue and the leading region with its revenue. Close just this session without saving.</p>
+        <button id="copy-prompt" type="button" hidden>Copy prompt</button>
+        <span id="copy-status" role="status"></span>
+      </div>
+      <h2>Check the answer</h2>
+      <p>The three sales total <strong>10 units and $350</strong>. West leads with <strong>$150</strong>. Ask which rows were included if the numbers differ. The server runs on your desktop and Claude can receive the values it reads. Use fictional data for your first run.</p>
+      <div class="actions">
+        <a class="primary" href="/compare-excel-files/">Compare two saved reports <span aria-hidden="true">→</span></a>
+        <a href="/#guides">Explore all guides</a>
+      </div>
+    </div>
+  </main>
+  <footer class="frame footer">
+    <p>Independent MIT-licensed fork of <a href="https://github.com/sbroenne/mcp-server-excel">Stefan Broenner’s ExcelMcp</a>.</p>
+    <nav aria-label="Project links">
+      <a href="/#guides">Guides</a>
+      <a href="/compare-excel-files/">Compare files</a>
+      <a href="/#agents">Sample prompts</a>
+      <a href="https://github.com/Antrakt92/mcp-server-excel/blob/main/docs/fork/CHANGELOG.md">Changelog</a>
+      <a href="https://github.com/Antrakt92/mcp-server-excel/blob/main/CONTRIBUTING.md">Contribute</a>
+      <a href="https://github.com/Antrakt92/mcp-server-excel/blob/main/SECURITY.md">Security</a>
+      <a href="https://github.com/Antrakt92/mcp-server-excel/blob/main/PRIVACY.md">Privacy</a>
+      <a href="https://github.com/Antrakt92/mcp-server-excel/issues/new/choose">Report an issue</a>
+      <button id="open-analytics-preferences" class="footer-button" type="button" aria-controls="analytics-preferences" aria-expanded="false" hidden>Analytics preferences</button>
+    </nav>
+  </footer>
+</body>
+</html>
