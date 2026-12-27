@@ -30,7 +30,8 @@ public sealed class DocumentationAnalyzerTests
                 .Replace("with 1 tools", "with 2 tools", StringComparison.Ordinal)
                 .Replace("its 1 tool schemas", "its 2 tool schemas", StringComparison.Ordinal);
             documents[path] = documents[path].Replace("1 operations", "2 operations", StringComparison.Ordinal)
-                .Replace("\"operations\":1", "\"operations\":2", StringComparison.Ordinal);
+                .Replace("\"operations\":1", "\"operations\":2", StringComparison.Ordinal)
+                .Replace("\"mcpTools\":1", "\"mcpTools\":2", StringComparison.Ordinal);
         }
         Assert.Empty(await AnalyzeAsync(documents, additionalTools:
             """
@@ -53,9 +54,11 @@ public sealed class DocumentationAnalyzerTests
 
     [Theory]
     [InlineData("README.md", "2 MCP tools across 1 feature areas, with 1 operations\nall 1 operations")]
-    [InlineData("doc-counts.json", """{"tools":1,"operations":2}""")]
+    [InlineData("doc-counts.json", """{"tools":1,"mcpTools":1,"operations":2}""")]
+    [InlineData("doc-counts.json", """{"tools":1,"mcpTools":2,"operations":1}""")]
+    [InlineData("doc-counts.json", """{"tools":1,"operations":1}""")]
     [InlineData("doc-counts.json", "not JSON")]
-    [InlineData("doc-counts.json", """{"tools":null,"operations":1}""")]
+    [InlineData("doc-counts.json", """{"tools":null,"mcpTools":1,"operations":1}""")]
     [InlineData("docs\\features\\files.md", "## Files (2 operations)")]
     [InlineData("docs\\features\\files.md", "## Files (99999999999999999999999 operations)")]
     [InlineData("vscode-extension\\package.json", """{"homepage":"https://example.com/"}""")]
@@ -116,7 +119,7 @@ public sealed class DocumentationAnalyzerTests
         const string headline = "1 MCP tools across 1 feature areas, with 1 operations";
         return new(StringComparer.Ordinal)
         {
-            ["doc-counts.json"] = """{"tools":1,"operations":1}""",
+            ["doc-counts.json"] = """{"tools":1,"mcpTools":1,"operations":1}""",
             ["README.md"] = headline + "\nall 1 operations",
             ["FEATURES.md"] = "1 feature areas with 1 operations, exposed through 1 MCP tools",
             ["src\\ExcelMcp.McpServer\\README.md"] = headline + "\nall 1 operations",

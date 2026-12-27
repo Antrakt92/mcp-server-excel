@@ -100,6 +100,43 @@ public sealed partial class PersistentServiceTablePreflightTests
     }
 
     [Fact]
+    public async Task Create_NameRejectedAfterCreation_ReportsRetainedTable()
+    {
+        var batch = _fixture.BatchToken;
+        const string sheetName = "Sales";
+        const string rangeAddress = "F1:G3";
+        string tableName = new('Q', 256);
+        SetValues(batch, rangeAddress, [["Name", "Value"], ["North", 10], ["South", 20]]);
+        AssertSalesTableInfo(Assert.Single(RequireSuccess(_tableCommands.List(batch)).Tables));
+
+        var rejected = await _fixture.SendForFailureAsync("table.create", new
+        {
+            sheetName,
+            tableName,
+            rangeAddress,
+            hasHeaders = true
+        });
+
+        Assert.False(rejected.Success);
+        var tables = RequireSuccess(_tableCommands.List(batch)).Tables;
+        AssertSalesTableInfo(Assert.Single(tables, item => item.Name == "SalesTable"));
+        var retained = Assert.Single(tables, item => item.Name != "SalesTable");
+        Assert.False(string.IsNullOrWhiteSpace(retained.Name));
+        Assert.NotEqual(tableName, retained.Name);
+        Assert.Equal(sheetName, retained.SheetName);
+        Assert.Equal("$F$1:$G$3", retained.Range);
+        var data = RequireSuccess(_tableCommands.GetData(batch, retained.Name));
+        Assert.Equal(["Name", "Value"], data.Headers);
+        Assert.Equal(2, data.Data.Count);
+        AssertNamedAmountRow(data.Data[0], "North", 10);
+        AssertNamedAmountRow(data.Data[1], "South", 20);
+        AssertSalesData(RequireSuccess(_tableCommands.GetData(batch, "SalesTable")));
+        Assert.Contains(tableName, rejected.ErrorMessage, StringComparison.Ordinal);
+        LeftoverObjectAssert.Reported(rejected.ErrorMessage!, "table", retained.Name, sheetName);
+        Assert.False(string.IsNullOrWhiteSpace(rejected.InnerError));
+    }
+
+    [Fact]
     public async Task Create_MissingTableStylePreservesSourceRange()
     {
         var batch = _fixture.BatchToken;

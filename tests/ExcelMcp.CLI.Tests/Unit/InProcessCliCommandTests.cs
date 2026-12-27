@@ -6,6 +6,7 @@ using Sbroenne.ExcelMcp.Core.Commands.Chart;
 using Sbroenne.ExcelMcp.Core.Models.Actions;
 using Sbroenne.ExcelMcp.Generated;
 using Sbroenne.ExcelMcp.Service;
+using StreamJsonRpc;
 using Xunit;
 
 namespace Sbroenne.ExcelMcp.CLI.Tests.Unit;
@@ -884,6 +885,33 @@ public sealed class InProcessCliCommandTests
         Assert.Empty(error.ToString());
     }
 
+    [Theory]
+    [InlineData("open", null)]
+    [InlineData("open", "{}")]
+    [InlineData("create", """{"success":true,"sessionId":" "}""")]
+    [InlineData("attach", """{"success":true,"sessionId":42}""")]
+    [InlineData("open", "{")]
+    [InlineData("create", """{"sessionId":"first","sessionId":"second"}""")]
+    public async Task SessionStartup_InvalidSessionId_ReportsUnconfirmedOutcome(string action, string? payload)
+    {
+        var factory = new RecordingClientFactory(new ServiceResponse { Success = true, Result = payload });
+        var output = new StringWriter();
+        string[] arguments = action == "attach"
+            ? ["--quiet", "session", action, "--workbook-id", "selected-book"]
+            : ["--quiet", "session", action, @"C:\workbooks\book.xlsx"];
+
+        var exit = await Program.RunAsync(arguments, CreateRuntime(factory, output, new StringWriter()));
+
+        Assert.Equal(1, exit);
+        Assert.Equal($"session.{action}", Assert.Single(factory.Requests).Command);
+        using var result = JsonDocument.Parse(output.ToString());
+        var root = result.RootElement;
+        Assert.False(root.GetProperty("success").GetBoolean());
+        Assert.Equal("InvalidResponse", root.GetProperty("error").GetProperty("category").GetString());
+        Assert.Equal("unknown", root.GetProperty("partialState").GetProperty("outcome").GetString());
+        Assert.False(root.TryGetProperty("data", out _));
+    }
+
     [Fact]
     public async Task SessionDiscoverAndAttach_MapCommandsAndWorkbookIdentifier()
     {
@@ -1299,6 +1327,83 @@ public sealed class InProcessCliCommandTests
             }
             Assert.Empty(factory.Requests);
             Assert.Empty(error.ToString());
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("EXCELMCP_CLI_PIPE", previousPipe);
+        }
+    }
+
+    [Theory]
+    [InlineData("""{"success":false,"errorCategory":"Busy","errorMessage":"Inventory unavailable."}""", "Busy")]
+    [InlineData("{}", "InvalidResponse")]
+    [InlineData("{", "InvalidResponse")]
+    public async Task ServiceStatus_DeliveredNegativeOrInvalidBody_DoesNotReportHealthyStatus(
+        string payload, string expectedCategory)
+    {
+        var previousPipe = Environment.GetEnvironmentVariable("EXCELMCP_CLI_PIPE");
+        var pipeName = $"excelmcp-status-{Guid.NewGuid():N}";
+        using var server = ServiceSecurity.CreateSecureServer(ServiceClient.GetControlPipeName(pipeName));
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var output = new StringWriter();
+        var factory = new RecordingClientFactory();
+        try
+        {
+            Environment.SetEnvironmentVariable("EXCELMCP_CLI_PIPE", pipeName);
+            var command = Program.RunAsync(["--quiet", "service", "status"],
+                CreateRuntime(factory, output, new StringWriter()), cancellationToken: deadline.Token);
+            await server.WaitForConnectionAsync(deadline.Token);
+            var target = new StatusReplyRpcTarget(payload);
+            using var rpc = JsonRpc.Attach(server, target);
+
+            Assert.Equal(1, await command.WaitAsync(deadline.Token));
+            Assert.Equal("service.status", target.Command);
+            Assert.Equal(0, factory.ConnectionCount);
+            using var result = JsonDocument.Parse(output.ToString());
+            var root = result.RootElement;
+            Assert.False(root.GetProperty("success").GetBoolean());
+            var error = root.GetProperty("error");
+            Assert.Equal(expectedCategory, error.GetProperty("category").GetString());
+            if (expectedCategory == "Busy")
+                Assert.Equal("Inventory unavailable.", error.GetProperty("message").GetString());
+            if (root.TryGetProperty("data", out var data))
+                Assert.False(data.TryGetProperty("processId", out _));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("EXCELMCP_CLI_PIPE", previousPipe);
+        }
+    }
+
+    [Fact]
+    public async Task ServiceStatus_StoppedAfterLostReply_PreservesTransportFailure()
+    {
+        var previousPipe = Environment.GetEnvironmentVariable("EXCELMCP_CLI_PIPE");
+        var pipeName = $"excelmcp-status-{Guid.NewGuid():N}";
+        using var server = ServiceSecurity.CreateSecureServer(ServiceClient.GetControlPipeName(pipeName));
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var output = new StringWriter();
+        var factory = new RecordingClientFactory();
+        try
+        {
+            Environment.SetEnvironmentVariable("EXCELMCP_CLI_PIPE", pipeName);
+            Assert.True(DaemonConnectionPolicy.Observe(pipeName).IsStopped);
+            var command = Program.RunAsync(["--quiet", "service", "status"],
+                CreateRuntime(factory, output, new StringWriter()), cancellationToken: deadline.Token);
+            await server.WaitForConnectionAsync(deadline.Token);
+            // Disconnect after dispatch so the client cannot treat this as an absent daemon.
+            Assert.Equal(1, await server.ReadAsync(new byte[1], deadline.Token));
+            server.Disconnect();
+
+            Assert.Equal(1, await command.WaitAsync(deadline.Token));
+            Assert.Equal(0, factory.ConnectionCount);
+            using var result = JsonDocument.Parse(output.ToString());
+            var root = result.RootElement;
+            Assert.False(root.GetProperty("success").GetBoolean());
+            Assert.Equal("ServiceUnavailable", root.GetProperty("error").GetProperty("category").GetString());
+            Assert.Equal("unknown", root.GetProperty("partialState").GetProperty("outcome").GetString());
+            Assert.Equal("stopped", root.GetProperty("data").GetProperty("daemonState").GetString());
+            Assert.False(root.GetProperty("data").GetProperty("running").GetBoolean());
         }
         finally
         {
@@ -2287,6 +2392,62 @@ public sealed class InProcessCliCommandTests
         Assert.Equal("ServiceUnavailable", process.RootElement.GetProperty("error").GetProperty("category").GetString());
     }
 
+    [Theory]
+    [InlineData("direct")]
+    [InlineData("batch")]
+    [InlineData("stream")]
+    [InlineData("stop-on-error")]
+    public async Task OperationResult_StoppedAfterLostReply_PreservesFailureAndStopsDispatch(string mode)
+    {
+        var operationId = Guid.NewGuid();
+        const string partial = """{"outcome":"unknown","message":"The service response could not be confirmed."}""";
+        var daemon = new RecordingDaemonConnection(new ServiceResponse
+        {
+            SessionId = "target",
+            ErrorCategory = "ServiceUnavailable",
+            ErrorMessage = "Connection lost while waiting for the receipt.",
+            ExceptionType = "ConnectionLostException",
+            PartialState = partial
+        }, new(DaemonConnectionPolicy.StoppedState, Running: false));
+        var factory = new RecordingClientFactory(new ServiceResponse { Success = true, Result = """{"success":true}""" });
+        var output = new StringWriter();
+        var input = $$$"""
+            {"command":"session.operation-result","sessionId":"target","args":{"operationId":"{{{operationId}}}"}}
+            {"command":"range.set-values","sessionId":"target","args":{"sheetName":"Sheet1","rangeAddress":"A1","values":[[1]]}}
+            """;
+        string[] arguments = mode switch
+        {
+            "direct" => ["--quiet", "session", "operation-result", "--session", "target", "--operation-id", operationId.ToString()],
+            "stream" => ["--quiet", "batch", "--stream"],
+            "stop-on-error" => ["--quiet", "batch", "--stop-on-error"],
+            _ => ["--quiet", "batch"]
+        };
+
+        var exit = await Program.RunAsync(arguments,
+            CreateRuntime(factory, output, new StringWriter(), input, daemonConnection: daemon));
+
+        Assert.Equal(1, exit);
+        Assert.Equal(0, factory.ConnectionCount);
+        Assert.Empty(factory.Requests);
+        var request = Assert.Single(daemon.Requests);
+        Assert.Equal("session.operation-result", request.Command);
+        Assert.Equal("target", request.SessionId);
+        using var args = JsonDocument.Parse(request.Args!);
+        Assert.Equal(operationId, args.RootElement.GetProperty("operationId").GetGuid());
+        using var result = JsonDocument.Parse(output.ToString());
+        var root = result.RootElement;
+        Assert.False(root.GetProperty("success").GetBoolean());
+        if (mode != "direct")
+            Assert.Equal(0, root.GetProperty("index").GetInt32());
+        var error = root.GetProperty("error");
+        Assert.Equal("ServiceUnavailable", error.GetProperty("category").GetString());
+        Assert.Equal("Connection lost while waiting for the receipt.", error.GetProperty("message").GetString());
+        Assert.Equal("ConnectionLostException", error.GetProperty("exceptionType").GetString());
+        Assert.Equal("target", error.GetProperty("sessionId").GetString());
+        using var expected = JsonDocument.Parse(partial);
+        Assert.True(JsonElement.DeepEquals(expected.RootElement, root.GetProperty("partialState")));
+    }
+
     [Fact]
     public async Task DiagnosticBeforeWork_DelaysConnectionAndKeepsOrderedDispatch()
     {
@@ -2578,6 +2739,27 @@ public sealed class InProcessCliCommandTests
         {
             Assert.True(second.RootElement.GetProperty("success").GetBoolean());
         }
+    }
+
+    [Fact]
+    public async Task Batch_UnverifiedSave_StopsBeforeDiscardingTheWorkbook()
+    {
+        var factory = new RecordingClientFactory(new ServiceResponse
+        {
+            ErrorCategory = "Busy",
+            PartialState = """{"outcome":"unknown","save":{"hasUnsavedChanges":null}}"""
+        });
+        var output = new StringWriter();
+        var runtime = CreateRuntime(factory, output, new StringWriter(),
+            """
+            {"command":"session.save","sessionId":"book"}
+            {"command":"session.close","sessionId":"book","args":{"save":false}}
+            """);
+
+        Assert.Equal(1, await Program.RunAsync(["--quiet", "batch"], runtime));
+        Assert.Equal("session.save", Assert.Single(factory.Requests).Command);
+        using var result = JsonDocument.Parse(output.ToString());
+        Assert.Equal("unknown", result.RootElement.GetProperty("partialState").GetProperty("outcome").GetString());
     }
 
     [Theory]
@@ -2928,6 +3110,17 @@ public sealed class InProcessCliCommandTests
             daemonConnection,
             latestVersionProvider,
             telemetryObserver);
+
+    private sealed class StatusReplyRpcTarget(string payload)
+    {
+        internal string? Command { get; private set; }
+
+        public Task<ServiceResponse> ProcessCommandAsync(ServiceRequest request)
+        {
+            Command = request.Command;
+            return Task.FromResult(new ServiceResponse { Success = true, Command = request.Command, Result = payload });
+        }
+    }
 
     private sealed class RecordingDaemonConnection(
         ServiceResponse response,

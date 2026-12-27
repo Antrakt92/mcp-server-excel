@@ -11,7 +11,7 @@ internal sealed class WorkbookSaveIncompleteException(
 
     private static string CreateMessage(string fileName, bool? excelReportedSaveSucceeded, bool? hasUnsavedChanges) =>
         (hasUnsavedChanges == true ? $"Workbook '{fileName}' still has unsaved changes. " :
-            $"The save call for workbook '{fileName}' failed and its unsaved state could not be confirmed. ") +
+            $"The unsaved state of workbook '{fileName}' could not be confirmed after the save attempt. ") +
         (excelReportedSaveSucceeded switch
         {
             true => "Excel reported a successful write during the save call. ",

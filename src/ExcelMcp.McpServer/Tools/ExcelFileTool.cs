@@ -275,7 +275,7 @@ public static partial class ExcelFileTool
             };
 
             var command = ServiceRegistry.GetMcpCommand(toolName, action.ToActionString());
-            var outcome = ExcelToolsBase.ReadServiceResponse(response, command);
+            var outcome = response.ReadCommandResult(command, requestSessionId: workbook_session_id);
             return ConvertSessionResult(outcome, action.ToActionString(), file_path).ToJsonString(ExcelToolsBase.JsonOptions);
         }, cancellationToken);
 
@@ -296,8 +296,6 @@ public static partial class ExcelFileTool
         if (!outcome.Success)
             return result;
         var id = result["sessionId"]?.GetValue<string>();
-        if (action is "open" or "create" or "attach" && string.IsNullOrWhiteSpace(id))
-            throw new InvalidOperationException("Workbook startup returned no session ID.");
         if (id is not null)
         {
             result.Remove("sessionId");

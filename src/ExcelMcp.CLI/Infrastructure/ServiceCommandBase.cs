@@ -110,7 +110,7 @@ internal abstract class ServiceCommandBase<TSettings> : AsyncCommand<TSettings>
         // Output result
         if (response.Success)
         {
-            var outcome = CliResultOutput.Read(response, command);
+            var outcome = response.ReadCommandResult(command);
             var originalData = outcome.Data as JsonObject;
             var durationMs = CliCommandRuntime.Current.OperationTimer.ElapsedMilliseconds;
             if (!outcome.Success)

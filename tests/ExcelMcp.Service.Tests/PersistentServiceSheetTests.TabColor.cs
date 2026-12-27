@@ -77,20 +77,25 @@ public sealed partial class PersistentServiceSheetTests
     }
     /// <inheritdoc/>
 
-    [Fact]
-    public void ClearTabColor_RemovesColor()
+    [Theory]
+    [InlineData(255, 165, 0, "#FFA500")]
+    [InlineData(0, 0, 0, "#000000")]
+    public void ClearTabColor_RemovesColor(int red, int green, int blue, string hex)
     {
         // Arrange
         var batch = _fixture.BatchToken;
         var sheetName = $"Clear_{Guid.NewGuid():N}"[..31];
         _fixture.CreateNamedTestSheet(batch, sheetName);
-        _sheetCommands.SetTabColor(batch, sheetName, 255, 165, 0); // Orange
+        _sheetCommands.SetTabColor(batch, sheetName, red, green, blue);
 
         // Verify color is set
         var beforeClear = _sheetCommands.GetTabColor(batch, sheetName);
         RequireSuccess(beforeClear);
         Assert.True(beforeClear.HasColor);
-        Assert.Equal("#FFA500", beforeClear.HexColor);
+        Assert.Equal(hex, beforeClear.HexColor);
+        Assert.Equal(red, beforeClear.Red);
+        Assert.Equal(green, beforeClear.Green);
+        Assert.Equal(blue, beforeClear.Blue);
         var untouchedName = _fixture.CreateTestSheet(batch);
         _sheetCommands.SetTabColor(batch, untouchedName, 12, 34, 56);
 

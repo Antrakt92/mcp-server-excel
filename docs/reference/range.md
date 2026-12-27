@@ -101,6 +101,14 @@ when a displayed percentage rounds to 0 or 100. For the individual row
 or column flags, use `range_format_read` with `action="get-visibility"`
 and `axis="rows"` or `axis="columns"`.
 
+## Read overlapping ranges
+
+For dimensions, call `get-info` separately for `A1:B2` and `D5:E6`.
+The `inspect-cells` action also requires one rectangle per call.
+For per-cell formatting, protection or spill details, overlapping areas in a
+union or named range return each cell once. In `A1:B2,B2:C3`, the shared
+cell `B2` contributes one of the seven results.
+
 ## Check what Excel displays
 
 Use MCP action `inspect-cells` in `range_read` or CLI `range inspect-cells`

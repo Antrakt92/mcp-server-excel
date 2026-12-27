@@ -47,7 +47,8 @@ def headline_counts() -> tuple[int, int]:
     EXL030. This site reads those totals rather than parsing Markdown headlines.
     """
     counts = json.loads(read(DOC_COUNTS))
-    return int(counts["tools"]), int(counts["operations"])
+    # The legacy tools field groups read and write endpoints by feature area.
+    return int(counts["mcpTools"]), int(counts["operations"])
 
 
 def resolve_snippets(text: str, depth: int = 0) -> str:

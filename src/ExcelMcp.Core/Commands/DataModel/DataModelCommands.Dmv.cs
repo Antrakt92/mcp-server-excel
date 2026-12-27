@@ -1,10 +1,5 @@
-using System.Runtime.InteropServices;
-
-using Sbroenne.ExcelMcp.ComInterop;
 using Sbroenne.ExcelMcp.ComInterop.Session;
-using Sbroenne.ExcelMcp.Core.DataModel;
 using Sbroenne.ExcelMcp.Core.Models;
-using Excel = Microsoft.Office.Interop.Excel;
 
 namespace Sbroenne.ExcelMcp.Core.Commands;
 
@@ -28,110 +23,10 @@ public partial class DataModelCommands
             DmvQuery = dmvQuery
         };
 
-        using var timeoutCts = new CancellationTokenSource(TimeSpan.FromMinutes(2));
-
-        return batch.Execute((ctx, ct) =>
-        {
-            Excel.Model? model = null;
-            Excel.WorkbookConnection? dataModelConn = null;
-            Excel.ModelConnection? modelConn = null;
-            ADODB._Connection? adoConnection = null;
-            ADODB._Recordset? recordset = null;
-            ADODB.Fields? fields = null;
-            Exception? operationFailure = null;
-
-            try
-            {
-                // Check if workbook has Data Model
-                if (!HasDataModelTables(ctx.Book))
-                {
-                    throw new InvalidOperationException(DataModelErrorMessages.NoDataModelTables());
-                }
-
-                model = ctx.Book.Model;
-
-                // Get the DataModelConnection (Type 7 connection to embedded Analysis Services)
-                dataModelConn = model!.DataModelConnection;
-                if (dataModelConn == null)
-                {
-                    throw new InvalidOperationException("No DataModelConnection available - workbook may not have a Data Model");
-                }
-
-                modelConn = dataModelConn.ModelConnection;
-                if (modelConn == null)
-                {
-                    throw new InvalidOperationException("No ModelConnection available from DataModelConnection");
-                }
-
-                // Get the ADO connection - this is a live MSOLAP connection to the embedded AS engine
-                adoConnection = ComUtilities.ReadAdoConnection(modelConn);
-                if (adoConnection == null)
-                {
-                    throw new InvalidOperationException("No ADOConnection available - cannot execute DMV query");
-                }
-
-                // Execute the DMV query directly via ADO
-                // DMV queries use SQL-like syntax: SELECT * FROM $SYSTEM.TMSCHEMA_TABLES
-                // Wrap in try-catch to provide helpful error message when MSOLAP is missing
-                try
-                {
-                    recordset = adoConnection.Execute(dmvQuery, out _, (int)ADODB.ExecuteOptionEnum.adOptionUnspecified);
-                }
-                catch (COMException ex) when (ex.HResult == AdoProviderClassNotRegistered)
-                {
-                    throw CreateMissingAdoProviderFailure(adoConnection, ex);
-                }
-
-                // Get field (column) information
-                fields = recordset.Fields;
-                int fieldCount = fields.Count;
-                result.ColumnCount = fieldCount;
-
-                // Extract column names
-                for (int i = 0; i < fieldCount; i++)
-                {
-                    ADODB.Field? field = null;
-                    try
-                    {
-                        field = fields[i];
-                        string fieldName = field.Name?.ToString() ?? $"Column{i}";
-                        result.Columns.Add(fieldName);
-                    }
-                    finally
-                    {
-                        ComUtilities.Release(ref field);
-                    }
-                }
-
-                // Read all rows from the recordset
-                ReadRecordsetRows(recordset, fieldCount, result.Rows, ct);
-
-                result.RowCount = result.Rows.Count;
-                result.Success = true;
-            }
-            catch (Exception exception)
-            {
-                operationFailure = exception;
-                throw;
-            }
-            finally
-            {
-                try
-                {
-                    CloseRecordset(recordset, operationFailure);
-                }
-                finally
-                {
-                    ComUtilities.Release(ref fields);
-                    ComUtilities.Release(ref recordset);
-                    ComUtilities.Release(ref adoConnection);
-                    ComUtilities.Release(ref modelConn);
-                    ComUtilities.Release(ref dataModelConn);
-                    ComUtilities.Release(ref model);
-                }
-            }
-
-            return result;
-        }, timeoutCts.Token);
+        ReadModelQuery(batch, dmvQuery, result.Columns, result.Rows, isDax: false);
+        result.ColumnCount = result.Columns.Count;
+        result.RowCount = result.Rows.Count;
+        result.Success = true;
+        return result;
     }
 }

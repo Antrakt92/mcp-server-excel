@@ -240,9 +240,13 @@ public static partial class WorkbookPackageComparison
                     "http://purl.oclc.org/ooxml/spreadsheetml/main"))
                 throw new InvalidDataException();
             XNamespace ns = reader.NamespaceURI;
+            if (WorkbookPackageStructure.HasProcessContent(reader))
+                throw _context.Invalid("alternateContent");
             while (reader.Read())
             {
                 _token.ThrowIfCancellationRequested();
+                if (WorkbookPackageStructure.HasProcessContent(reader))
+                    throw _context.Invalid("alternateContent");
                 if (reader.NodeType is XmlNodeType.Element or XmlNodeType.EndElement)
                     visit(reader, ns);
             }
@@ -254,7 +258,8 @@ public static partial class WorkbookPackageComparison
                 throw _context.Invalid("recordLimit");
             using var subtree = reader.ReadSubtree();
             var record = XElement.Load(subtree, LoadOptions.PreserveWhitespace);
-            if (record.Descendants().Any(e => e.Name.LocalName == "AlternateContent"))
+            if (record.Descendants().Any(e => e.Name.LocalName == "AlternateContent" ||
+                e.Attribute(WorkbookPackageStructure.ProcessContent) is not null))
                 throw _context.Invalid("alternateContent");
             return record;
         }

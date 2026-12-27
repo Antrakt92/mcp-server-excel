@@ -24,6 +24,7 @@ public sealed partial class PersistentServiceSheetTests
             Excel.Shapes? shapes = null;
             Excel.Shape? shape = null;
             Excel.Range? anchor = null;
+            Excel.Range? topLeft = null;
             try
             {
                 sheet = ComUtilities.FindSheet(context.Book, sheetName);
@@ -33,13 +34,15 @@ public sealed partial class PersistentServiceSheetTests
                 shape = (Excel.Shape)shapes.Item(1);
                 Assert.Equal(Microsoft.Office.Core.MsoAutoShapeType.msoShapeRectangle, shape.AutoShapeType);
                 anchor = sheet.Range["B2"];
-                Assert.Equal(Convert.ToDouble((object)anchor.Left, System.Globalization.CultureInfo.InvariantCulture), shape.Left);
-                Assert.Equal(Convert.ToDouble((object)anchor.Top, System.Globalization.CultureInfo.InvariantCulture), shape.Top);
+                topLeft = shape.TopLeftCell;
+                Assert.Equal("B2", topLeft.Address[false, false]);
+                AssertObjectAnchor(anchor, shape.Left, shape.Top);
                 Assert.Equal(144d, shape.Width);
                 Assert.Equal(72d, shape.Height);
             }
             finally
             {
+                ComUtilities.Release(ref topLeft);
                 ComUtilities.Release(ref anchor);
                 ComUtilities.Release(ref shape);
                 ComUtilities.Release(ref shapes);
@@ -88,6 +91,7 @@ public sealed partial class PersistentServiceSheetTests
             Excel.Pictures? pictures = null;
             Excel.Picture? picture = null;
             Excel.Range? anchor = null;
+            Excel.Range? topLeft = null;
             try
             {
                 sheet = ComUtilities.FindSheet(context.Book, sheetName);
@@ -96,13 +100,15 @@ public sealed partial class PersistentServiceSheetTests
                 Assert.Equal(1, pictures.Count);
                 picture = (Excel.Picture)pictures.Item(1);
                 anchor = sheet.Range["B2"];
-                Assert.Equal(Convert.ToDouble((object)anchor.Left, System.Globalization.CultureInfo.InvariantCulture), picture.Left);
-                Assert.Equal(Convert.ToDouble((object)anchor.Top, System.Globalization.CultureInfo.InvariantCulture), picture.Top);
+                topLeft = picture.TopLeftCell;
+                Assert.Equal("B2", topLeft.Address[false, false]);
+                AssertObjectAnchor(anchor, picture.Left, picture.Top);
                 Assert.True(picture.Width > 0);
                 Assert.True(picture.Height > 0);
             }
             finally
             {
+                ComUtilities.Release(ref topLeft);
                 ComUtilities.Release(ref anchor);
                 ComUtilities.Release(ref picture);
                 ComUtilities.Release(ref pictures);
@@ -151,6 +157,16 @@ public sealed partial class PersistentServiceSheetTests
         Assert.Equal(0, RequireSuccess(_sheetCommands.GetShapeCount(batch, sheetName)).ShapeCount);
         Assert.Equal(0, RequireSuccess(_sheetCommands.GetImageCount(batch, sheetName)).ImageCount);
         Assert.Equal(before, CaptureObjectGuardCells(sheetName));
+    }
+
+    private static void AssertObjectAnchor(Excel.Range anchor, double left, double top)
+    {
+        // Excel can return an object coordinate at Single precision even on the Picture double API.
+        // Accept only the cell coordinate or its exact Single representation.
+        double expectedLeft = (double)(object)anchor.Left;
+        double expectedTop = (double)(object)anchor.Top;
+        Assert.Contains(left, new[] { expectedLeft, (double)(float)expectedLeft });
+        Assert.Contains(top, new[] { expectedTop, (double)(float)expectedTop });
     }
 
     private string CreateObjectTestImage() => _fixture.CreateInputFile(".png", Convert.FromBase64String(

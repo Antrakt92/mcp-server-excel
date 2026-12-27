@@ -8,8 +8,9 @@ from __future__ import annotations
 import json
 import re
 import unittest
+from unittest.mock import patch
 
-from sitegen.llm import faq_jsonld, resolve_snippets
+from sitegen.llm import faq_jsonld, headline_counts, resolve_snippets
 from sitegen.sources import (
     DOCS_DIR,
     PAGES,
@@ -22,6 +23,13 @@ from sitegen.sources import (
 )
 
 REPO_URL = "https://github.com/sbroenne/mcp-server-excel"
+
+
+class HeadlineCountsTests(unittest.TestCase):
+    def test_feature_areas_are_not_the_number_of_callable_tools(self):
+        counts = {"tools": 2, "mcpTools": 4, "operations": 7}
+        with patch("sitegen.llm.read", return_value=json.dumps(counts)):
+            self.assertEqual(headline_counts(), (4, 7))
 
 
 class RewriteLinksTests(unittest.TestCase):

@@ -818,6 +818,109 @@ public sealed class WorkbookPackageStructureTests : IDisposable
     }
 
     [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void AuditPrint_ProcessContentCannotHideErrorsOrCertifyVisibility(bool wrapColumns, bool summaryOnly)
+    {
+        const string error = """<c r="A1" t="e"><v>#N/A</v></c>""";
+        string columns = wrapColumns ? """<x:wrap><cols><col min="1" max="1" hidden="1"/></cols></x:wrap>""" : "";
+        string cell = wrapColumns ? error : $"<x:wrap>{error}</x:wrap>";
+        string sheet = $"""
+            <worksheet xmlns="{SpreadsheetNamespace}" xmlns:x="urn:unknown"
+                       xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+                       mc:Ignorable="x" mc:ProcessContent="x:wrap">
+              {(summaryOnly ? "" : "<sheetPr/>")}
+              {columns}
+              <sheetData><row r="1">{cell}</row></sheetData>
+            </worksheet>
+            """;
+        string path = Workbook(extraParts: [("xl/worksheets/sheet1.xml", sheet)]);
+
+        var result = WorkbookPackageComparison.AuditPrint(path, "Data", "A1", default, summaryOnly);
+
+        Assert.True(result.Success);
+        Assert.False(result.Complete);
+        Assert.False(result.ScanComplete);
+        Assert.Contains("alternateMarkup", result.ReasonCodes);
+        Assert.Equal("unknown", result.PrintAreaStatus);
+        var report = Assert.Single(result.Sheets);
+        Assert.False(report.ScanComplete);
+        Assert.Equal("unknown", report.PrintAreaStatus);
+        Assert.Equal(0, report.VisibleErrors);
+        if (summaryOnly)
+            Assert.Empty(report.Cells);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ProcessContentCoverage_IgnoredCellsCannotReuseThePreviousRow(bool summaryOnly)
+    {
+        string sheet = $"""
+            <worksheet xmlns="{SpreadsheetNamespace}" xmlns:x="urn:unknown"
+                       xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" mc:Ignorable="x">
+              <sheetData>
+                <row r="1"/>
+                <x:ignored><c r="A1" t="e"><v>#N/A</v></c></x:ignored>
+                <row r="2"><c r="A2" t="e"><v>#REF!</v></c></row>
+              </sheetData>
+            </worksheet>
+            """;
+        string path = Workbook(extraParts: [("xl/worksheets/sheet1.xml", sheet)]);
+
+        var result = WorkbookPackageComparison.AuditPrint(path, "Data", "A1", default, summaryOnly);
+
+        Assert.True(result.Success);
+        Assert.True(result.Complete);
+        Assert.True(result.ScanComplete);
+        Assert.Equal("noVisibleErrors", result.PrintAreaStatus);
+        var report = Assert.Single(result.Sheets);
+        Assert.Equal(0, report.VisibleErrors);
+        Assert.Equal(1, report.OutsideErrors);
+        Assert.Empty(report.Cells);
+    }
+
+    [Fact]
+    public void ProcessContentCoverage_LateWrapperPreservesEarlierDetailsAndUnresolvedReferences()
+    {
+        string sheet = $"""
+            <worksheet xmlns="{SpreadsheetNamespace}" xmlns:x="urn:unknown"
+                       xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" mc:Ignorable="x">
+              <sheetData>
+                <row r="1">
+                  <c r="A1" t="e"><v>#N/A</v></c>
+                  <c r="B1"><f t="shared" si="7"/><v>42</v></c>
+                  <c r="C1"><f t="shared" si="8" ref="D1:D2">Other!A1</f><v>42</v></c>
+                </row>
+                <row r="2" mc:ProcessContent="x:wrap">
+                  <x:wrap><c r="B2"><f t="shared" si="7" ref="B1:B2">Data!A2</f><v>42</v></c></x:wrap>
+                </row>
+              </sheetData>
+            </worksheet>
+            """;
+        string path = Workbook(extraParts: [("xl/worksheets/sheet1.xml", sheet)]);
+
+        var result = WorkbookPackageComparison.AuditPrint(path, "Data", "A1:C2", default);
+
+        Assert.True(result.Success);
+        Assert.False(result.Complete);
+        Assert.False(result.ScanComplete);
+        Assert.Contains("alternateMarkup", result.ReasonCodes);
+        Assert.Equal("visibleErrors", result.PrintAreaStatus);
+        var report = Assert.Single(result.Sheets);
+        Assert.False(report.Truncated);
+        Assert.Equal(1, report.VisibleErrors);
+        Assert.Equal(2, report.FormulaCount);
+        Assert.Equal(["A1", "B1", "C1"], report.Cells.Select(cell => cell.Address));
+        Assert.Equal("error", report.Cells[0].CacheState);
+        Assert.Equal("shared", report.Cells[1].FormulaKind);
+        Assert.Null(report.Cells[1].DirectSheetReference);
+        Assert.Null(report.Cells[2].DirectSheetReference);
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public void AuditPrint_AlternateColumnsCannotCertifyVisibleErrors(bool summaryOnly)
@@ -1375,6 +1478,44 @@ public sealed class WorkbookPackageStructureTests : IDisposable
         Assert.True(result.CellChanges!.Unsupported);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void CompareCells_ProcessContentCannotShiftSharedStringIndexes(bool allowChange)
+    {
+        const string part = "xl/strings.xml";
+        string Create(string marker)
+        {
+            // Ignoring the wrapper's children would make both inputs resolve index 0 to "same".
+            string table = $"""
+                <sst xmlns="{SpreadsheetNamespace}" xmlns:x="urn:unknown"
+                     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+                     mc:Ignorable="x" mc:ProcessContent="x:wrap">
+                  <x:wrap><si><t>{marker}</t></si></x:wrap>
+                  <si><t>same</t></si>
+                </sst>
+                """;
+            return Workbook(additionalRelationships: Relationship("sst", "sharedStrings", "strings.xml"),
+                extraParts: [(part, table),
+                    ("xl/worksheets/sheet1.xml", SheetXml("<row r='1'><c r='A1' t='s'><v>0</v></c></row>"))]);
+        }
+
+        var result = WorkbookPackageComparison.Compare(Create("PrivateBefore"), Create("PrivateAfter"),
+            allowChange ? [part] : null, default, includeCellChanges: true);
+
+        Assert.True(result.Success);
+        Assert.Equal(allowChange, result.MatchesAllowlist);
+        var change = Assert.Single(result.Changes);
+        Assert.Equal((part, "changed", allowChange), (change.PartName, change.ChangeKind, change.Allowed));
+        var cells = result.CellChanges!;
+        Assert.False(cells.Complete);
+        Assert.True(cells.Unsupported);
+        Assert.Equal(part, cells.Part);
+        Assert.Equal(0, cells.Constants);
+        Assert.Empty(cells.Samples);
+        Assert.DoesNotContain("Private", JsonSerializer.Serialize(result));
+    }
+
     private static string AlternateRecords(string entry) => $"""
         <mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
                              xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main">
@@ -1455,6 +1596,73 @@ public sealed class WorkbookPackageStructureTests : IDisposable
         Assert.True(result.CellChanges!.Complete);
         Assert.Equal(1, result.CellChanges.Constants);
         Assert.Equal("A1", Assert.Single(result.CellChanges.Samples).Address);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public void ProcessContentCoverage_UnrelatedDefinedNamesDoNotBlockCellComparison(bool allowChange, bool inherited)
+    {
+        const string part = "xl/worksheets/sheet1.xml";
+        var result = WorkbookPackageComparison.Compare(WorkbookWithWrappedName(1, inherited), WorkbookWithWrappedName(2, inherited),
+            allowChange ? [part] : null, default, includeCellChanges: true);
+
+        Assert.True(result.Success);
+        Assert.Equal(allowChange, result.MatchesAllowlist);
+        Assert.Equal(part, Assert.Single(result.Changes).PartName);
+        var cells = result.CellChanges!;
+        Assert.True(cells.Complete);
+        Assert.Equal(1, cells.Constants);
+        Assert.Equal(new WorkbookCellChangeSample("constant", "Data", "A1"), Assert.Single(cells.Samples));
+    }
+
+    [Theory]
+    [InlineData(false, "B1")]
+    [InlineData(true, "B1")]
+    [InlineData(false, null)]
+    [InlineData(true, null)]
+    public void ProcessContentCoverage_UnrelatedDefinedNamesDoNotBlockPrintAudit(bool inherited, string? range)
+    {
+        var result = WorkbookPackageComparison.AuditPrint(WorkbookWithWrappedName(1, inherited), "Data", range, default);
+
+        Assert.True(result.Success);
+        Assert.True(result.Complete);
+        Assert.True(result.ScanComplete);
+        Assert.Equal("visibleErrors", result.PrintAreaStatus);
+        var report = Assert.Single(result.Sheets);
+        Assert.Equal(range is null ? "printArea" : "range", report.Scope);
+        Assert.Equal(1, report.VisibleErrors);
+        Assert.Equal("B1", Assert.Single(report.Cells).Address);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ProcessContentCoverage_DoesNotIgnoreWrappedPrintAreas(bool inherited)
+    {
+        string path = WorkbookWithWrappedName(1, inherited, wrappedArea: true);
+        Assert.Throws<InvalidDataException>(() => WorkbookPackageComparison.AuditPrint(path, "Data", null, default));
+        Assert.Throws<InvalidDataException>(() => WorkbookPackageComparison.Compare(path, path, null, default, includeStructure: true));
+    }
+
+    private string WorkbookWithWrappedName(int value, bool inherited, bool wrappedArea = false)
+    {
+        const string process = """mc:Ignorable="x" mc:ProcessContent="x:wrap" """;
+        const string area = """<definedName name="_xlnm.Print_Area" localSheetId="0">Data!$B$1</definedName>""";
+        const string total = """<definedName name="Total">Data!$B$1</definedName>""";
+        string workbook = $"""
+            <workbook xmlns="{SpreadsheetNamespace}" xmlns:r="{DocumentRelationships.TrimEnd('/')}"
+                      xmlns:x="urn:unknown" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" {(inherited ? process : "")}>
+              <sheets><sheet name="Data" sheetId="9" r:id="sheet1"/></sheets>
+              <definedNames {(inherited ? "" : process)}>
+                {(wrappedArea ? total : area)}
+                <x:wrap>{(wrappedArea ? area : total)}</x:wrap>
+              </definedNames>
+            </workbook>
+            """;
+        string sheet = SheetXml($"""<row r="1"><c r="A1"><v>{value}</v></c><c r="B1" t="e"><v>#N/A</v></c></row>""");
+        return Workbook(extraParts: [("xl/workbook.xml", workbook), ("xl/worksheets/sheet1.xml", sheet)]);
     }
 
     [Theory]
@@ -1555,6 +1763,60 @@ public sealed class WorkbookPackageStructureTests : IDisposable
         var error = Assert.Throws<InvalidDataException>(() =>
             WorkbookPackageComparison.Compare(path, path, null, default, includeStructure: true));
         Assert.Contains("unsupported", error.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void CompareCells_ProcessContentCannotShiftStyleIndexes()
+    {
+        string Create(string horizontal)
+        {
+            string styles = $"""
+                <styleSheet xmlns="{SpreadsheetNamespace}" xmlns:x="urn:unknown"
+                            xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+                            mc:Ignorable="x" mc:ProcessContent="x:wrap">
+                  <cellXfs><x:wrap><xf><alignment horizontal="{horizontal}"/></xf></x:wrap><xf/></cellXfs>
+                </styleSheet>
+                """;
+            return Workbook(styles: styles, extraParts: [("xl/worksheets/sheet1.xml",
+                SheetXml("<row r='1'><c r='A1' s='0'><v>1</v></c></row>"))]);
+        }
+        var result = WorkbookPackageComparison.Compare(Create("left"), Create("right"), null, default, includeCellChanges: true);
+        Assert.False(result.MatchesAllowlist);
+        Assert.False(result.CellChanges!.Complete);
+        Assert.True(result.CellChanges.Unsupported);
+        Assert.Equal("unsupportedStyles", result.CellChanges.ReasonCode);
+        Assert.Empty(result.CellChanges.Samples);
+    }
+
+    [Theory]
+    [InlineData("dxfs", true)]
+    [InlineData("fonts", false)]
+    [InlineData("cellXfs", false)]
+    [InlineData("alignment", false)]
+    public void CompareCells_AlternateStylesAreScopedToCellDependencies(string collection, bool supported)
+    {
+        string alternate = AlternateRecords($"<{collection}/>");
+        string alignment = collection == "alignment" ? alternate : "";
+        string styles = $"""
+            <styleSheet xmlns="{SpreadsheetNamespace}">
+              <cellStyleXfs><xf/></cellStyleXfs>
+              <cellXfs><xf xfId="0">{alignment}</xf></cellXfs>
+              <cellStyles><cellStyle name="Normal" xfId="0"/></cellStyles>
+              {(alignment == "" ? alternate : "")}
+            </styleSheet>
+            """;
+        string Create(int value) => Workbook(styles: styles, extraParts: [("xl/worksheets/sheet1.xml",
+            SheetXml($"<row r='1'><c r='A1' s='0'><v>{value}</v></c></row>"))]);
+        var result = WorkbookPackageComparison.Compare(Create(1), Create(2), null, default, includeCellChanges: true);
+        Assert.False(result.MatchesAllowlist);
+        var cells = result.CellChanges!;
+        Assert.Equal(supported, cells.Complete);
+        Assert.Equal(!supported, cells.Unsupported);
+        Assert.Equal(supported ? 1 : 0, cells.Constants);
+        if (supported)
+            Assert.Equal("A1", Assert.Single(cells.Samples).Address);
+        else
+            Assert.Empty(cells.Samples);
     }
 
     [Fact]

@@ -141,18 +141,19 @@ internal static class VbaLabelScanner
         using var reader = new StringReader(source);
         var pending = new StringBuilder();
         int startLine = 1;
+        var comments = new VbaModuleSource.CommentScanner();
         for (int line = 1; reader.ReadLine() is { } physical; line++)
         {
             cancellationToken.ThrowIfCancellationRequested();
             // An apostrophe inside a bracketed member name is part of the name.
             string masked = NonStatementText.Replace(physical, "\"\"");
-            string code = masked[..VbaModuleSource.CommentStart(masked)].TrimEnd();
+            string code = comments.Code(masked).TrimEnd();
             if (pending.Length == 0)
             {
                 startLine = line;
             }
 
-            if (code.Length > 1 && code[^1] == '_' && char.IsWhiteSpace(code[^2]))
+            if (VbaModuleSource.HasContinuationMarker(code))
             {
                 pending.Append(code.AsSpan(0, code.Length - 1));
                 continue;

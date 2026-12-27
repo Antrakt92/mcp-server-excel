@@ -50,7 +50,9 @@ public sealed partial class PersistentServiceSheetTests
     [InlineData(false, false)]
     [InlineData(true, true)]
     [InlineData(true, false)]
-    public void CrossFile_CancelledSave_ReportsExactPersistedState(bool move, bool cancelSource)
+    [InlineData(true, false, "session.save")]
+    [InlineData(true, false, "session.close")]
+    public void CrossFile_CancelledSave_ReportsExactPersistedState(bool move, bool cancelSource, string? retry = null)
     {
         var (sourceFile, targetFile) = CreateMarkedWorkbookPair(
             nameof(CrossFile_CancelledSave_ReportsExactPersistedState), "TransferSheet");
@@ -77,7 +79,8 @@ public sealed partial class PersistentServiceSheetTests
                     {
                         eventCount++;
                         cancel = true;
-                        app.WorkbookBeforeSave -= cancelSave;
+                        if (retry is null || eventCount == 2)
+                            app.WorkbookBeforeSave -= cancelSave;
                     }
                 };
                 app.WorkbookBeforeSave += cancelSave;
@@ -104,6 +107,20 @@ public sealed partial class PersistentServiceSheetTests
                         sourceFile, move ? ["Sheet1"] : ["TransferSheet", "Sheet1"],
                         sourceSaved: !move,
                         targetFile, ["Sheet1", "TransferSheet"], targetSaved);
+
+                    if (retry is not null)
+                    {
+                        // A second veto must keep the original sheet on disk even on a recovery save.
+                        var retried = service.ProcessAsync(new ServiceRequest
+                        {
+                            Command = retry,
+                            SessionId = sessionId,
+                            Args = retry == "session.close" ? """{"save":true}""" : "{}"
+                        }).GetAwaiter().GetResult();
+                        Assert.False(retried.Success);
+                        Assert.Equal(2, eventCount);
+                        Assert.Contains(Path.GetFileName(targetFile), retried.ErrorMessage, StringComparison.Ordinal);
+                    }
                 });
             AssertWorkbookStates(
                 sourceFile, ["TransferSheet", "Sheet1"], "TransferSheet",

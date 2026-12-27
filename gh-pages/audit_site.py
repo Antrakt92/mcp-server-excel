@@ -31,7 +31,7 @@ SITE_URL = "https://excelmcpserver.dev/"
 # Imported rather than duplicated: this is the same mapping the build uses to
 # rewrite links, so the audit cannot drift away from what the build produces.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from sitegen.sources import FEATURE_SOURCES, SITE_PAGE_MAP as SOURCE_TO_SITE  # noqa: E402
+from sitegen.sources import DOC_COUNTS, FEATURE_SOURCES, SITE_PAGE_MAP as SOURCE_TO_SITE, read  # noqa: E402
 
 # Google truncates around these lengths; well outside them is a real problem.
 TITLE_MAX = 70
@@ -499,8 +499,13 @@ def audit_tools_json() -> None:
             )
 
     parsed_operations = sum(category.get("operationCount", 0) for category in categories)
-    if not isinstance(data.get("toolCount"), int) or data["toolCount"] <= 0:
+    reviewed = json.loads(read(DOC_COUNTS))
+    if type(data.get("toolCount")) is not int or data["toolCount"] <= 0:
         fail("tools.json toolCount must be a positive integer")
+    elif data["toolCount"] != reviewed["mcpTools"]:
+        fail("tools.json toolCount must match the compiled MCP tool count in doc-counts.json")
+    if parsed_operations != reviewed["operations"]:
+        fail("tools.json category totals must match the operations in doc-counts.json")
     if data.get("operationCount") != parsed_operations:
         fail(
             f"tools.json operationCount {data.get('operationCount')} != "

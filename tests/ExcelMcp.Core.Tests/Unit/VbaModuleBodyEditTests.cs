@@ -37,6 +37,26 @@ public sealed class VbaModuleBodyEditTests
     }
 
     [Fact]
+    public void UnchangedContinuedEndCommentKeepsTheModuleBodyEdit()
+    {
+        const string source = "Public Sub First()\n    Debug.Print 1\nEnd Sub ' note _\n' tail\n\nPublic Sub Second()\nEnd Sub";
+        var edit = VbaCommands.TryPlanModuleBodyEdit(source, source.Replace('1', '2'));
+
+        Assert.Equal((2, 1, "    Debug.Print 2"), edit);
+        Assert.Null(VbaCommands.TryPlanModuleBodyEdit(source, source.Replace(" _", "", StringComparison.Ordinal)));
+        Assert.Null(VbaCommands.TryPlanModuleBodyEdit(source, source.Replace("tail", "other", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public void ContinuedCommentCannotSupplyTheHeaderForABodyEdit()
+    {
+        const string source = "Sub Real()\n' not code _\nSub Fake()\n    Debug.Print 1\nEnd Sub";
+        var edit = VbaCommands.TryPlanModuleBodyEdit(source, source.Replace('1', '2'));
+
+        Assert.Equal((2, 3, "' not code _\r\nSub Fake()\r\n    Debug.Print 2"), edit);
+    }
+
+    [Fact]
     public void ConditionalDefinitionsAndChangesAcrossProceduresUseTheWholeModulePath()
     {
         string multiple = Module.Replace("Debug.Print 1", "Debug.Print 3", StringComparison.Ordinal)

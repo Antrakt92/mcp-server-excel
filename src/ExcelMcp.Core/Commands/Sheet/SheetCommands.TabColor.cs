@@ -68,22 +68,9 @@ public partial class SheetCommands
                 tab = sheet.Tab;
                 object? colorValue = tab.Color;
 
-                // Excel's ColorIndex.xlColorIndexAutomatic = -4105
-                // When no custom color is set, Excel might return various values
-                // Check ColorIndex property instead for more reliable detection
+                // RGB black is zero. Only ColorIndex distinguishes it from an uncolored tab.
                 object? colorIndex = tab.ColorIndex;
-
-                // xlColorIndexNone = -4142, xlColorIndexAutomatic = -4105
-                // If ColorIndex is negative or color value indicates no custom color
-                if (colorIndex is int idx && (idx == -4142 || idx == -4105 || idx < 0))
-                {
-                    result.Success = true;
-                    result.HasColor = false;
-                    return result;
-                }
-
-                // Also check if color value itself indicates no custom color
-                if (colorValue is null || Convert.ToInt32(colorValue, System.Globalization.CultureInfo.InvariantCulture) == 0)
+                if (colorValue is null || Convert.ToInt32(colorIndex, System.Globalization.CultureInfo.InvariantCulture) < 0)
                 {
                     result.Success = true;
                     result.HasColor = false;

@@ -128,22 +128,27 @@ public partial class VbaCommands
         for (int header = firstDifference; header >= 0; header--)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            // A continued line can look like a procedure header inside a comment.
+            if (header > 0 && VbaModuleSource.HasContinuationMarker(oldLines[header - 1]))
+                continue;
             if (VbaProcedureSource.TryParseProcedureHeader(oldLines[header]) is not { } declaration)
                 continue;
 
             try
             {
                 string existingTail = string.Join("\r\n", oldLines, header, oldLines.Length - header);
-                int oldCount = VbaProcedureSource.GetBodyLineCount(existingTail, declaration.Kind);
+                // The module planner verifies both the End line and everything after it.
+                // A continued comment is safe only when that entire boundary stays intact.
+                int oldCount = VbaProcedureSource.GetBodyLineCount(existingTail, declaration.Kind, retainEndLine: true);
                 int oldEnd = header + oldCount;
                 int newCount = newLines.Length - (oldLines.Length - oldCount);
                 if (firstDifference >= oldEnd || newCount < 2 ||
                     !oldLines.AsSpan(oldEnd).SequenceEqual(newLines.AsSpan(header + newCount)))
                     return null;
 
-                VbaProcedureSource.ParseSingleProcedure(string.Join("\r\n", oldLines, header, oldCount));
+                VbaProcedureSource.ParseSingleProcedure(string.Join("\r\n", oldLines, header, oldCount), retainEndLine: true);
                 string proposedProcedure = string.Join("\r\n", newLines, header, newCount);
-                var proposed = VbaProcedureSource.ParseSingleProcedure(proposedProcedure);
+                var proposed = VbaProcedureSource.ParseSingleProcedure(proposedProcedure, retainEndLine: true);
                 if (!string.Equals(proposed.Name, declaration.Name, StringComparison.OrdinalIgnoreCase) || proposed.Kind != declaration.Kind)
                     return null;
                 if (VbaProcedureSource.PlanBodyEdit(existingTail, oldCount, proposedProcedure) is { } body)

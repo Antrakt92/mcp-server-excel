@@ -3,8 +3,6 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Sbroenne.ExcelMcp.ComInterop.Session;
-using Sbroenne.ExcelMcp.Core.Models;
-using Sbroenne.ExcelMcp.Generated;
 using Sbroenne.ExcelMcp.Service.Workers;
 
 namespace Sbroenne.ExcelMcp.Service;
@@ -148,19 +146,35 @@ internal sealed class OperationReceipts(TimeProvider? timeProvider = null, int c
         }
     }
 
-    internal void ObserveInitialFailure(Operation operation, ServiceResponse response)
-    {
-        for (var wrappers = 0; wrappers < 2 && response.ReadCompletionFailure() is { } retained; wrappers++)
-            response = retained.Response;
-        if (response.Success)
-            return;
+    internal void ObserveInitialFailure(Operation operation, ServiceResponse response) =>
+        ObserveResponse(operation, response);
 
-        var blocker = ReadOperationBlocker(operation, response);
+    private (ServiceResponse Response, bool Unknown) ObserveResponse(Operation operation, ServiceResponse response)
+    {
+        string? recordingError = null;
+        bool unknown = false;
+        // Worker and controller may both wrap the original reply. Keep the first evidence even if a late reply follows.
+        for (var wrappers = 0; wrappers < 2 && response.ReadCompletionFailure() is { } retained; wrappers++)
+        {
+            recordingError ??= response.ErrorMessage;
+            unknown |= !retained.CompletionKnown;
+            response = retained.Response;
+        }
+        var blocker = response.Success ? null : ReadOperationBlocker(operation, response);
         lock (_gate)
         {
-            operation.InitialFailure ??= new(response.ErrorCategory, response.ExceptionType, response.HResult);
-            operation.FirstBlocker ??= blocker;
+            if (operation.FinishedAt is null)
+            {
+                if (recordingError is not null && Encoding.UTF8.GetByteCount(recordingError) <= MaximumResultBytes)
+                    operation.RecordingError ??= recordingError;
+                if (!response.Success)
+                {
+                    operation.InitialFailure ??= new(response.ErrorCategory, response.ExceptionType, response.HResult);
+                    operation.FirstBlocker ??= blocker;
+                }
+            }
         }
+        return (response, unknown);
     }
 
     [System.Diagnostics.CodeAnalysis.SuppressMessage("ErrorHandling", "EXL002",
@@ -272,41 +286,30 @@ internal sealed class OperationReceipts(TimeProvider? timeProvider = null, int c
 
     internal void Complete(Operation operation, ServiceResponse response, bool forceUnknown = false)
     {
-        string? recordingError = null;
-        // Keep the primary response even if bookkeeping failed while completion was unknown.
-        for (var wrappers = 0; wrappers < 2 && response.ReadCompletionFailure() is { } retained; wrappers++)
-        {
-            recordingError ??= response.ErrorMessage;
-            forceUnknown |= !retained.CompletionKnown;
-            response = retained.Response;
-        }
-        ObserveInitialFailure(operation, response);
-        var result = ReadOutcome(operation, response);
+        var (original, unknown) = ObserveResponse(operation, response);
+        var result = original.ReadCommandResult(operation.Command, requestSessionId: operation.SessionId);
         var resultText = result.ToToolJson();
-        var state = forceUnknown || result.CompletionUnconfirmed ? "unknown"
-            : result.Success ? ProvesCompletion(operation.Command, response) ? "completed" : "unknown"
+        var state = forceUnknown || unknown || result.CompletionUnconfirmed ? "unknown"
+            : result.Success ? ProvesCompletion(operation.Command, original) ? "completed" : "unknown"
             : (result.PartialState as JsonObject)?["outcome"]?.GetValue<string>() == "partially-applied"
                 ? "partially-applied" : "failed";
-        Publish(operation, state, Encoding.UTF8.GetByteCount(resultText) <= MaximumResultBytes ? resultText : null,
-            recordingError is not null && Encoding.UTF8.GetByteCount(recordingError) <= MaximumResultBytes ? recordingError : null);
+        Publish(operation, state, Encoding.UTF8.GetByteCount(resultText) <= MaximumResultBytes ? resultText : null);
     }
 
     private static bool ProvesCompletion(string command, ServiceResponse response)
     {
+        // ReadCommandResult validates saved:true. Other tracked commands need the
+        // original success field, which is stripped from the normalized payload.
+        if (command == "session.save")
+            return true;
         if (response.Result is null)
             return false;
         using var result = JsonDocument.Parse(response.Result);
-        var property = command == "session.save" ? "saved" : "success";
         return result.RootElement.ValueKind == JsonValueKind.Object &&
-            result.RootElement.TryGetProperty(property, out var value) && value.ValueKind == JsonValueKind.True;
+            result.RootElement.TryGetProperty("success", out var value) && value.ValueKind == JsonValueKind.True;
     }
 
-    private static ResultJson ReadOutcome(Operation operation, ServiceResponse response) =>
-        ResultJson.Read(response.Result, operation.Command, response.Success, response.ErrorMessage,
-            response.ErrorCategory, response.SessionId, response.ExceptionType, response.HResult, response.InnerError,
-            response.PartialState, ServiceRegistry.GetResultContract(operation.Command));
-
-    internal void Publish(Operation operation, string state, string? result = null, string? recordingError = null)
+    internal void Publish(Operation operation, string state, string? result = null)
     {
         lock (_gate)
         {
@@ -314,7 +317,6 @@ internal sealed class OperationReceipts(TimeProvider? timeProvider = null, int c
                 return;
             operation.State = state;
             operation.Result = result;
-            operation.RecordingError = recordingError;
             if (state != "pending")
                 operation.FinishedAt = _timeProvider.GetUtcNow();
         }

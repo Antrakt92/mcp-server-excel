@@ -1,4 +1,5 @@
 using System.Text.Json;
+using ModelContextProtocol.Protocol;
 using Sbroenne.ExcelMcp.Service;
 using Xunit;
 
@@ -74,17 +75,47 @@ public sealed class FileToolRecordingContractTests(
         }, new ServiceResponse
         {
             Success = true,
-            Result = """{"success":true,"sessionId":"target","message":"Session already closed.","warnings":["No save was performed."],"partialState":{"changed":false}}"""
+            Result = action == "save"
+                ? """{"success":true,"sessionId":"target","saved":true,"message":"Workbook saved.","warnings":["Check external links."],"partialState":{"changed":false}}"""
+                : ClosedWithoutSave
         }, "session." + action, expectedSessionId: "target", expectedArgsJson: expectedArgs);
 
         using var result = JsonDocument.Parse(call.JsonResult);
         var root = result.RootElement;
         Assert.True(root.GetProperty("success").GetBoolean());
         Assert.Equal("target", root.GetProperty("workbook_session_id").GetString());
-        Assert.Equal("Session already closed.", root.GetProperty("message").GetString());
-        Assert.Equal("No save was performed.", Assert.Single(root.GetProperty("warnings").EnumerateArray()).GetString());
+        Assert.Equal(action == "save" ? "Workbook saved." : "Session already closed.", root.GetProperty("message").GetString());
+        Assert.Equal(action == "save" ? "Check external links." : "No save was performed.",
+            Assert.Single(root.GetProperty("warnings").EnumerateArray()).GetString());
         Assert.False(root.GetProperty("partialState").GetProperty("changed").GetBoolean());
-        Assert.False(root.TryGetProperty("saved", out _));
+        if (action == "save")
+            Assert.True(root.GetProperty("saved").GetBoolean());
+        else
+            Assert.False(root.TryGetProperty("saved", out _));
+    }
+
+    private const string ClosedWithoutSave =
+        """{"success":true,"sessionId":"target","message":"Session already closed.","warnings":["No save was performed."],"partialState":{"changed":false}}""";
+
+    [Fact]
+    public async Task SaveReceipt_ClosedWithoutSaveCannotConfirmAWrite()
+    {
+        var (result, requests) = await _fixture.CallSequenceAsync("file", new Dictionary<string, object?>
+        {
+            ["action"] = "save",
+            ["workbook_session_id"] = "target"
+        }, new ServiceResponse { Success = true, Result = ClosedWithoutSave });
+
+        RecordingToolTest.AssertRequest(Assert.Single(requests), "session.save", "target", null);
+        Assert.True(result.IsError);
+        var response = Assert.IsType<JsonElement>(result.StructuredContent);
+        Assert.False(response.GetProperty("success").GetBoolean());
+        Assert.Equal("InvalidResponse", response.GetProperty("errorCategory").GetString());
+        Assert.Equal("target", response.GetProperty("workbook_session_id").GetString());
+        var state = response.GetProperty("partialState");
+        Assert.Equal("unknown", state.GetProperty("outcome").GetString());
+        Assert.False(state.GetProperty("operationPartialState").GetProperty("changed").GetBoolean());
+        Assert.False(response.TryGetProperty("saved", out _));
     }
 
     [Theory]
@@ -345,6 +376,40 @@ public sealed class FileToolRecordingContractTests(
         var response = Assert.IsType<JsonElement>(result.StructuredContent);
         Assert.False(response.GetProperty("success").GetBoolean());
         Assert.Equal("InvalidResponse", response.GetProperty("errorCategory").GetString());
+    }
+
+    [Theory]
+    [InlineData("open", null)]
+    [InlineData("open", "{}")]
+    [InlineData("create", """{"success":true,"sessionId":" "}""")]
+    [InlineData("attach", """{"success":true,"sessionId":42}""")]
+    [InlineData("open", "{")]
+    [InlineData("create", """{"sessionId":"first","sessionId":"second"}""")]
+    public async Task SessionStartup_InvalidSessionId_ReportsUnconfirmedOutcome(string action, string? payload)
+    {
+        const string path = @"C:\fixture\book.xlsx";
+        var attach = action == "attach";
+        var arguments = new Dictionary<string, object?>
+        {
+            ["action"] = action,
+            [attach ? "open_workbook_id" : "file_path"] = attach ? "selected-book" : path
+        };
+        var (result, requests) = await _fixture.CallSequenceAsync("file", arguments,
+            new ServiceResponse { Success = true, Result = payload });
+
+        var expectedArgs = attach
+            ? """{"workbookId":"selected-book"}"""
+            : JsonSerializer.Serialize(new { filePath = path, show = false, timeoutSeconds = 120 });
+        RecordingToolTest.AssertRequest(Assert.Single(requests), $"session.{action}", null, expectedArgs);
+        Assert.True(result.IsError);
+        var response = Assert.IsType<JsonElement>(result.StructuredContent);
+        using var text = JsonDocument.Parse(Assert.Single(result.Content.OfType<TextContentBlock>()).Text);
+        Assert.True(JsonElement.DeepEquals(text.RootElement, response));
+        Assert.False(response.GetProperty("success").GetBoolean());
+        Assert.Equal("InvalidResponse", response.GetProperty("errorCategory").GetString());
+        Assert.Equal("unknown", response.GetProperty("partialState").GetProperty("outcome").GetString());
+        Assert.False(response.TryGetProperty("workbook_session_id", out _));
+        Assert.False(response.TryGetProperty("sessionId", out _));
     }
 
     [Theory]

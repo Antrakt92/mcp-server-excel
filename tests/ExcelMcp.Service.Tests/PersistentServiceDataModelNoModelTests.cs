@@ -77,6 +77,19 @@ public sealed class PersistentServiceDataModelNoModelTests(
         AssertGuardPreserved();
     }
 
+    [Fact]
+    public async Task ExecuteDmv_MissingModel_HasPrerequisiteCategory()
+    {
+        SeedGuard();
+        var response = await _fixture.SendForFailureAsync(
+            "datamodel.execute-dmv",
+            new { dmvQuery = "SELECT * FROM $SYSTEM.DBSCHEMA_CATALOGS" });
+
+        Assert.Contains("Data Model", response.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(OperationFailureCategory.Prerequisite.ToString(), response.ErrorCategory);
+        AssertGuardPreserved();
+    }
+
     private void SeedGuard()
     {
         _guardSheetName = _fixture.CreateTestSheet(_fixture.BatchToken);

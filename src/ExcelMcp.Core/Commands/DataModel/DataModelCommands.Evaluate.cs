@@ -29,9 +29,20 @@ public partial class DataModelCommands
             DaxQuery = daxQuery
         };
 
+        ReadModelQuery(batch, daxQuery, result.Columns, result.Rows, isDax: true);
+        result.ColumnCount = result.Columns.Count;
+        result.RowCount = result.Rows.Count;
+        result.Success = true;
+        return result;
+    }
+
+    // DAX and DMV queries share the same ADO connection, result extraction and
+    // cleanup. Only DAX augments failures with provider-specific diagnostics.
+    private void ReadModelQuery(IExcelBatch batch, string query, List<string> columns, List<List<object?>> rows, bool isDax)
+    {
         using var timeoutCts = new CancellationTokenSource(TimeSpan.FromMinutes(2));
 
-        return batch.Execute((ctx, ct) =>
+        batch.Execute((ctx, ct) =>
         {
             Excel.Model? model = null;
             Excel.WorkbookConnection? dataModelConn = null;
@@ -71,20 +82,19 @@ public partial class DataModelCommands
                 adoConnection = ComUtilities.ReadAdoConnection(modelConn);
                 if (adoConnection == null)
                 {
-                    throw new InvalidOperationException("No ADOConnection available - cannot execute DAX query");
+                    throw new InvalidOperationException($"No ADOConnection available - cannot execute {(isDax ? "DAX" : "DMV")} query");
                 }
 
-                // Execute the DAX EVALUATE query directly via ADO
                 // Wrap in try-catch to provide helpful error message when MSOLAP is missing
                 try
                 {
-                    recordset = adoConnection.Execute(daxQuery, out _, (int)ADODB.ExecuteOptionEnum.adOptionUnspecified);
+                    recordset = adoConnection.Execute(query, out _, (int)ADODB.ExecuteOptionEnum.adOptionUnspecified);
                 }
                 catch (COMException ex) when (ex.HResult == AdoProviderClassNotRegistered)
                 {
                     throw CreateMissingAdoProviderFailure(adoConnection, ex);
                 }
-                catch (COMException ex)
+                catch (COMException ex) when (isDax)
                 {
                     string failureMessage = GetDaxEvaluationFailureMessage(adoConnection, ex);
                     throw new InvalidOperationException(
@@ -96,9 +106,8 @@ public partial class DataModelCommands
                 // Get field (column) information
                 fields = recordset.Fields;
                 int fieldCount = fields.Count;
-                result.ColumnCount = fieldCount;
 
-                // Extract column names (fully qualified: Table[Column])
+                // Extract the provider column names.
                 for (int i = 0; i < fieldCount; i++)
                 {
                     ct.ThrowIfCancellationRequested();
@@ -107,7 +116,7 @@ public partial class DataModelCommands
                     {
                         field = fields[i];
                         string fieldName = field.Name?.ToString() ?? $"Column{i}";
-                        result.Columns.Add(fieldName);
+                        columns.Add(fieldName);
                     }
                     finally
                     {
@@ -116,11 +125,9 @@ public partial class DataModelCommands
                 }
 
                 // Read all rows from the recordset
-                resultExtractionStarting?.Invoke();
-                ReadRecordsetRows(recordset, fieldCount, result.Rows, ct);
-
-                result.RowCount = result.Rows.Count;
-                result.Success = true;
+                if (isDax)
+                    resultExtractionStarting?.Invoke();
+                ReadRecordsetRows(recordset, fieldCount, rows, ct);
             }
             catch (Exception exception)
             {
@@ -143,8 +150,6 @@ public partial class DataModelCommands
                     ComUtilities.Release(ref model);
                 }
             }
-
-            return result;
         }, timeoutCts.Token);
     }
 

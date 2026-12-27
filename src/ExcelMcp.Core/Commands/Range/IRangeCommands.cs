@@ -366,7 +366,7 @@ public interface IRangeCommands
     RangeValueResult GetCurrentRegion(IExcelBatch batch, string sheetName, [RequiredParameter] string cellAddress);
 
     /// <summary>
-    /// Gets range information (address, dimensions, number formats).
+    /// Gets the address, dimensions and number format of one rectangle. Request each disjoint area separately.
     /// </summary>
     /// <param name="batch">Excel batch session</param>
     /// <param name="sheetName">Name of the worksheet</param>

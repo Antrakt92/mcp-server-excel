@@ -32,7 +32,7 @@ internal sealed partial class ExcelBatch : IExcelBatch, IExcelBatchTeardownState
     private long _locationRevision;
     internal long LocationRevision => Interlocked.Read(ref _locationRevision);
     internal void InvalidateLocationSnapshot() => Interlocked.Increment(ref _locationRevision);
-    private readonly string[] _allWorkbookPaths; // All workbook paths (includes primary)
+    private string[] _allWorkbookPaths; // All workbook paths (includes primary)
     private readonly string[] _openingLocations;
     private readonly bool _showExcel; // Whether to show Excel window
     private readonly bool _openReadOnly; // Whether existing workbooks are opened read-only
@@ -1865,8 +1865,15 @@ internal sealed partial class ExcelBatch : IExcelBatch, IExcelBatchTeardownState
                 ReadRefreshState(), "save", this);
             if (IsManagedTemporaryBatch)
             {
-                foreach (var (path, workbook) in _workbooks!)
+                // Cross-file sheet operations open the source first. A recovery save must
+                // persist the destination before it can persist a deletion in the source.
+                // The path slots follow Save As, unlike dictionary enumeration order.
+                if (_workbooks!.Count != _allWorkbookPaths.Length)
+                    throw new InvalidOperationException("Cannot save an incomplete set of workbooks. Inspect the remaining workbooks before continuing.");
+                for (int i = _allWorkbookPaths.Length - 1; i >= 0; i--)
                 {
+                    var path = _allWorkbookPaths[i];
+                    var workbook = _workbooks[path];
                     if (!workbook.Saved)
                         ExcelShutdownService.SaveWorkbookWithTimeout(
                             workbook, Path.GetFileName(path), _logger, ct);
@@ -2343,7 +2350,12 @@ internal sealed partial class ExcelBatch : IExcelBatch, IExcelBatchTeardownState
         {
             var next = _workbooks.First();
             _workbookPath = next.Key;
-            _allWorkbookPaths[0] = next.Key;
+            // If the source has closed, a cancelled close can leave just the
+            // destination. It is safe to save that survivor, never the opposite.
+            if (_allWorkbookPaths.Length == 2 && string.Equals(_allWorkbookPaths[1], next.Key, StringComparison.OrdinalIgnoreCase))
+                _allWorkbookPaths = [next.Key];
+            else
+                _allWorkbookPaths[0] = next.Key;
             _workbook = next.Value;
             _context = new ExcelContext(next.Key, _excel!, next.Value, capabilities)
             {
