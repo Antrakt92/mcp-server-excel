@@ -234,55 +234,167 @@
   .hero .requirement { gap: .35rem; font-size: .72rem; }
 }
 
-/* A strip of selected cells tracks the reader, without moving the content. */
-.sheet-track {
+/* Each example owns its illustration. Text and links stay in document flow. */
+.benefits {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1.5rem;
+  margin-top: 2rem;
+}
+.benefits article { display: flex; flex-direction: column; align-items: start; }
+.benefits h3 { font-size: 1.35rem; }
+.benefits p { color: var(--muted); margin: .6rem 0; }
+.benefits a { margin-top: auto; }
+.preview, .capabilities article {
+  position: relative;
+  isolation: isolate;
+  --tint: #164b40;
+}
+.preview {
+  display: grid;
+  width: 100%;
+  margin-bottom: 1.3rem;
+  height: clamp(9rem, 14vw, 11rem);
+  place-items: center;
+}
+.preview::before, .capabilities article::before {
+  content: "";
   position: absolute;
   pointer-events: none;
-  bottom: -2px;
-  left: 0;
-  width: 100%;
-  height: 3px;
-  transform: translateX(-100%);
-  background: repeating-linear-gradient(90deg, #70f5b2 0 23px, transparent 23px 25px);
+  z-index: -1;
+  inset: 0;
+  border-radius: .9rem;
+  box-shadow: inset 0 0 0 1px #acd5e229;
+  background:
+    linear-gradient(#b1edff0a 1px, transparent 1px) center / 100% 1.4rem,
+    linear-gradient(90deg, #b1edff0a 1px, transparent 1px) center / 2.4rem 100%,
+    radial-gradient(ellipse at 50% 95%, var(--tint), transparent 80%), #0b1e29;
 }
-.sheet-track canvas {
-  position: absolute;
-  right: 0;
-  bottom: 100%;
-  width: 32px;
-  height: auto;
-  image-rendering: pixelated;
+.preview svg { width: 100%; height: 100%; font: 600 15px var(--mono); }
+.preview .grid-label { font-size: 13px; }
+.audit-check { --tint: #15466b; }
+.source-check { --tint: #393562; }
+@media (max-width: 49rem) {
+  .benefits { grid-template-columns: minmax(0, 1fr); margin-top: 1.35rem; }
+  .preview { margin-bottom: 1rem; }
 }
-@media (max-width: 46rem) {
-  .sheet-track canvas { width: 24px; }
+@media (min-width: 38rem) and (max-width: 49rem) {
+  .benefits article {
+    display: grid;
+    grid-template-columns: 41% minmax(0, 1fr);
+    column-gap: 1.5rem;
+    justify-items: start;
+  }
+  .preview { grid-area: 1 / 1 / 4 / 2; align-self: stretch; height: auto; margin: 0; }
+}
+@media (min-width: 49.01rem) {
+  .sales-check { --joined: 0 -.75rem 0 0; --corners: .9rem 0 0 .9rem; --shift: 9%; }
+  .audit-check { --joined: 0 -.75rem; --corners: 0; }
+  .source-check { --joined: 0 0 0 -.75rem; --corners: 0 .9rem .9rem 0; --shift: -9%; }
 }
 
-/* The sample data never changes. Its conditional formatting grows in place. */
-@media (prefers-reduced-motion: no-preference) {
-  .sheet.in-view tbody td:last-child {
-    background-image: linear-gradient(90deg, #20bc7645, #20bc761f);
-    background-repeat: no-repeat;
-    background-size: var(--sales) 100%;
-    animation: fill-sales 1.3s cubic-bezier(.15,.55,.3,1) both;
-  }
-  .sheet tbody tr:first-child { --sales: 80%; }
-  .sheet tbody tr:nth-child(2) { --sales: 53.33%; }
-  .sheet tbody tr:last-child { --sales: 100%; }
-  .sheet.in-view tbody tr:nth-child(2) td:last-child { animation-delay: .18s; }
-  .sheet.in-view tbody tr:last-child td:last-child { animation-delay: .36s; }
-  .benefits .in-view svg path:last-child, .capabilities .in-view .symbol::before {
-    transform-box: fill-box;
-    transform-origin: center bottom;
-    animation: plot 1.15s cubic-bezier(.21,.57,.25,1.3) both;
-  }
-  .benefits .in-view:nth-child(2) svg path:last-child { animation-delay: .18s; }
-  .benefits .in-view:nth-child(3) svg path:last-child { animation-delay: .36s; }
-  .capabilities .in-view .symbol, .packages .in-view .package-type {
-    animation: calculate 1.65s ease-out;
-  }
+/* One large formula pane and two smaller examples share a common frame. */
+.cards.capabilities {
+  grid-template-columns: minmax(0, 1fr);
+  margin-top: 1.75rem;
+  gap: 1rem;
 }
-@keyframes fill-sales { from { background-size: 0 100%; } }
-@keyframes plot { from { transform: scaleY(.1); } }
-@keyframes calculate {
-  30% { color: #fff3bd; text-shadow: 0 0 .65rem #ffb047bb; }
+.capabilities article {
+  display: flex;
+  flex-direction: column;
+  align-items: start;
+  border: none;
+  background: none;
+}
+.capabilities article::before {
+  background: radial-gradient(ellipse at 95% 0, var(--tint), transparent 75%), var(--surface);
+}
+.capabilities article:nth-child(2) { --tint: #163853; }
+.capabilities article:last-child { --tint: #302f4b; }
+.trace {
+  width: min(100%, 28rem);
+  align-self: center;
+  margin: auto 0;
+  padding-bottom: 1.15rem;
+  font: 600 17px var(--mono);
+}
+.report, .revision { width: 7.5rem; margin-bottom: 1rem; }
+.revision { font: 600 .95rem/1.5 var(--mono); }
+.revision > * {
+  display: block;
+  padding: .35rem .65rem;
+  border-radius: .3rem;
+  white-space: nowrap;
+  text-decoration: none;
+}
+.revision del { background: #482e32; color: #ffb9a2; }
+.revision ins { background: #134339; color: #94f3c3; margin-top: .3rem; }
+@media (min-width: 32rem) {
+  .capabilities article:not(:first-child) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 7.5rem;
+    column-gap: clamp(1rem, 2.4vw, 2rem);
+    justify-items: start;
+  }
+  .report, .revision { grid-area: 1 / 2 / 4 / 3; align-self: center; margin: 0; }
+}
+@media (min-width: 60rem) {
+  .cards.capabilities { grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); }
+  .capabilities article:first-child {
+    grid-row: 1 / 3;
+    --joined: 0 -.5rem 0 0;
+    --corners: .9rem 0 0 .9rem;
+  }
+  .capabilities article:nth-child(2) { --joined: 0 0 -.5rem -.5rem; --corners: 0 .9rem 0 0; }
+  .capabilities article:last-child { --joined: -.5rem 0 0 -.5rem; --corners: 0 0 .9rem 0; }
+}
+
+.sheet tbody tr:first-child { --sales: 80%; }
+.sheet tbody tr:nth-child(2) { --sales: 53.33%; }
+.sheet tbody tr:last-child { --sales: 100%; }
+.sheet tbody tr td:last-child {
+  background-image: linear-gradient(90deg, #20bc7645, #20bc761f);
+  background-repeat: no-repeat;
+  background-size: var(--sales) 100%;
+}
+
+/* Stage only illustrations. Links, text and the document height never move.
+   Apply transitions on arrival so pause and reduced motion settle instantly. */
+@media (prefers-reduced-motion: no-preference) and (min-height: 23rem) {
+  .motion-on .unfolded { --settle: cubic-bezier(.2, .7, .2, 1); }
+  .motion-on :is(.preview, article).folded::before {
+    inset: var(--joined, .4rem .6rem);
+    border-radius: var(--corners, .35rem);
+  }
+  .motion-on :is(.preview, article).unfolded::before {
+    transition: inset .65s var(--settle), border-radius .65s var(--settle);
+  }
+  .motion-on .preview.folded svg { transform: translateX(var(--shift, 0)) scale(.86); }
+  .motion-on .preview.unfolded svg { transition: transform .65s var(--settle); }
+  .motion-on .folded .old-version { transform: translate(-32px, 16px); }
+  .motion-on .unfolded .old-version { transition: transform .55s .08s var(--settle); }
+
+  .motion-on .folded :is(.found-row, .stop-edit, .revision ins) {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  .motion-on .folded .seal { opacity: 0; transform: translateY(-10px); }
+  .motion-on .unfolded :is(.found-row, .seal, .stop-edit, .revision ins) {
+    transition: opacity .32s .2s ease, transform .45s .2s var(--settle);
+  }
+  .precedent { stroke-dasharray: 1; }
+  .motion-on .folded .precedent { stroke-dashoffset: 1; }
+  .motion-on .unfolded .precedent { transition: stroke-dashoffset .54s .12s ease; }
+  .motion-on .folded .trace-tip { opacity: 0; }
+  .motion-on .unfolded .trace-tip { transition: opacity .2s .5s ease; }
+  .report g path { transform-box: fill-box; transform-origin: center bottom; }
+  .motion-on .folded .report g path { transform: scaleY(.18); }
+  .motion-on .unfolded .report g path { transition: transform .5s var(--settle); }
+  .motion-on .unfolded .report g path:nth-child(2) { transition-delay: .06s; }
+  .motion-on .unfolded .report g path:nth-child(3) { transition-delay: .12s; }
+  .motion-on .unfolded .report g path:nth-child(4) { transition-delay: .18s; }
+  .motion-on .sheet.folded tbody td:last-child { background-size: 0 100%; }
+  .motion-on .sheet.unfolded tbody td:last-child { transition: background-size .55s var(--settle); }
+  .motion-on .sheet.unfolded tbody tr:nth-child(2) td:last-child { transition-delay: .08s; }
+  .motion-on .sheet.unfolded tbody tr:last-child td:last-child { transition-delay: .16s; }
 }
