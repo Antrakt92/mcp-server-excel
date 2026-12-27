@@ -87,7 +87,9 @@ function start() {
     frame = requestAnimationFrame(draw);
     const dt = last === null ? 0 : now - last;
     if (last !== null && dt < 1000 / 30 - 1) return;
-    clock += Math.min(dt, 100) / 1000;
+    // Dropped frames must not slow the story. Suspension clears last below
+    // so time spent off screen or paused never advances the playhead.
+    clock += dt / 1000;
     last = now;
     paint(clock);
   }
