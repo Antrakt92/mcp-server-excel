@@ -109,7 +109,8 @@ if ($LASTEXITCODE) { throw "Could not prepare release notes." }
 ```
 
 Inspect the diff from `previousCommit` to `sourceCommit`. Review each commit
-(including merges), changed changeset and listed dependency file. Check exact
+(including merges), changeset fragment and listed dependency file touched in
+the range, even if a later commit removed or reverted the change. Check exact
 versions and distinguish shipped dependencies from build tools. For each item
 fill **one** field in the UTF-8 JSON and leave the other empty.
 

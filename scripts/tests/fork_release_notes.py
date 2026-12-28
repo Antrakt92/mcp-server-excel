@@ -30,9 +30,12 @@ def inventory(root, base, head, tag, version):
                     "--format=%H %s", span).split("\n"):
         commit, _, subject = line.partition(" ")
         add(commit, subject)
-    for name in git("diff", "--no-renames", "--name-only", "-z", span).split("\0"):
+    # A fragment can be added and consumed between releases, leaving no net diff.
+    history = ("log", "--full-history", "--diff-merges=first-parent", "--no-renames",
+               "--no-show-signature", "--no-notes", "--no-color", "--no-ext-diff")
+    for name in sorted(set(git(*history, "--format=", "--name-only", "-z", span).split("\0"))):
         if name.startswith(".changeset/") and name.endswith(".md") and name != ".changeset/README.md":
-            add(name, git("diff", "--no-ext-diff", "--no-color", span, "--", name))
+            add(name, git(*history, "--format=%H", "-p", span, "--", ":(literal)" + name))
         elif Path(name).name in PINS:
             add(name, "Check the before and after pins and which packages use them.")
     return dict(previousTag=tag, previousCommit=base, sourceCommit=head, version=version, items=items)

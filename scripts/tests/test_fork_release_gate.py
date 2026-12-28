@@ -122,14 +122,21 @@ class GateTests(unittest.TestCase):
             git("commit", "--allow-empty", "-m", "Base")
             base = git("rev-parse", "HEAD")
             (root / ".changeset").mkdir()
+            temporary = root / ".changeset/temporary.md"
+            temporary.write_text("A transient note.")
+            git("add", ".")
+            git("commit", "-m", "Temporary note")
+            first = git("rev-parse", "HEAD")
+            temporary.unlink()
             (root / ".changeset/edit.md").write_text("Preview cell changes.")
             (root / "global.json").write_text("{}")
             git("add", ".")
             git("commit", "-m", "Two changes")
             head = git("rev-parse", "HEAD")
             review = gate.notes.inventory(root, base, head, "v1.0.0", "1.1.0")
-            self.assertEqual({head, ".changeset/edit.md", "global.json"},
+            self.assertEqual({first, head, ".changeset/edit.md", ".changeset/temporary.md", "global.json"},
                              {item["key"] for item in review["items"]})
+            self.assertTrue(any("A transient note." in item["description"] for item in review["items"]))
             path = root / "review.json"
             for item in review["items"]:
                 if item["key"] == "global.json":
