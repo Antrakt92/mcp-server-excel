@@ -97,9 +97,35 @@ project access and macro execution. Leave Office security settings unchanged.
 Run tests serially and leave user workbooks alone. Use a new private evidence
 directory outside the release assets and the checkout.
 
+Fetch the previous stable tag and its full history. Prepare a private checklist
+from the six original builder outputs. This step checks the tag against GitHub
+and stops before starting Excel.
+
+```powershell
+$packages = "artifacts/fork/$forkVersion"
+$review = Join-Path ([IO.Path]::GetTempPath()) "excel-review-$([guid]::NewGuid().ToString('N')).json"
+python -B scripts/tests/fork_release_gate.py --packages $packages --prepare-review $review
+if ($LASTEXITCODE) { throw "Could not prepare release notes." }
+```
+
+Inspect the diff from `previousCommit` to `sourceCommit`. Review each commit
+(including merges), changed changeset and listed dependency file. Check exact
+versions and distinguish shipped dependencies from build tools. For each item
+fill **one** field in the UTF-8 JSON and leave the other empty.
+
+- Use `note` for one public line without the bullet marker, e.g.
+  `Excel now reports when a workbook cancels a save.`
+- Use `omit` for a private reason, e.g.
+  `Adds tests for the save cancellation already covered above.`
+
+Repeat identical wording to group related commits. The first occurrence sets
+the order. Keep keys, descriptions and version fields intact. Check the wording
+against the code and tests yourself. The gate checks coverage and cannot judge
+the accuracy of a summary. Keep the checklist private.
+
 ```powershell
 $evidence = Join-Path ([IO.Path]::GetTempPath()) "excel-acceptance-$([guid]::NewGuid().ToString('N'))"
-python -B scripts/tests/fork_release_gate.py --packages "artifacts/fork/$forkVersion" --evidence $evidence
+python -B scripts/tests/fork_release_gate.py --packages $packages --review $review --evidence $evidence
 if ($LASTEXITCODE) { throw "Release acceptance failed. Inspect $evidence before continuing." }
 ```
 
@@ -121,6 +147,12 @@ both 50% and 100 ms (20 ms for the rectangle) to fail. The final sample after
 205 operations must stay within 256 additional handles and 128 MiB of additional
 private memory per process after warmup. These are local regression thresholds.
 A failure needs investigation and a fresh run on clean outputs.
+
+After success, include the generated `release-notes.md` from the evidence directory
+in the GitHub release body. Keep installation and verification instructions alongside
+it. Carry its bullets into the [fork changelog](CHANGELOG.md) with the actual UTC
+publication date. The receipt records the public Markdown SHA-256 and review
+counts. Never upload the checklist or the evidence directory.
 
 Success adds `VERIFICATION-RESULTS.json` and refreshes `SHA256SUMS`. Keep raw logs
 and process identities private. Upload only the seven verified files from the
