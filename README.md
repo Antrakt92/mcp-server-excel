@@ -216,9 +216,8 @@ Do not terminate unrelated Excel or MCP processes during recovery. See [recovery
 
 ## Command coverage
 
-The development branch includes `range.preview-patch` and `vba.compile`.
-The 5.22.0 release has 453 operations. Check the connected tool schema before
-using features from this branch.
+Version 5.23.0 adds `range_read` action `preview-patch` and `vba` action `compile`.
+Check the connected tool schema if your client was already running during the upgrade.
 
 The combined catalogue provides **64 MCP tools across 33 feature areas, with 455 operations**. Browse [all 455 operations](FEATURES.md) or inspect the connected server's tool descriptions. The build checks these counts against the compiled contracts.
 
