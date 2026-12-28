@@ -274,6 +274,48 @@ public sealed class ExcelWorkerBoundaryTests
         Assert.Equal("pending-operation", worker.Snapshot!.PendingOperation);
     }
 
+    [Theory(Timeout = 15000)]
+    [InlineData(0)]
+    [InlineData(1)]
+    public async Task WorkerExit_OnlyCleanReleaseCanDrainAPendingReply(int exitCode)
+    {
+        using var process = Process.Start(new ProcessStartInfo("pwsh")
+        {
+            ArgumentList = { "-NoProfile", "-Command", $"exit {exitCode}" },
+            UseShellExecute = false,
+            CreateNoWindow = true
+        })!;
+        var exited = process.WaitForExitAsync();
+        await exited.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(exitCode, process.ExitCode);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+        var pendingCall = new TaskCompletionSource<WorkerExecution>(TaskCreationOptions.RunContinuationsAsynchronously);
+        await Assert.ThrowsAsync<IOException>(() =>
+            ExcelWorkerClient.AwaitResponseAsync(pendingCall.Task, exited, process, deadline.Token));
+
+        var reply = new TaskCompletionSource<WorkerRelease>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = ExcelWorkerClient.AwaitResponseAsync(reply.Task, exited, process, deadline.Token);
+        if (exitCode != 0)
+        {
+            await Assert.ThrowsAsync<IOException>(() => release);
+            return;
+        }
+
+        Assert.False(release.IsCompleted);
+        var registration = new WorkerRegistration("fixture", WorkerProcess.Current, WorkerProcess.Current,
+            Guid.NewGuid().ToString("N"), WorkerRegistry.Build, null);
+        var snapshot = new WorkerSnapshot(registration, [], new ServiceResponse { Success = true },
+            null, null, new Dictionary<string, IReadOnlyList<string>>());
+        var receipt = new WorkerRelease(new ServiceResponse { Success = false, ErrorCategory = "Busy" }, snapshot);
+        reply.SetResult(receipt);
+        Assert.Same(receipt, await release);
+
+        var missing = new TaskCompletionSource<WorkerRelease>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var wait = ExcelWorkerClient.AwaitResponseAsync(missing.Task, exited, process, deadline.Token);
+        await deadline.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => wait);
+    }
+
     [Fact(Timeout = 30000)]
     public async Task WorkerExit_IsReportedAsTransportFailureNotInvalidInput()
     {
