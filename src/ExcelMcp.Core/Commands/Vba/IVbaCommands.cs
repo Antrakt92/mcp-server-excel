@@ -24,7 +24,7 @@ namespace Sbroenne.ExcelMcp.Core.Commands;
 /// </summary>
 [ServiceCategory("Vba")]
 [McpTool("vba", Title = "VBA Operations", Destructive = true, Category = "automation",
-    Description = "Inspect VBA project status and library references, search source with limited results, list procedures and source ranges, read a bounded part of a module, replace one procedure only when its source fingerprint still matches, replace a full module when its source fingerprint matches, import or update modules, rename standard modules or worksheet components in place, configure password protection with explicit save/reopen, authenticate a known printable ASCII password for current-session project access, and invoke procedures with typed arguments and function results in .xlsm workbooks. Password verification requires an actual locked-project challenge and opens current access when accepted; it does not save, reopen or remove persisted protection. Invoke results allow at most 10,000 array elements and a conservative 4 MiB transport budget; rejected return conversion occurs after macro execution and does not roll back its effects. Project inspection requires Trust Center access; status reports blocked access without enabling it. Replacing source preserves surrounding comments but does not prove it compiles or runs correctly.")]
+    Description = "Inspect VBA project status and library references, search source with limited results, list procedures and source ranges, read a bounded part of a module, replace one procedure only when its source fingerprint still matches, replace a full module when its source fingerprint matches, import or update modules, rename standard modules or worksheet components in place, configure password protection with explicit save/reopen, authenticate a known printable ASCII password for current-session project access, and invoke procedures with typed arguments and function results in .xlsm workbooks. Password verification requires an actual locked-project challenge and opens current access when accepted; it does not save, reopen or remove persisted protection. Invoke results allow at most 10,000 array elements and a conservative 4 MiB transport budget; rejected return conversion occurs after macro execution and does not roll back its effects. Project inspection requires Trust Center access; status reports blocked access without enabling it. Compile requires approved:true, an owned writable workbook and its active VBA code pane. A dialog can block execution. Search with qualified_references_only:true for candidate Module.Member locations without excerpts. Replacing source preserves surrounding comments but does not prove it compiles or runs correctly.")]
 [McpReadOnlyActions("list", "view", "read", "search", "references", "status")]
 public interface IVbaCommands
 {
@@ -40,6 +40,15 @@ public interface IVbaCommands
     /// </summary>
     [ServiceAction("status")]
     VbaProjectStatusResult Status(IExcelBatch batch);
+
+    /// <summary>
+    /// Requests the native Compile command once on one owned writable .xlsm with the target project and its
+    /// code pane already active. A compiler dialog may block Excel and requires user input. Does not select a
+    /// project, enable macros, run a procedure, save or answer dialogs. A disabled command is inconclusive.
+    /// </summary>
+    /// <param name="approved">Explicit approval to request compilation despite possible blocking VBA dialogs. Must be true.</param>
+    [ServiceAction("compile")]
+    VbaCompileResult Compile(IExcelBatch batch, [RequiredParameter] bool approved);
 
     /// <summary>
     /// Configures password protection for an accessible VBA project through Excel's own Project Properties dialog. Does not save or reopen the workbook.
@@ -65,13 +74,14 @@ public interface IVbaCommands
     VbaReferencesResult References(IExcelBatch batch);
 
     /// <summary>
-    /// Searches VBA source for literal text, returning limited matches with line numbers and excerpts.
+    /// Searches VBA source for literal text or maps qualified reference candidates without excerpts.
     /// </summary>
     /// <param name="searchText">Nonempty, single-line literal text to find; wildcard patterns are not supported</param>
     /// <param name="moduleName">Optional module to search; omitted searches all modules in this workbook</param>
     /// <param name="wholeWord">Match whole words only; default false</param>
     /// <param name="matchCase">Match letter case; default false</param>
     /// <param name="maxMatches">Maximum returned matches, from 1 through 100; default 50. HasMore indicates omitted matches. Excerpts are limited to 200 characters.</param>
+    /// <param name="qualifiedReferencesOnly">Search only. Supply Module or Module.Member as searchText to locate bare qualified references without source excerpts. Matches whole identifiers on one line. Excludes comments, strings and dynamic calls. Names may be shadowed and binding is not verified.</param>
     [ServiceAction("search")]
     VbaSearchResult Search(
         IExcelBatch batch,
@@ -79,7 +89,8 @@ public interface IVbaCommands
         string? moduleName = null,
         bool wholeWord = false,
         bool matchCase = false,
-        int maxMatches = 50);
+        int maxMatches = 50,
+        bool qualifiedReferencesOnly = false);
 
     /// <summary>
     /// Views VBA module code without exporting to file

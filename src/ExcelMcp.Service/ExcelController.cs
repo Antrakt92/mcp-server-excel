@@ -43,7 +43,7 @@ internal sealed partial class ExcelController : IDisposable
     // Active close outcomes must survive eviction from the bounded diagnostic history.
     private readonly Dictionary<string, ExcelProcessIdentity> _unconfirmedCloseAttempts = new(StringComparer.Ordinal);
     private readonly CloseHistory _closeHistory = new();
-    private readonly OperationReceipts _operationReceipts = new();
+    private readonly OperationReceipts _operationReceipts;
     private readonly SemaphoreSlim _packageInspections = new(1, 1);
     private readonly CancellationTokenSource _stop = new();
     private readonly DaemonHost _host;
@@ -69,6 +69,7 @@ internal sealed partial class ExcelController : IDisposable
         ProductProcessLauncher? launcher = null, WorkerRegistry? registry = null,
         Func<ExcelWorkerClient, Task>? initializeWorker = null)
     {
+        _operationReceipts = new(controllerId: _controllerId, history: OperationHistory.FromEnvironment());
         _launcher = launcher ?? ProductProcessLauncher.Current();
         _registry = registry ?? new WorkerRegistry();
         _initializeWorker = initializeWorker ?? (worker => worker.InitializeAsync());
@@ -103,7 +104,7 @@ internal sealed partial class ExcelController : IDisposable
 
         if (!OperationReceipts.IsValidSessionId(request.SessionId))
             return ExcelWorkerHost.Failure(request, "InvalidInput",
-                "operationId requires a session and one of table.append, session.save, or vba.invoke.");
+                "operationId requires a session and one of range.patch-cells, table.append, session.save, or vba.invoke.");
         Guid id;
         try
         {
@@ -1099,13 +1100,13 @@ internal sealed partial class ExcelController : IDisposable
                 Success = false,
                 ErrorCategory = "ServiceUnavailable",
                 ErrorMessage = string.Join(Environment.NewLine, unavailableWorkers),
-                PartialState = JsonSerializer.Serialize(new { complete = false, controllerId = _controllerId, sessions, count = sessions.Count, recentExcelExits, recentCloseAttempts },
+                PartialState = JsonSerializer.Serialize(new { complete = false, controllerId = _controllerId, controllerBuild = ControllerBuild.Current, sessions, count = sessions.Count, recentExcelExits, recentCloseAttempts },
                     ServiceProtocol.JsonOptions)
             };
         return new ServiceResponse
         {
             Success = true,
-            Result = JsonSerializer.Serialize(new { success = true, controllerId = _controllerId, sessions, count = sessions.Count, recentExcelExits, recentCloseAttempts }, ServiceProtocol.JsonOptions)
+            Result = JsonSerializer.Serialize(new { success = true, controllerId = _controllerId, controllerBuild = ControllerBuild.Current, sessions, count = sessions.Count, recentExcelExits, recentCloseAttempts }, ServiceProtocol.JsonOptions)
         };
     }
 
@@ -1231,7 +1232,7 @@ internal sealed partial class ExcelController : IDisposable
             return new ServiceResponse
             {
                 Success = true,
-                Result = JsonSerializer.Serialize(new { success = true, controllerId = _controllerId, workbooks, errors, complete = allWorkersComplete && errors.Count == 0 },
+                Result = JsonSerializer.Serialize(new { success = true, controllerId = _controllerId, controllerBuild = ControllerBuild.Current, workbooks, errors, complete = allWorkersComplete && errors.Count == 0 },
                     ServiceProtocol.JsonOptions)
             };
         }

@@ -2395,6 +2395,64 @@ public sealed class InProcessCliCommandTests
     }
 
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task OriginalControllerLookupRejectsInvalidIdBeforeConnecting(bool direct)
+    {
+        var daemon = new RecordingDaemonConnection(new ServiceResponse { Success = true },
+            new(DaemonConnectionPolicy.StoppedState, Running: false));
+        var factory = new RecordingClientFactory(new ServiceResponse { Success = true });
+        var output = new StringWriter();
+        var error = new StringWriter();
+        var id = Guid.NewGuid().ToString();
+        var input = JsonSerializer.Serialize(new
+        {
+            command = "session.operation-result",
+            sessionId = "target",
+            args = new { operationId = id, originalControllerId = "invalid" }
+        });
+        string[] command = direct
+            ? ["--quiet", "session", "operation-result", "--session", "target", "--operation-id", id,
+                "--original-controller-id", "invalid"]
+            : ["--quiet", "batch"];
+        var exit = await Program.RunAsync(command,
+            CreateRuntime(factory, output, error, input, daemonConnection: daemon));
+        Assert.NotEqual(0, exit);
+        Assert.Contains("originalControllerId", output.ToString() + error, StringComparison.Ordinal);
+        Assert.Empty(daemon.Requests);
+        Assert.Equal(0, factory.ConnectionCount);
+    }
+
+    [Fact]
+    public async Task OriginalControllerLookupUsesOnlyTheControlConnection()
+    {
+        var prior = Guid.NewGuid();
+        var id = Guid.NewGuid();
+        var daemon = new RecordingDaemonConnection(new ServiceResponse
+        {
+            Success = true,
+            Result = """{"state":"unknown","historicalEvidence":{"status":"disabled"}}"""
+        }, new(DaemonConnectionPolicy.StoppedState, Running: false));
+        var factory = new RecordingClientFactory(new ServiceResponse { Success = true });
+        var output = new StringWriter();
+        var exit = await Program.RunAsync(
+            ["--quiet", "session", "operation-result", "--session", "target", "--operation-id", id.ToString(),
+                "--original-controller-id", prior.ToString()],
+            CreateRuntime(factory, output, new StringWriter(), "", daemonConnection: daemon));
+        Assert.Equal(0, exit);
+        Assert.Equal(0, factory.ConnectionCount);
+        var request = Assert.Single(daemon.Requests);
+        Assert.Equal("session.operation-result", request.Command);
+        using var args = JsonDocument.Parse(request.Args!);
+        Assert.Equal(id, args.RootElement.GetProperty("operationId").GetGuid());
+        Assert.Equal(prior, args.RootElement.GetProperty("originalControllerId").GetGuid());
+        using var json = JsonDocument.Parse(output.ToString());
+        var data = json.RootElement.GetProperty("data");
+        Assert.Equal("unknown", data.GetProperty("state").GetString());
+        Assert.Equal("disabled", data.GetProperty("historicalEvidence").GetProperty("status").GetString());
+    }
+
+    [Theory]
     [InlineData("direct")]
     [InlineData("batch")]
     [InlineData("stream")]

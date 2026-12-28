@@ -12,6 +12,24 @@ namespace Sbroenne.ExcelMcp.McpServer.Tests.Integration.Tools;
 public sealed class VbaLabelDiagnosticsProtocolTests(RecordingProgramTransportFixture fixture)
 {
     [Fact]
+    public async Task Search_ForwardsQualifiedReferenceOption()
+    {
+        var call = await fixture.CallToolAsync("vba_read", new()
+        {
+            ["action"] = "search",
+            ["workbook_session_id"] = "session-1",
+            ["search_text"] = "Jobs.Run",
+            ["whole_word"] = true,
+            ["match_case"] = true,
+            ["max_matches"] = 3,
+            ["qualified_references_only"] = true
+        }, RecordingToolTest.Success("""{"success":true,"matches":[]}"""),
+            "vba.search", """{"searchText":"Jobs.Run","wholeWord":true,"matchCase":true,"maxMatches":3,"qualifiedReferencesOnly":true}""");
+
+        Assert.False(call.Result.IsError);
+    }
+
+    [Fact]
     public async Task List_OptInAdvertisesAndForwardsLabelDiagnostics()
     {
         var tools = await fixture.ListToolsAsync();

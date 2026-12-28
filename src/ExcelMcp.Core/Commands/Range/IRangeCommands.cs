@@ -48,7 +48,7 @@ namespace Sbroenne.ExcelMcp.Core.Commands.Range;
         "CLEAR ACTIONS HAVE NO TOOL-LEVEL UNDO: clear-all removes values, formulas, and formats; clear-contents keeps formatting; clear-formats keeps content. " +
         "Value/formula writes attempt to restore the prior calculation mode; restoration can fail without failing the write. Verify the mode when later work depends on it; manual mode needs calculation_mode calculate. " +
         "To create an Excel Table use table create, not range. Use range_edit for insert/delete/find/sort/fill, range_format for styling/validation, and range_link for hyperlinks/protection.")]
-[McpReadOnlyActions("get-values", "get-formulas", "get-spill-info", "validate-formulas", "get-number-formats",
+[McpReadOnlyActions("preview-patch", "get-values", "get-formulas", "get-spill-info", "validate-formulas", "get-number-formats",
     "get-used-range", "get-current-region", "get-info", "get-used-range-info", "get-values-page", "inspect-cells", "get-special-cells", "trace-precedents", "trace-dependents")]
 public interface IRangeCommands
 {
@@ -164,6 +164,17 @@ public interface IRangeCommands
     /// <param name="literalText">Preserve nonempty strings as entered, including formula-like text, dates, leading zeros, and apostrophes. Empty strings and null write blanks. Literal text is limited to 32,766 UTF-16 code units and excludes NUL. Use set-formulas to write formulas.</param>
     [ServiceAction("set-values")]
     OperationResult SetValues(IExcelBatch batch, [AllowEmptyString] string sheetName, [RequiredParameter] string rangeAddress, List<List<object?>>? values = null, [LocalInputFile] string? valuesFile = null, [FromString] OverwritePolicy overwritePolicy = OverwritePolicy.RejectNonempty, bool literalText = false);
+
+    /// <summary>
+    /// Check up to 100 patch targets and expected cell contents without writing or reserving them.
+    /// Inspect canApply, conflictAddresses and wouldWriteAddresses. A conflict blocks the whole patch.
+    /// Apply separately with patch-cells, which repeats validation. Excel may still reject a write.
+    /// </summary>
+    /// <param name="sheetName">Exact worksheet name.</param>
+    /// <param name="patchOptions">The same edits as patch-cells. Each edit has address, expected and replacement. Each state supplies a formula or a literal value including null for a blank.</param>
+    [ServiceAction("preview-patch")]
+    RangePatchPreviewResult PreviewPatch(IExcelBatch batch, [RequiredParameter] string sheetName,
+        [RequiredParameter] RangePatchOptions patchOptions);
 
     /// <summary>
     /// Apply up to 100 single-cell edits on one worksheet. Compare all expectations before writing

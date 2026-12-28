@@ -85,6 +85,7 @@ public sealed class PersistentServiceWorkbookOverviewTests(
         using var result = JsonDocument.Parse(response.Result!);
         var root = result.RootElement;
         Assert.True(root.GetProperty("success").GetBoolean());
+        Assert.False(root.TryGetProperty("inventory", out _));
 
         var sheets = root.GetProperty("sheets");
         Assert.Equal(1, sheets.GetProperty("count").GetInt32());
@@ -123,6 +124,106 @@ public sealed class PersistentServiceWorkbookOverviewTests(
     }
 
     [Fact]
+    public void Inspect_InventorySeparatesWorkbookCountsFromBoundedWorksheetTotals()
+    {
+        JsonElement Inventory(string? sheetName = null, int maxItems = 100)
+        {
+            var response = _fixture.Send("workbook.inspect", new
+            {
+                sheetName,
+                maxItems,
+                includeInventory = true,
+                includeSheets = false,
+                includeTables = false,
+                includeDefinedNames = false,
+                includePreview = false
+            });
+            using var document = JsonDocument.Parse(response.Result!);
+            var root = document.RootElement;
+            Assert.True(root.GetProperty("success").GetBoolean());
+            foreach (var section in new[] { "sheets", "tables", "definedNames", "preview" })
+                Assert.False(root.TryGetProperty(section, out _));
+            Assert.DoesNotContain("PrivateInventoryText", response.Result, StringComparison.Ordinal);
+            return root.GetProperty("inventory").Clone();
+        }
+
+        var baseline = Inventory();
+        int initialSheets = baseline.GetProperty("workbookWorksheetCount").GetInt32();
+        Assert.True(initialSheets > 0);
+        Assert.Equal(0, baseline.GetProperty("workbookQueryCount").GetInt32());
+        Assert.Equal(0, baseline.GetProperty("workbookConnectionCount").GetInt32());
+        const string queryName = "InventoryLoad";
+        _fixture.Send("powerquery.create", new
+        {
+            queryName,
+            mCode = "#table(type table [PrivateInventoryText = text, Units = Int64.Type], {{\"A\", 1}, {\"B\", 2}})",
+            loadDestination = "worksheet"
+        });
+        _fixture.RegisterPowerQueryForCleanup(queryName);
+        _fixture.RegisterSheetForCleanup(queryName);
+        _fixture.Send("chart.create-from-range", new
+        {
+            sheetName = queryName,
+            sourceRangeAddress = "A1:B3",
+            chartType = "ColumnClustered",
+            chartName = "InventoryChart"
+        });
+        var other = _fixture.CreateTestSheet(_fixture.BatchToken);
+        _fixture.Send("drawing.add-shape", new
+        {
+            sheetName = other,
+            name = "InventoryShape",
+            left = 20d,
+            top = 40d,
+            width = 60d,
+            height = 30d
+        });
+
+        var all = Inventory();
+        Assert.False(all.TryGetProperty("sheetName", out _));
+        Assert.Equal(initialSheets + 2, all.GetProperty("worksheetCount").GetInt32());
+        Assert.Equal(initialSheets + 2, all.GetProperty("inspectedWorksheetCount").GetInt32());
+        Assert.False(all.GetProperty("truncated").GetBoolean());
+        Assert.Equal(1, all.GetProperty("tableCount").GetInt32());
+        Assert.Equal(1, all.GetProperty("embeddedChartCount").GetInt32());
+        Assert.Equal(2, all.GetProperty("shapeCount").GetInt32());
+
+        var filtered = Inventory(queryName, 1);
+        Assert.Equal(queryName, filtered.GetProperty("sheetName").GetString());
+        Assert.Equal(1, filtered.GetProperty("worksheetCount").GetInt32());
+        Assert.Equal(1, filtered.GetProperty("inspectedWorksheetCount").GetInt32());
+        Assert.False(filtered.GetProperty("truncated").GetBoolean());
+        Assert.Equal(1, filtered.GetProperty("tableCount").GetInt32());
+        Assert.Equal(1, filtered.GetProperty("embeddedChartCount").GetInt32());
+        Assert.Equal(1, filtered.GetProperty("shapeCount").GetInt32());
+
+        var limited = Inventory(maxItems: 1);
+        Assert.Equal(initialSheets + 2, limited.GetProperty("worksheetCount").GetInt32());
+        Assert.Equal(1, limited.GetProperty("inspectedWorksheetCount").GetInt32());
+        Assert.True(limited.GetProperty("truncated").GetBoolean());
+        using var first = JsonDocument.Parse(_fixture.Send("workbook.inspect", new
+        {
+            maxItems = 1,
+            includeInventory = true,
+            includeDefinedNames = false
+        }).Result!);
+        var firstSheet = first.RootElement.GetProperty("sheets").GetProperty("items")[0].GetProperty("name").GetString();
+        Assert.Equal(1, first.RootElement.GetProperty("tables").GetProperty("count").GetInt32());
+        foreach (var sample in new[] { limited, first.RootElement.GetProperty("inventory") })
+        {
+            Assert.Equal(firstSheet == queryName ? 1 : 0, sample.GetProperty("tableCount").GetInt32());
+            Assert.Equal(firstSheet == queryName ? 1 : 0, sample.GetProperty("embeddedChartCount").GetInt32());
+            Assert.Equal(firstSheet == queryName || firstSheet == other ? 1 : 0, sample.GetProperty("shapeCount").GetInt32());
+        }
+        foreach (var sample in new[] { all, limited, filtered, Inventory(other) })
+        {
+            Assert.Equal(initialSheets + 2, sample.GetProperty("workbookWorksheetCount").GetInt32());
+            Assert.Equal(1, sample.GetProperty("workbookConnectionCount").GetInt32());
+            Assert.Equal(1, sample.GetProperty("workbookQueryCount").GetInt32());
+        }
+    }
+
+    [Fact]
     public async Task Inspect_RequiresAWorksheetForPreviewAndRejectsUnboundedLimits()
     {
         var missingSheet = await _fixture.SendForFailureAsync("workbook.inspect", new
@@ -136,6 +237,15 @@ public sealed class PersistentServiceWorkbookOverviewTests(
             maxPreviewRows = 11
         });
         Assert.Contains("maxPreviewRows must be between 1 and 10", excessiveRows.ErrorMessage, StringComparison.Ordinal);
+
+        var empty = await _fixture.SendForFailureAsync("workbook.inspect", new
+        {
+            includeSheets = false,
+            includeTables = false,
+            includeDefinedNames = false,
+            includePreview = false
+        });
+        Assert.Contains("At least one overview section", empty.ErrorMessage, StringComparison.Ordinal);
     }
 
     [Theory]

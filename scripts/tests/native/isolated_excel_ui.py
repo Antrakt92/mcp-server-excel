@@ -51,6 +51,18 @@ def attempt_cleanup(failures, phase, action):
         failures.append(failure_record(phase, error))
 
 
+def confirm_excel_exit(api, process, report):
+    # Reconcile a late exit only after the worker completed cleanup of its own workbook.
+    result = api.event.WaitForSingleObject(process, 10_000)
+    if result == api.event.WAIT_TIMEOUT:
+        report["excelExitDelayed"] = True
+        if report.get("workerExitCode") == 0:
+            result = api.event.WaitForSingleObject(process, 60_000)
+    require(result == api.event.WAIT_OBJECT_0, "excel_exit_unconfirmed")
+    report["excelExitCode"] = api.process.GetExitCodeProcess(process)
+    require(report["excelExitCode"] == 0, "excel_exit_nonzero")
+
+
 def bounded_wait(read, seconds, code):
     deadline = time.monotonic() + seconds
     while True:
@@ -621,11 +633,64 @@ def compile_project(owner, app, path, project, component, directory, expect_erro
             "projectBound": True, "hwnd": vbe_window}
 
 
+def click_menu_shape(owner, app, window, path):
+    """Address only the synthetic rectangle, never a cell or another shape."""
+    frame = window.Hwnd
+    owner.assert_active(app, frame, path, SOURCE_SHEET)
+    client = owner.client(frame)
+    gui = owner.windows.gui
+    shape = app.ActiveSheet.Shapes.Item(OPEN_SHAPE)
+    shape_id = shape.ID
+    left, top = shape.Left, shape.Top
+    right, bottom = left + shape.Width, top + shape.Height
+    panes = window.Panes
+    candidates = []
+    for index in range(1, panes.Count + 1):
+        pane = panes.Item(index)
+        visible = pane.VisibleRange
+        x, y = visible.Left, visible.Top
+        if x <= left and right <= x + visible.Width and y <= top and bottom <= y + visible.Height:
+            candidates.append((index, pane))
+    require(len(candidates) == 1, "unique_shape_pane_unconfirmed")
+    index, pane = candidates[0]
+    evidence = {"pane": index, "zoom": window.Zoom, "frozen": bool(window.FreezePanes), "shapeId": shape_id}
+    # VisibleRange includes partly visible cells. Check inset corners, then the actual click point.
+    require(right - left > 6 and bottom - top > 6, "synthetic_shape_too_small")
+    probes = [(x, y) for x in (left + 3, right - 3) for y in (top + 3, bottom - 3)]
+    probes.append(((left + right) / 2, (top + bottom) / 2))
+    _, _, width, height = gui.GetClientRect(client)
+    for x, y in probes:
+        screen = pane.PointsToScreenPixelsX(round(x)), pane.PointsToScreenPixelsY(round(y))
+        point = gui.ScreenToClient(client, screen)
+        bounded_points((point,), width, height)
+        hit = window.RangeFromPoint(*screen)
+        # Native Excel may return a legacy Rectangle instead of a Shape.
+        if getattr(hit, "ID", None) is None and getattr(hit, "Name", None) == OPEN_SHAPE:
+            shapes = hit.ShapeRange
+            require(shapes.Count == 1, "synthetic_hit_shape_range_ambiguous")
+            hit = shapes.Item(1)
+        require(getattr(hit, "ID", None) == shape_id and hit.Name == OPEN_SHAPE
+                and hit.Parent.Name == SOURCE_SHEET and Path(hit.Parent.Parent.FullName).resolve() == path.resolve(),
+                "synthetic_shape_hit_unconfirmed")
+        require(owner.check_hit(client, point) == (client, point), "shape_point_occluded")
+    owner.assert_active(app, frame, path, SOURCE_SHEET)
+    require(owner.client(frame) == client, "excel_document_client_changed")
+    owner.click(client, point)
+    return evidence
+
+
 def run_navigation(owner, app, directory, workbook, path):
     api = owner.windows
     first_window = app.ActiveWindow
     second_window = workbook.NewWindow()
     require(first_window.Hwnd != second_window.Hwnd, "distinct_excel_windows_unconfirmed")
+    second_window.Activate()
+    workbook.Worksheets(SOURCE_SHEET).Activate()
+    owner.assert_active(app, second_window.Hwnd, path, SOURCE_SHEET)
+    second_window.Zoom = 125
+    second_window.SplitRow = 1
+    second_window.SplitColumn = 1
+    second_window.FreezePanes = True
     actions = []
 
     def active_menu():
@@ -641,19 +706,16 @@ def run_navigation(owner, app, directory, workbook, path):
         frame = window.Hwnd
         owner.assert_active(app, frame, path, SOURCE_SHEET)
         require(active_menu() is None, "synthetic_menu_already_visible")
-        client = owner.client(frame)
-        shape = app.ActiveSheet.Shapes.Item(OPEN_SHAPE)
-        x = window.PointsToScreenPixelsX(round(shape.Left + shape.Width / 2))
-        y = window.PointsToScreenPixelsY(round(shape.Top + shape.Height / 2))
-        point = api.gui.ScreenToClient(client, (x, y))
-        owner.check_hit(client, point)
-        owner.click(client, point)
+        if frame == second_window.Hwnd:
+            require(window.FreezePanes and window.SplitRow == 1 and window.SplitColumn == 1
+                    and window.Zoom == 125 and window.Panes.Count == 4, "frozen_view_unconfirmed")
+        hit = click_menu_shape(owner, app, window, path)
         menu = bounded_wait(active_menu, 5, "synthetic_menu_did_not_open")
         require(api.gui.GetWindow(menu, api.con.GW_OWNER) == frame, "menu_not_owned_by_active_workbook_window")
-        return frame, menu, marker
+        return frame, menu, marker, hit
 
     def select_destination(window):
-        frame, menu, marker = open_menu(window)
+        frame, menu, marker, hit = open_menu(window)
         _, _, width, height = api.gui.GetClientRect(menu)
         # The test form declares the destination in the upper button row.
         target = (width // 2, height // 3)
@@ -696,12 +758,12 @@ def run_navigation(owner, app, directory, workbook, path):
         bounded_wait(lambda: active_menu() is None, 5, "synthetic_menu_did_not_close")
         owner.assert_active(app, frame, path, TARGET_SHEET)
         require(marker.Value == TARGET_CONTROL, "synthetic_named_control_did_not_run")
-        actions.append({"window": frame, "shape": OPEN_SHAPE, "menuWindow": menu,
+        actions.append({"window": frame, "shape": OPEN_SHAPE, "shapeHit": hit, "menuWindow": menu,
                         "control": TARGET_CONTROL, "sheet": TARGET_SHEET, "hoverTrace": trace})
 
     for window in (first_window, second_window, first_window):
         select_destination(window)
-    frame, menu, marker = open_menu(second_window)
+    frame, menu, marker, _ = open_menu(second_window)
     owner.escape(menu)
     bounded_wait(lambda: active_menu() is None, 5, "synthetic_escape_did_not_close_menu")
     owner.assert_active(app, frame, path, SOURCE_SHEET)
@@ -788,7 +850,18 @@ def connect_startup(owner, path):
                     raise
         return None
 
-    frame, client = bounded_wait(find_frame, 20, "startup_excel_window_unavailable")
+    try:
+        frame, client = bounded_wait(find_frame, 20, "startup_excel_window_unavailable")
+    except ProbeError as error:
+        # Distinguish a visible startup dialog without reading its contents or responding to it.
+        if str(error) == "startup_excel_window_unavailable":
+            try:
+                dialog_visible = bool(owner.top_windows("#32770"))
+            except Exception:
+                raise error from None
+            if dialog_visible:
+                raise ProbeError("startup_timeout_with_owned_dialog") from error
+        raise
     owner.assert_window(client)
     app = owner.windows.native_window(client).Application
     owner.assert_active(app, frame, path, "Origin")
@@ -804,6 +877,12 @@ def worker(directory, desktop, scenario):
     phase = "initialize"
     api.com.CoInitialize()
     try:
+        if scenario == "navigation":
+            # Keep Excel's physical pixels and addressed messages in the same units on this disposable thread.
+            set_context = api.user.SetThreadDpiAwarenessContext
+            set_context.argtypes = [ctypes.c_void_p]
+            set_context.restype = ctypes.c_void_p
+            require(set_context(-4), "per_monitor_dpi_unconfirmed")  # PER_MONITOR_AWARE_V2
         require(api.own_thread_desktop() == desktop and api.input_desktop_name() != desktop,
                 "worker_not_on_private_desktop")
         write_json(directory / "worker-desktop.json", {"desktop": desktop, "isolated": True})
@@ -927,13 +1006,8 @@ def controller(excel, directory, scenario):
         report["primaryFailure"] = failure_record(phase, error)
     finally:
         if excel_process is not None:
-            def confirm_excel_exit():
-                require(api.event.WaitForSingleObject(excel_process, 10_000) == api.event.WAIT_OBJECT_0,
-                        "excel_exit_unconfirmed")
-                report["excelExitCode"] = api.process.GetExitCodeProcess(excel_process)
-                require(report["excelExitCode"] == 0, "excel_exit_nonzero")
-
-            attempt_cleanup(report["cleanupFailures"], "confirm_excel_exit", confirm_excel_exit)
+            attempt_cleanup(report["cleanupFailures"], "confirm_excel_exit",
+                            lambda: confirm_excel_exit(api, excel_process, report))
             attempt_cleanup(report["cleanupFailures"], "close_excel_process_handle", excel_process.Close)
         if worker_process is not None:
             attempt_cleanup(report["cleanupFailures"], "close_worker_process_handle", worker_process.Close)

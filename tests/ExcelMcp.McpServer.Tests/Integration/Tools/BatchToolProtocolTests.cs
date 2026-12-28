@@ -263,6 +263,27 @@ public sealed class BatchToolProtocolTests(RecordingProgramTransportFixture fixt
         Assert.Equal(1, output.RootElement.GetProperty("executedCount").GetInt32());
     }
 
+    [Fact]
+    public async Task UnconfirmedPatchStopsBeforeSaveByDefault()
+    {
+        var arguments = Arguments("""[{"command":"range.patch-cells","args":{"sheetName":"Sheet1","patchOptions":{"edits":[{"address":"C2","expected":{"value":2},"replacement":{"formula":"=SUM("}}]}}},{"command":"session.save"}]""");
+        arguments.Remove("stop_on_error");
+        var call = await fixture.CallSequenceAsync("batch", arguments,
+            new ServiceResponse
+            {
+                Success = false,
+                ErrorCategory = "ComInterop",
+                ErrorMessage = "Formula assignment failed.",
+                PartialState = """{"outcome":"unknown","unconfirmedAddress":"C2"}"""
+            },
+            RecordingToolTest.Success("""{"saved":true}"""));
+
+        Assert.Equal("range.patch-cells", Assert.Single(call.Requests).Command);
+        using var output = Parse(call.Result);
+        Assert.True(call.Result.IsError);
+        Assert.True(output.RootElement.GetProperty("stoppedEarly").GetBoolean());
+    }
+
     [Theory]
     [InlineData("Timeout", null)]
     [InlineData("Cancelled", null)]
@@ -539,6 +560,25 @@ public sealed class BatchToolProtocolTests(RecordingProgramTransportFixture fixt
         expected["command"] = "session.save";
         Assert.True(JsonElement.DeepEquals(JsonSerializer.SerializeToElement(expected), item));
         Assert.Equal(!success, batch.Result.IsError == true);
+    }
+
+    [Fact]
+    public async Task OperationResult_ForwardsOriginalControllerAndPreservesUnknown()
+    {
+        var id = Guid.NewGuid();
+        var prior = Guid.NewGuid();
+        var call = await fixture.CallSequenceAsync("file_read", new()
+        {
+            ["action"] = "operation-result",
+            ["workbook_session_id"] = "recording-session",
+            ["operation_id"] = id.ToString(),
+            ["original_controller_id"] = prior.ToString()
+        }, RecordingToolTest.Success("""{"state":"unknown","historicalEvidence":{"status":"disabled"}}"""));
+        RecordingToolTest.AssertRequest(Assert.Single(call.Requests), "session.operation-result", "recording-session",
+            JsonSerializer.Serialize(new { operationId = id, originalControllerId = prior }));
+        using var result = Parse(call.Result);
+        Assert.Equal("unknown", result.RootElement.GetProperty("state").GetString());
+        Assert.Equal("disabled", result.RootElement.GetProperty("historicalEvidence").GetProperty("status").GetString());
     }
 
     [Theory]

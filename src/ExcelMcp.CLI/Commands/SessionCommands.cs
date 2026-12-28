@@ -314,6 +314,8 @@ internal sealed class SessionOperationResultCommand : AsyncCommand<SessionOperat
         try
         {
             id = OperationReceipts.ParseId(settings.OperationId);
+            if (settings.OriginalControllerId is { } original)
+                OperationReceipts.ParseControllerId(original);
         }
         catch (ArgumentException ex)
         {
@@ -326,7 +328,9 @@ internal sealed class SessionOperationResultCommand : AsyncCommand<SessionOperat
         {
             Command = OperationReceipts.LookupCommand,
             SessionId = settings.SessionId,
-            Args = JsonSerializer.Serialize(new { operationId = id }, ServiceProtocol.JsonOptions)
+            Args = settings.OriginalControllerId is null
+                ? JsonSerializer.Serialize(new { operationId = id }, ServiceProtocol.JsonOptions)
+                : JsonSerializer.Serialize(new { operationId = id, originalControllerId = settings.OriginalControllerId }, ServiceProtocol.JsonOptions)
         };
         var response = await CliTelemetry.TrackCommandAsync(request, () => connection.SendControlRequestAsync(
             pipeName, request, cancellationToken, DaemonConnectionPolicy.ControlTimeout));
@@ -360,6 +364,10 @@ internal sealed class SessionOperationResultCommand : AsyncCommand<SessionOperat
         [CommandOption("-s|--session <SESSION>")]
         [Description("Workbook session of the tracked batch command.")]
         public string? SessionId { get; init; }
+
+        [CommandOption("--original-controller-id <UUID>")]
+        [Description("Original controller UUID from session list. A different running controller can return opt-in historical evidence only. Never authorizes replay.")]
+        public string? OriginalControllerId { get; init; }
 
         [CommandOption("--operation-id <UUID>")]
         [Description("Caller-generated UUID supplied as operationId in the original batch entry.")]

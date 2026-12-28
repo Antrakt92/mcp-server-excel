@@ -2,16 +2,150 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 from xml.etree import ElementTree
 from zipfile import ZipFile
 
 from isolated_excel_ui import (
-    ExcelOwner, ProbeError, bounded_points, check_synthetic_compile_dialog, color_state,
-    failure_record, write_startup_book,
+    ExcelOwner, ProbeError, bounded_points, check_synthetic_compile_dialog, color_state, confirm_excel_exit,
+    OPEN_SHAPE, SOURCE_SHEET, click_menu_shape, connect_startup, failure_record, write_startup_book,
 )
 
 
 class IsolatedExcelUiTests(unittest.TestCase):
+    def test_late_exit_requires_the_same_handle_and_a_confirmed_zero_code(self):
+        for worker, observations, code, error in (
+                (0, [0], 0, None), (0, [258, 0], 0, None),
+                (0, [258, 0], 1, "excel_exit_nonzero"),
+                (0, [258, 258], None, "excel_exit_unconfirmed"),
+                (1, [258], None, "excel_exit_unconfirmed"),
+                (0, [-1], None, "excel_exit_unconfirmed")):
+            with self.subTest(worker=worker, observations=observations, code=code):
+                report = {"workerExitCode": worker, "excelExitCode": None}
+                handle, observed, waits = object(), iter(observations), []
+
+                def wait(target, duration):
+                    self.assertIs(handle, target)
+                    waits.append(duration)
+                    return next(observed)
+
+                def exit_code(target):
+                    self.assertIs(handle, target)
+                    self.assertIsNotNone(code)
+                    return code
+
+                api = SimpleNamespace(event=SimpleNamespace(WAIT_TIMEOUT=258, WAIT_OBJECT_0=0,
+                                                           WaitForSingleObject=wait),
+                                      process=SimpleNamespace(GetExitCodeProcess=exit_code))
+                if error:
+                    with self.assertRaisesRegex(ProbeError, "^" + error + "$"):
+                        confirm_excel_exit(api, handle, report)
+                else:
+                    confirm_excel_exit(api, handle, report)
+                self.assertEqual(waits, [10000, 60000][:len(observations)])
+                self.assertEqual(report.get("excelExitDelayed", False), observations[0] == 258)
+                self.assertEqual(report["excelExitCode"], code)
+
+    def test_startup_timeout_distinguishes_owned_dialog_without_interacting(self):
+        for windows, expected in (([42], "startup_timeout_with_owned_dialog"),
+                                  ([], "startup_excel_window_unavailable"),
+                                  (None, "startup_excel_window_unavailable")):
+            def observe(kind):
+                self.assertEqual(kind, "#32770")
+                if windows is None:
+                    raise ProbeError("excel_process_identity_changed")
+                return windows
+
+            with self.subTest(windows=windows), patch("isolated_excel_ui.bounded_wait",
+                                                      side_effect=ProbeError("startup_excel_window_unavailable")):
+                with self.assertRaisesRegex(ProbeError, "^" + expected + "$"):
+                    connect_startup(SimpleNamespace(top_windows=observe), Path("startup.xlsx"))
+
+    def menu_target(self):
+        clicks = []
+        book = Path("fixture.xlsm")
+        shape = SimpleNamespace(ID=42, Name=OPEN_SHAPE, Left=110, Top=80, Width=72, Height=24,
+                                Parent=SimpleNamespace(Name=SOURCE_SHEET, Parent=SimpleNamespace(FullName=str(book))))
+        app = SimpleNamespace(ActiveSheet=SimpleNamespace(Shapes=SimpleNamespace(Item=lambda _: shape)))
+
+        def wrong_pane(_):
+            raise AssertionError("Only pane 2 contains the synthetic shape")
+
+        panes = [SimpleNamespace(VisibleRange=SimpleNamespace(Left=x, Top=y, Width=w, Height=h),
+                                 PointsToScreenPixelsX=wrong_pane, PointsToScreenPixelsY=wrong_pane)
+                 for x, y, w, h in ((0, 0, 50, 110), (50, 0, 200, 110),
+                                    (0, 110, 50, 100), (50, 110, 200, 100))]
+        panes[1].PointsToScreenPixelsX = lambda x: 2 * x + 10
+        panes[1].PointsToScreenPixelsY = lambda y: 2 * y + 20
+        window = SimpleNamespace(Hwnd=10, Zoom=125, FreezePanes=True, RangeFromPoint=lambda x, y: shape,
+                                 Panes=SimpleNamespace(Count=4, Item=lambda index: panes[index-1]))
+        gui = SimpleNamespace(ScreenToClient=lambda hwnd, pt: (pt[0]-10, pt[1]-20),
+                              GetClientRect=lambda hwnd: (0, 0, 400, 300))
+        owner = SimpleNamespace(windows=SimpleNamespace(gui=gui), client=lambda frame: 11,
+                                assert_active=lambda *_: None, check_hit=lambda hwnd, pt: (hwnd, pt),
+                                click=lambda hwnd, pt: clicks.append((hwnd, pt)))
+        return owner, app, window, book, clicks
+
+    def test_pane_hit_checks_shape_before_single_client_click(self):
+        owner, app, window, book, clicks = self.menu_target()
+        observed = []
+        window.RangeFromPoint = lambda x, y: observed.append((x, y)) or app.ActiveSheet.Shapes.Item(OPEN_SHAPE)
+        hit = click_menu_shape(owner, app, window, book)
+        self.assertEqual(hit, {"pane": 2, "zoom": 125, "frozen": True, "shapeId": 42})
+        self.assertEqual(len(set(observed)), 5)
+        self.assertEqual(observed[-1], (302, 204))
+        self.assertEqual(clicks, [(11, (292, 184))])
+
+    def test_legacy_rectangle_requires_one_matching_shape(self):
+        for count, shape_id in ((1, 42), (1, 43), (2, 42)):
+            with self.subTest(count=count, shape_id=shape_id):
+                owner, app, window, book, clicks = self.menu_target()
+                shape = app.ActiveSheet.Shapes.Item(OPEN_SHAPE)
+                wrapped = SimpleNamespace(ID=shape_id, Name=shape.Name, Parent=shape.Parent)
+                legacy = SimpleNamespace(Name=shape.Name,
+                                         ShapeRange=SimpleNamespace(Count=count, Item=lambda index: wrapped))
+                window.RangeFromPoint = lambda x, y: legacy
+                if count == 1 and shape_id == 42:
+                    click_menu_shape(owner, app, window, book)
+                    self.assertEqual(clicks, [(11, (292, 184))])
+                else:
+                    with self.assertRaises(ProbeError):
+                        click_menu_shape(owner, app, window, book)
+                    self.assertEqual(clicks, [])
+
+    def test_ambiguous_clipped_and_obscured_targets_never_click(self):
+        for case in ("ambiguous", "clipped", "range", "obscured", "missing_center", "wrong_book",
+                     "wrong_sheet", "child", "shifted_point", "changed_client", "client"):
+            with self.subTest(case=case):
+                owner, app, window, book, clicks = self.menu_target()
+                shape = app.ActiveSheet.Shapes.Item(OPEN_SHAPE)
+                if case == "ambiguous":
+                    window.Panes.Item(1).VisibleRange = window.Panes.Item(2).VisibleRange
+                elif case == "clipped":
+                    window.Panes.Item(2).VisibleRange.Width = 110
+                elif case == "range":
+                    window.RangeFromPoint = lambda x, y: SimpleNamespace(Address="C4")
+                elif case == "obscured":
+                    window.RangeFromPoint = lambda x, y: shape if x == 302 else SimpleNamespace(ID=43)
+                elif case == "missing_center":
+                    window.RangeFromPoint = lambda x, y: None if (x, y) == (302, 204) else shape
+                elif case == "wrong_book":
+                    shape.Parent.Parent.FullName = "another.xlsm"
+                elif case == "wrong_sheet":
+                    shape.Parent.Name = "Another"
+                elif case == "child":
+                    owner.check_hit = lambda hwnd, pt: (12, pt)
+                elif case == "shifted_point":
+                    owner.check_hit = lambda hwnd, pt: (hwnd, (pt[0] - 1, pt[1] - 1))
+                elif case == "changed_client":
+                    handles = iter((11, 12))
+                    owner.client = lambda frame: next(handles)
+                else:
+                    owner.windows.gui.GetClientRect = lambda hwnd: (0, 0, 310, 300)
+                with self.assertRaises(ProbeError):
+                    click_menu_shape(owner, app, window, book)
+                self.assertEqual(clicks, [])
+
     def test_startup_fixture_has_one_synthetic_sheet_and_no_macro_or_links(self):
         with TemporaryDirectory() as temp:
             source = Path(temp) / "startup.xlsx"

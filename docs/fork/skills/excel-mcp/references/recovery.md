@@ -2,9 +2,11 @@
 
 **Example request** — The connection dropped after I added a row. Did it run twice?
 
+Compare `controllerBuild` from list when available. Matching build versions cannot establish session continuity. On versions advertising `original_controller_id`, supply the original controller UUID on a receipt lookup. If the controller changed, the top-level result stays unknown. Optional local diagnostic history cannot establish what is now in the workbook. Older builds may lack patch tracking. Check support before sending a write.
+
 ## Before a non-repeatable operation
 
-For `table.append`, `session.save` or `vba.invoke` send one batch entry with a fresh UUID alongside `command`. Retain the controller, workbook session, command, UUID and an independent precondition privately. This is a template for an authorized save only.
+For `range.patch-cells`, `table.append`, `session.save` or `vba.invoke` send one batch entry with a fresh UUID alongside `command`. Retain the controller, workbook session, command, UUID and an independent precondition privately. This is a template for an authorized save only.
 
 ```json
 {"name":"batch","arguments":{"action":"run","workbook_session_id":"<session>","stop_on_error":true,"commands":[{"command":"session.save","operationId":"<fresh UUID>","args":{}}]}}

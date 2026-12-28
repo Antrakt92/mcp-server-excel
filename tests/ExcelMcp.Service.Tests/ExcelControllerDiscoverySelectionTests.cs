@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Reflection;
 using System.Text.Json;
 using Sbroenne.ExcelMcp.ComInterop.Session;
 using Sbroenne.ExcelMcp.Service.Rpc;
@@ -10,6 +11,42 @@ namespace Sbroenne.ExcelMcp.Service.Tests;
 
 public sealed partial class ExcelControllerTests
 {
+    private static void AssertControllerBuild(JsonElement inventory)
+    {
+        // The in-process test controller must identify Service, never the test runner.
+        var assembly = typeof(ExcelController).Assembly;
+        var parts = assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion.Split('+');
+        var build = inventory.GetProperty("controllerBuild");
+        Assert.Equal("service", build.GetProperty("host").GetString());
+        Assert.Equal(parts[0], build.GetProperty("version").GetString());
+        var expectedCommit = parts.Length == 2 && parts[1].Length == 40 && parts[1].All(char.IsAsciiHexDigit)
+            ? parts[1] : null;
+        Assert.Equal(expectedCommit, build.GetProperty("sourceCommit").GetString());
+        Assert.Equal(["host", "sourceCommit", "version"],
+            build.EnumerateObject().Select(property => property.Name).Order(StringComparer.Ordinal).ToArray());
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("5.1.0")]
+    [InlineData("5.1.0+1234567")]
+    [InlineData("5.1.0+local+0123456789abcdef0123456789abcdef01234567")]
+    [InlineData("5.1.0+0123456789abcdef0123456789abcdef0123456g")]
+    public void Controller_BuildOmitsUnknownMetadata(string? informational)
+    {
+        Assert.Null(ControllerBuild.ReadCommit(informational));
+        using var json = JsonDocument.Parse(JsonSerializer.Serialize(
+            new ControllerBuild("service", "5.1.0", null), ServiceProtocol.JsonOptions));
+        Assert.Equal(JsonValueKind.Null, json.RootElement.GetProperty("sourceCommit").ValueKind);
+    }
+
+    [Fact]
+    public void Controller_BuildPreservesFullRevision()
+    {
+        const string revision = "0123456789abcdef0123456789abcdef01234567";
+        Assert.Equal(revision, ControllerBuild.ReadCommit("5.1.0+" + revision));
+    }
+
     [Fact(Timeout = 15000)]
     public Task Controller_InventoryIdentifiesOneControllerAcrossListAndIncompleteDiscovery() =>
         WithDiscoveryWorkerAsync(retained: true, async (controller, worker) =>
@@ -19,15 +56,18 @@ public sealed partial class ExcelControllerTests
                 var response = await source.ProcessAsync(new ServiceRequest { Command = "session.list" });
                 Assert.True(response.Success, response.ErrorMessage);
                 using var result = JsonDocument.Parse(response.Result!);
+                AssertControllerBuild(result.RootElement);
                 return result.RootElement.GetProperty("controllerId").GetGuid();
             }
 
             var id = await ReadIdAsync(controller);
             Assert.NotEqual(Guid.Empty, id);
             var discovery = await ReadDiscoveryAsync(controller);
+            AssertControllerBuild(discovery);
             Assert.Equal(id, discovery.GetProperty("controllerId").GetGuid());
             worker.Complete = false;
             var partial = await ReadDiscoveryAsync(controller);
+            AssertControllerBuild(partial);
             Assert.False(partial.GetProperty("complete").GetBoolean());
             Assert.Equal(id, partial.GetProperty("controllerId").GetGuid());
             Assert.Equal(id, await ReadIdAsync(controller));

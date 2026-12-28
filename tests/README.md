@@ -1089,6 +1089,7 @@ VBA tests use the `VBA` or `VBATrust` feature trait:
 ```
 tests/ExcelMcp.Service.Tests/
   - PersistentServiceVbaCommandsTests.cs
+  - PersistentServiceVbaReopenTests.cs
   - PersistentServiceVbaFailureTests.cs
   - PersistentServiceVbaFixture.cs
 

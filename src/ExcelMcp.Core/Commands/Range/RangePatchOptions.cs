@@ -25,6 +25,21 @@ public sealed record RangeCellState
     public string? Formula { get; init; }
 }
 
+/// <summary>Read-only preflight of a proposed patch. No address is reserved.</summary>
+public sealed class RangePatchPreviewResult : ResultBase
+{
+    /// <summary>Sheet on which all targets were checked.</summary>
+    public required string SheetName { get; init; }
+    /// <summary>Number of expectations tested, including unchanged cells.</summary>
+    public required int CheckedCount { get; init; }
+    /// <summary>Cells whose expected contents differed.</summary>
+    public required List<string> ConflictAddresses { get; init; }
+    /// <summary>Proposed setter calls in order, empty for conflicts and unchanged edits.</summary>
+    public required List<string> WouldWriteAddresses { get; init; }
+    /// <summary>True when all expectations matched during this observation.</summary>
+    public bool CanApply => ConflictAddresses.Count == 0;
+}
+
 /// <summary>The observed result of a conditional patch.</summary>
 public sealed class RangePatchResult : ResultBase
 {

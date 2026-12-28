@@ -15,6 +15,26 @@ namespace Sbroenne.ExcelMcp.CLI.Tests.Integration;
 public sealed class VbaInspectionContractCliTests
 {
     [Fact]
+    public async Task Search_MapsQualifiedReferenceOption()
+    {
+        ServiceRequest? captured = null;
+        var result = await InProcessCliHelper.RunAsync(
+            ["vba", "search", "--session", "session-1", "--search-text", "Jobs.Run", "--qualified-references-only"],
+            request =>
+            {
+                captured = request;
+                return new ServiceResponse { Success = true, Result = """{"success":true,"matches":[]}""" };
+            });
+
+        Assert.True(result.ExitCode == 0, result.Stdout + result.Stderr);
+        Assert.NotNull(captured);
+        Assert.Equal("vba.search", captured.Command);
+        using var args = JsonDocument.Parse(captured.Args!);
+        Assert.True(args.RootElement.GetProperty("qualifiedReferencesOnly").GetBoolean());
+        Assert.Equal("Jobs.Run", args.RootElement.GetProperty("searchText").GetString());
+    }
+
+    [Fact]
     public async Task Search_MapsOptionsAndPreservesLimitedMatchResults()
     {
         ServiceRequest? captured = null;

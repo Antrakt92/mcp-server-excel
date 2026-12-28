@@ -426,6 +426,7 @@
         "get-values": "light",
         "set-formulas": "medium",
         "patch-cells": "medium",
+        "preview-patch": "light",
         "set-number-format": "medium",
         "set-number-formats": "medium",
         "set-values": "medium",
@@ -585,6 +586,7 @@
     "vba": {
       "feature": "vba",
       "actions": {
+        "compile": "medium",
         "delete": "medium",
         "import": "medium",
         "invoke": "heavy",

@@ -21,6 +21,17 @@ module version ID (MVID). Preserve build identity checks; do not copy individual
 DLLs or weaken validation to hide a mismatch. Do not overlap builds or native
 test runs against the same output tree.
 
+## Preview a conditional edit
+
+On a build advertising `range_read` action `preview-patch` (CLI `range preview-patch`),
+supply the same sheet and patch options as `patch-cells`. Check `success` and then
+`canApply`. One conflict blocks the entire proposal. An empty `wouldWriteAddresses`
+with no conflicts means all requests are no-ops. The preview does not test native
+setters, reserve cells or alter workbook data. Never send a patch as a fallback
+for an unavailable preview. A separately authorized `range.patch-cells` rechecks
+all expectations before writing. Inspect confirmed, conflicting and unconfirmed
+addresses after an error. Reconcile actual cell contents before further writes.
+
 ## Persistent inspection
 
 For an extended inspection, open with MCP `file` action `open` and

@@ -8,6 +8,9 @@ Run `Get-FileHash <downloaded-file> -Algorithm SHA256` for the ZIP, manifest and
 
 Extract into a new version-specific directory. Do not overwrite a running executable. Keep the previous verified package until the new version has passed the checks relevant to your work.
 
+For a paired CLI and MCP installation, run the [read-only installation check](DOCTOR.md)
+against the staged directory before switching clients.
+
 ## Switch versions
 
 1. Inspect active work and the intended Excel windows. Decide whether to save changes explicitly; shutdown is not permission to save or discard them.
@@ -102,6 +105,44 @@ request. A fresh MCP connection or the CLI cannot recover a receipt from a
 different controller. If the original receipt is unavailable, inspect the
 book's current state and any pending work before retrying a write, save,
 or macro. Follow the recovery checks below while the operation is uncertain.
+
+### Identify a running host
+
+Use MCP `file_read` action `list` or `excelcli -q session list`. A running controller
+reports `controllerBuild.host`, `version` and `sourceCommit` (null when unavailable).
+A claim about the active connection needs that controller's own reply. The binary
+on disk, projected client help and another chat can differ. The same build can
+serve multiple controllers. Compare `controllerId` across calls. A stopped daemon
+has no running build, and a closed channel has no list result.
+
+### Optional operation history
+
+History is off by default. To retain limited local evidence, set
+`EXCELMCP_OPERATION_HISTORY=1` in the environment of the original and recovery
+hosts before they start. Do not restart a host with active work to enable it.
+This applies only to [explicitly tracked batch entries](#tracked-commands-after-a-lost-reply).
+The store under `%LOCALAPPDATA%/ExcelMcp/operation-history` contains a digest of
+the controller, session and operation identifiers, a dispatch UUID, command,
+state, UTC times and ambiguity flag. It excludes workbook paths, arguments,
+procedure names and results. A private directory is required. The store holds
+up to 256 records within 128 KiB. Records older than 24 hours from admission
+are ignored and pruned on a subsequent successful write. The live receipt
+can report `historyRecorded:false` when the latest diagnostic write failed.
+This does not change the workbook command's outcome.
+
+Include the **original** hyphenated controller UUID when looking up an operation.
+Use `original_controller_id` on `file_read` action `operation-result`,
+`--original-controller-id` on `excelcli session operation-result`, or
+`originalControllerId` in batch args. Keep the original session and operation
+IDs as well. A matching live controller returns its normal short-lived receipt.
+A different running controller returns `state:"unknown"` even if it has another
+receipt for the same operation ID. Inspect `historicalEvidence.status` separately.
+Always use a fresh operation UUID, even after the live receipt expires.
+A failed history write may leave an older observation. Only `found` provides
+an observation, which cannot establish uniqueness. `pending` may be stale. Missing, disabled,
+invalid, ambiguous or unavailable history cannot establish an outcome.
+A stopped CLI daemon cannot perform this lookup. Never use historical evidence
+to claim an existing session, confirm persisted data or repeat a command.
 
 ### Isolate a suspected idle disconnect
 
@@ -244,7 +285,7 @@ file on disk before retrying a save. This history is not a recovery handle and
 expires when the controller restarts.
 ### Tracked commands after a lost reply
 
-To retain phase evidence for `vba.invoke`, `session.save` or `table.append`,
+To retain phase evidence for `range.patch-cells`, `vba.invoke`, `session.save` or `table.append`,
 send the command as a single batch entry with an `operationId`. Look up the
 receipt by the original session ID and UUID on the same controller. The
 `operationEvidence` object reports the last confirmed boundary. A failed

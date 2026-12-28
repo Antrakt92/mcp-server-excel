@@ -61,8 +61,9 @@ Disabling it cannot restore lost digits.
 
 ---
 
-## Ranges (69 operations)
+## Ranges (70 operations)
 
+- **Preview conditional edits:** Check expected contents without writing, identify conflicts and list proposed changes.
 - **Conditional cell edits:** Compare the current values or formulas, update specific cells, and read back the result.
 - **Inspect large sheets:** Read UsedRange bounds without values, then page a fixed rectangle within cell/byte limits.
 - **Check displayed cells:** Read the stored value, formula, and text that Excel displays in a small range.

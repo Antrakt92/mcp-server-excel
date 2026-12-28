@@ -3,12 +3,14 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Sbroenne.ExcelMcp.ComInterop.Session;
+using Sbroenne.ExcelMcp.Core.Models;
 using Sbroenne.ExcelMcp.Service.Workers;
 
 namespace Sbroenne.ExcelMcp.Service;
 
 /// <summary>Short-lived, process-local evidence for explicitly tracked workbook changes.</summary>
-internal sealed class OperationReceipts(TimeProvider? timeProvider = null, int capacity = 128)
+internal sealed class OperationReceipts(TimeProvider? timeProvider = null, int capacity = 128,
+    Guid controllerId = default, OperationHistory? history = null)
 {
     internal const string LookupCommand = "session.operation-result";
     private static readonly TimeSpan Retention = TimeSpan.FromMinutes(15);
@@ -18,7 +20,7 @@ internal sealed class OperationReceipts(TimeProvider? timeProvider = null, int c
     private readonly TimeProvider _timeProvider = timeProvider ?? TimeProvider.System;
     private readonly Dictionary<Guid, Operation> _entries = [];
 
-    internal static bool Supports(string command) => command is "table.append" or "session.save" or "vba.invoke";
+    internal static bool Supports(string command) => command is "range.patch-cells" or "table.append" or "session.save" or "vba.invoke";
 
     internal static bool IsValidSessionId(string? sessionId) =>
         sessionId is { Length: <= 128 } && !string.IsNullOrWhiteSpace(sessionId);
@@ -26,7 +28,7 @@ internal sealed class OperationReceipts(TimeProvider? timeProvider = null, int c
     internal static Guid ValidateTracking(string command, string id)
     {
         if (!Supports(command))
-            throw new ArgumentException("operationId is supported for table.append, session.save, and vba.invoke.");
+            throw new ArgumentException("operationId is supported for range.patch-cells, table.append, session.save, and vba.invoke.");
         return ParseId(id);
     }
 
@@ -34,6 +36,11 @@ internal sealed class OperationReceipts(TimeProvider? timeProvider = null, int c
         (Guid.TryParseExact(id, "D", out var parsed) || Guid.TryParseExact(id, "N", out parsed)) && parsed != Guid.Empty
             ? parsed
             : throw new ArgumentException("operationId must be a nonzero UUID.");
+
+    internal static Guid ParseControllerId(string? value) =>
+        Guid.TryParseExact(value, "D", out var id) && id != Guid.Empty
+            ? id
+            : throw new ArgumentException("originalControllerId must be a nonzero hyphenated UUID.");
 
     internal enum Admission { Accepted, Duplicate, Full }
 
@@ -54,9 +61,11 @@ internal sealed class OperationReceipts(TimeProvider? timeProvider = null, int c
                 return Admission.Full;
             }
             operation = new(command, sessionId, now);
+            operation.Id = id;
             _entries.Add(id, operation);
-            return Admission.Accepted;
         }
+        RecordHistory(operation);
+        return Admission.Accepted;
     }
 
     internal void BindWorker(Operation operation, WorkerRegistration registration, ExcelNativeProcessObservation? observedExit)
@@ -291,9 +300,25 @@ internal sealed class OperationReceipts(TimeProvider? timeProvider = null, int c
         var resultText = result.ToToolJson();
         var state = forceUnknown || unknown || result.CompletionUnconfirmed ? "unknown"
             : result.Success ? ProvesCompletion(operation.Command, original) ? "completed" : "unknown"
-            : (result.PartialState as JsonObject)?["outcome"]?.GetValue<string>() == "partially-applied"
-                ? "partially-applied" : "failed";
+            : FailureState(operation.Command, result);
         Publish(operation, state, Encoding.UTF8.GetByteCount(resultText) <= MaximumResultBytes ? resultText : null);
+    }
+
+    private static string FailureState(string command, ResultJson result)
+    {
+        if (command == "range.patch-cells")
+        {
+            // A late conflict travels in the command result, a native exception in partialState.
+            var progress = result.PartialState as JsonObject;
+            var data = result.Data as JsonObject;
+            if (progress?["unconfirmedAddress"] is not null || data?["unconfirmedAddress"] is not null)
+                return "unknown";
+            if (progress?["writeReturnedAddresses"] is JsonArray { Count: > 0 } ||
+                data?["writeReturnedAddresses"] is JsonArray { Count: > 0 })
+                return "partially-applied";
+        }
+        return (result.PartialState as JsonObject)?["outcome"]?.GetValue<string>() == "partially-applied"
+            ? "partially-applied" : "failed";
     }
 
     private static bool ProvesCompletion(string command, ServiceResponse response)
@@ -315,11 +340,26 @@ internal sealed class OperationReceipts(TimeProvider? timeProvider = null, int c
         {
             if (operation.FinishedAt is not null)
                 return;
+            operation.HistoryRecorded = null;
             operation.State = state;
             operation.Result = result;
             if (state != "pending")
                 operation.FinishedAt = _timeProvider.GetUtcNow();
         }
+        if (state != "pending")
+            RecordHistory(operation);
+    }
+
+    private void RecordHistory(Operation operation)
+    {
+        if (history is null)
+            return;
+        // Never hold the live receipt lock across file I/O. Only the admission
+        // and terminal publishers reach here, in that order.
+        var written = history.TryRecord(controllerId, operation.SessionId, operation.Id, operation.DispatchId,
+            operation.Command, operation.State, operation.StartedAt, operation.FinishedAt);
+        lock (_gate)
+            operation.HistoryRecorded = written;
     }
 
     internal ServiceResponse Lookup(string? args, string? sessionId)
@@ -332,6 +372,19 @@ internal sealed class OperationReceipts(TimeProvider? timeProvider = null, int c
         var id = ParseId(operationId);
         if (!IsValidSessionId(sessionId))
             throw new ArgumentException("A valid sessionId is required for operation-result.");
+
+        if (document.RootElement.TryGetProperty("originalControllerId", out var original))
+        {
+            var prior = ParseControllerId(original.ValueKind == JsonValueKind.String ? original.GetString() : null);
+            if (prior != controllerId)
+                return Format(new
+                {
+                    operationId = id,
+                    state = "unknown",
+                    historicalEvidence = history?.Read(prior, sessionId!, id) ?? new OperationHistory.Observation("disabled"),
+                    message = "Different controller. History cannot authorize a retry. Verify the workbook first."
+                });
+        }
 
         lock (_gate)
         {
@@ -351,6 +404,7 @@ internal sealed class OperationReceipts(TimeProvider? timeProvider = null, int c
                 operation.StartedAt,
                 operation.FinishedAt,
                 operation.RecordingError,
+                operation.HistoryRecorded,
                 operationEvidence = FormatEvidence(operation),
                 result = operation.Result is null ? null : JsonNode.Parse(operation.Result)
             });
@@ -373,6 +427,8 @@ internal sealed class OperationReceipts(TimeProvider? timeProvider = null, int c
     internal sealed class Operation(string command, string sessionId, DateTimeOffset startedAt)
     {
         // A public UUID may be reused after retention expires. A worker snapshot still needs this dispatch's identity.
+        internal Guid Id { get; set; }
+        internal bool? HistoryRecorded { get; set; }
         internal Guid DispatchId { get; } = Guid.NewGuid();
         internal string Command { get; } = command;
         internal string SessionId { get; } = sessionId;
