@@ -1447,6 +1447,84 @@ public partial class ExcelBatchTests : IAsyncLifetime, IDisposable
     }
 
     [Fact]
+    public void CreateSession_StartupAndCleanupFail_ReportsEachErrorOnce()
+    {
+        using var manager = new SessionManager();
+        var openError = new InvalidOperationException("Synthetic open rejection");
+        var cleanupError = new InvalidOperationException("Synthetic cleanup after quit");
+        ExcelBatch.BeforeWorkbookOpenHook = (_, _) =>
+        {
+            Assert.True(SpinWait.SpinUntil(() => manager.ActiveSessionIds.Any(), TimeSpan.FromSeconds(10)));
+            var batch = Assert.IsType<ExcelBatch>(manager.GetSessionForDiagnostics(Assert.Single(manager.ActiveSessionIds)));
+            batch.BeforeApplicationLeaseReleaseHookForTests = () => throw cleanupError;
+            throw openError;
+        };
+        try
+        {
+            var failure = Assert.Throws<SessionRetainedException>(() => manager.CreateSession(_testFileCopy!));
+            Assert.Contains(failure.SessionId, manager.ActiveSessionIds);
+            var exits = new List<ExcelNativeProcessObservation>();
+            Assert.Empty(manager.GetActiveSessionStatus(exits.Add));
+            Assert.Equal(ExcelNativeProcessState.Exited, Assert.Single(exits).State);
+            Assert.Empty(manager.ActiveSessionIds);
+            Assert.Collection(Assert.IsType<AggregateException>(failure.InnerException).InnerExceptions,
+                first => Assert.Same(openError, first),
+                next => Assert.Same(cleanupError, next));
+        }
+        finally
+        {
+            ExcelBatch.BeforeWorkbookOpenHook = null;
+        }
+    }
+
+    [Fact]
+    public void BeginBatch_SecondOpenAndCleanupFail_PreservesBothErrorsAndReleasesExitedOwner()
+    {
+        string second = Path.Join(Path.GetTempPath(), $"batch-second-{Guid.NewGuid():N}.xlsx");
+        _temporaryFiles.Add(second);
+        File.Copy(_testFileCopy!, second);
+        var openError = Assert.IsType<COMException>(Marshal.GetExceptionForHR(unchecked((int)0x800AC472)));
+        var cleanupError = new InvalidOperationException("Synthetic cleanup after quit");
+        using var configured = new ManualResetEventSlim();
+        ExcelBatch? created = null;
+        int opens = 0;
+        ExcelSession.TemporaryBatchCreatedForTests = batch =>
+        {
+            created = batch;
+            batch.BeforeApplicationLeaseReleaseHookForTests = () => throw cleanupError;
+            configured.Set();
+        };
+        ExcelBatch.BeforeWorkbookOpenHook = (_, token) =>
+        {
+            Assert.True(configured.Wait(TimeSpan.FromSeconds(10), token));
+            if (++opens == 2)
+                throw openError;
+        };
+        try
+        {
+            var failure = Record.Exception(() =>
+            {
+                using var batch = ExcelSession.BeginBatch(_testFileCopy!, second);
+            });
+            Assert.Equal(2, opens);
+            var identity = Assert.IsType<ExcelProcessIdentity>(created?.ProcessIdentity);
+            Assert.True(OwnedProcessGuard.TryConfirmExited(identity));
+            using var mutex = Mutex.TryOpenExisting(
+                $@"Local\ExcelMcp.Application.{identity.ProcessId}.{identity.StartedAtUtcFileTime}", out var existing)
+                ? existing : null;
+            Assert.Collection(Assert.IsType<AggregateException>(failure).InnerExceptions,
+                first => Assert.Same(openError, first),
+                next => Assert.Same(cleanupError, next));
+            Assert.Null(mutex);
+        }
+        finally
+        {
+            ExcelSession.TemporaryBatchCreatedForTests = null;
+            ExcelBatch.BeforeWorkbookOpenHook = null;
+        }
+    }
+
+    [Fact]
     [Trait("RunType", "OnDemand")]
     [Trait("RequiresExcel", "true")]
     public void BeginBatch_StartupFailureWithUnconfirmedLiveIdentity_RetainsOwnership()
