@@ -11,6 +11,7 @@ import sys
 import tempfile
 import zipfile
 
+import fork_release_notes as notes
 from fork_packaged_excel_smoke import require
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -117,12 +118,20 @@ def candidate(folder, build, hashes, scratch):
     return packages
 
 
-def previous(scratch, version):
+def previous_release(version):
     release = json.loads(command("gh", "api", f"repos/{REPO}/releases/latest"))
     tag = release["tag_name"]
     require(not release["draft"] and not release["prerelease"] and re.fullmatch(r"v\d+\.\d+\.\d+", tag)
             and tuple(map(int, tag[1:].split("."))) < tuple(map(int, version.split("."))),
             "Expected an older stable release on the fork.")
+    base = command("gh", "api", f"repos/{REPO}/commits/refs/tags/{tag}", "--jq", ".sha")
+    require(re.fullmatch("[0-9a-f]{40}", base) and command("git", "rev-parse", tag + "^{commit}") == base,
+            "Fetch the previous release tag and verify its commit before continuing.")
+    return release, base
+
+
+def previous(scratch, release):
+    tag = release["tag_name"]
     filename = f"ExcelMcp-Antrakt-MCP-{tag[1:]}-win-x64.zip"
     (asset,) = [item for item in release["assets"] if item["name"] == filename]
     command("gh", "release", "download", tag, "--repo", REPO, "--pattern", filename, "--dir", scratch)
@@ -219,19 +228,43 @@ def verify(packages, build, baseline, previous_tag, evidence):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--packages", required=True, type=Path)
-    parser.add_argument("--evidence", required=True, type=Path)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--prepare-review", type=Path, help="Create a private changelog checklist and exit")
+    mode.add_argument("--review", type=Path, help="Completed changelog checklist")
+    parser.add_argument("--evidence", type=Path)
     args = parser.parse_args()
+    if bool(args.review) != bool(args.evidence):
+        parser.error("--review and --evidence must be used together")
     folder = args.packages.resolve(strict=True)
-    evidence = args.evidence.resolve()
-    evidence.mkdir(parents=True, exist_ok=False)
+    for path in (args.prepare_review, args.review, args.evidence):
+        if path and (path.resolve().is_relative_to(folder) or path.resolve().is_relative_to(ROOT)):
+            parser.error("Keep review and evidence outside the checkout and package directory")
     build = read(folder / MANIFEST)
     version = check_source(build)
     hashes = inventory(folder, build)
+    release, base = previous_release(version)
+    review = notes.inventory(ROOT, base, build["sourceCommit"], release["tag_name"], version)
+    if args.prepare_review:
+        with args.prepare_review.open("x", encoding="utf-8") as stream:
+            json.dump(review, stream, indent=2, ensure_ascii=False)
+        print("Review created. Acceptance has not run.")
+        return
+    body, coverage = notes.render(review, args.review, URL)
+    evidence = args.evidence.resolve()
+    evidence.mkdir(parents=True, exist_ok=False)
+    public_notes = evidence / "release-notes.md"
+    public_notes.write_bytes(body)
     with tempfile.TemporaryDirectory(prefix="excelmcp-acceptance-") as work:
         packages = candidate(folder, build, hashes, Path(work))
-        previous_tag, baseline = previous(Path(work), version)
+        previous_tag, baseline = previous(Path(work), release)
         results = verify(packages, build, baseline, previous_tag, evidence)
     check_source(build)
+    latest, latest_base = previous_release(version)
+    require((latest["id"], latest["tag_name"], latest_base) == (release["id"], previous_tag, base),
+            "Previous release changed during acceptance.")
+    require(public_notes.read_bytes() == body and notes.render(review, args.review, URL) == (body, coverage),
+            "Release notes changed during acceptance.")
+    results["releaseGate"]["changelog"] = coverage
     require(inventory(folder, build) == hashes, "Release assets changed during acceptance.")
     proof = dict(schemaVersion=1, version=version, sourceCommit=build["sourceCommit"], sourceTree=build["sourceTree"],
                  sourceDirty=False, sdkVersion=build["sdkVersion"], runtimeIdentifier=build["runtimeIdentifier"],

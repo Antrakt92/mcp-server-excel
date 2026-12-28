@@ -1,6 +1,8 @@
 """Exercise the release boundary without a network, publisher or Excel installation."""
 
 import hashlib
+import json
+import subprocess
 import tempfile
 from pathlib import Path
 import unittest
@@ -99,7 +101,100 @@ class GateTests(unittest.TestCase):
     def test_does_not_accept_a_reused_tag_as_a_baseline(self):
         with patch.object(gate, "command", return_value='{"tag_name":"v1.0.0","draft":false,"prerelease":false}'):
             with self.assertRaisesRegex(SmokeError, "older stable"):
-                gate.previous(None, "1.0.0")
+                gate.previous_release("1.0.0")
+
+    def test_local_tag_must_match_github(self):
+        release = '{"tag_name":"v1.0.0","draft":false,"prerelease":false}'
+        with patch.object(gate, "command", side_effect=[release, "a" * 40, "b" * 40]):
+            with self.assertRaisesRegex(SmokeError, "previous release tag"):
+                gate.previous_release("1.1.0")
+
+    def test_review_covers_actual_history_fragments_and_dependency_changes(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+
+            def git(*args):
+                return subprocess.check_output(["git", "-c", "user.name=Fixture", "-c",
+                                                "user.email=fixture@example.invalid", *args],
+                                               cwd=root, text=True).strip()
+
+            git("init", "--quiet")
+            git("commit", "--allow-empty", "-m", "Base")
+            base = git("rev-parse", "HEAD")
+            (root / ".changeset").mkdir()
+            temporary = root / ".changeset/temporary.md"
+            temporary.write_text("A transient note.")
+            git("add", ".")
+            git("commit", "-m", "Temporary note")
+            first = git("rev-parse", "HEAD")
+            temporary.unlink()
+            (root / ".changeset/edit.md").write_text("Preview cell changes.")
+            (root / "global.json").write_text("{}")
+            git("add", ".")
+            git("commit", "-m", "Two changes")
+            head = git("rev-parse", "HEAD")
+            review = gate.notes.inventory(root, base, head, "v1.0.0", "1.1.0")
+            self.assertEqual({first, head, ".changeset/edit.md", ".changeset/temporary.md", "global.json"},
+                             {item["key"] for item in review["items"]})
+            self.assertTrue(any("A transient note." in item["description"] for item in review["items"]))
+            path = root / "review.json"
+            for item in review["items"]:
+                if item["key"] == "global.json":
+                    item["omit"] = "Build metadata only"
+                else:
+                    item["note"] = "Preview edits before writing."
+            path.write_text(json.dumps(review))
+            data, proof = gate.notes.render(review, path, gate.URL)
+            self.assertEqual(1, data.count(b"Preview edits before writing."))
+            self.assertNotIn(b"Build metadata", data)
+            self.assertEqual(hashlib.sha256(data).hexdigest(), proof["notesSHA256"])
+            self.assertEqual(1, proof["omittedItems"])
+            self.assertIn(b"v1.0.0...v1.1.0", data)
+            with self.assertRaisesRegex(ValueError, "descended"):
+                gate.notes.inventory(root, head, base, "v1.0.0", "1.1.0")
+            items = review["items"]
+            for invalid in [dict(review, items=items[:-1]), dict(review, items=items + items[:1]),
+                            dict(review, sourceCommit=base), dict(review, version="1.2.0"),
+                            dict(review, items=[dict(item, note="", omit="Internal") for item in items])]:
+                path.write_text(json.dumps(invalid))
+                with self.assertRaises(ValueError):
+                    gate.notes.render(review, path, gate.URL)
+
+    def test_incomplete_review_stops_before_excel(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            review_path = root / "review.json"
+            evidence = root / "evidence"
+            args = ["gate", "--packages", work + "/packages"]
+            (root / "packages").mkdir()
+            item = dict(key="commit", description="Edit", note="", omit="")
+            review = dict(version="1.1.0", previousTag="v1.0.0", previousCommit="base", items=[item])
+            build = dict(sourceCommit="head", sourceTree="tree", sdkVersion="sdk", runtimeIdentifier="win-x64")
+            with (patch.object(gate, "read", return_value=build),
+                  patch.object(gate, "check_source", return_value="1.1.0"),
+                  patch.object(gate, "inventory", return_value={gate.MANIFEST: "hash"}),
+                  patch.object(gate, "previous_release", return_value=({"tag_name": "v1.0.0", "id": 1}, "base")),
+                  patch.object(gate.notes, "inventory", return_value=review),
+                  patch.object(gate, "candidate") as candidate):
+                with patch("sys.argv", args + ["--prepare-review", str(review_path)]):
+                    gate.main()
+                for note, omit in [("", ""), ("TODO", ""), ("One", "Two"), ("One\nTwo", "")]:
+                    item.update(note=note, omit=omit)
+                    review_path.write_text(json.dumps(review))
+                    with patch("sys.argv", args + ["--review", str(review_path), "--evidence", str(evidence)]):
+                        with self.assertRaisesRegex(ValueError, "commit"):
+                            gate.main()
+                candidate.assert_not_called()
+                self.assertFalse(evidence.exists())
+                item.update(note="Report cancelled saves.", omit="")
+                review_path.write_text(json.dumps(review))
+                with (patch.object(gate, "previous", return_value=("v1.0.0", "baseline")),
+                      patch.object(gate, "verify", return_value=dict(releaseGate=dict(passed=True))),
+                      patch("sys.argv", args + ["--review", str(review_path), "--evidence", str(evidence)])):
+                    gate.main()
+                receipt = json.loads((root / "packages" / gate.RECEIPT).read_bytes())
+                self.assertEqual(gate.digest(evidence / "release-notes.md"),
+                                 receipt["releaseGate"]["changelog"]["notesSHA256"])
 
     def test_performance_requires_full_positive_timings_and_uses_absolute_slack(self):
         old = dict.fromkeys(gate.METRICS, 1.0)
