@@ -5,57 +5,62 @@ Dates are the original GitHub publication dates, in UTC. Changes are grouped by
 the first fork release that contains them. The [upstream changelog](../../CHANGELOG.md)
 retains the original project's version numbers and contributor credits.
 
-| Version | Published | Summary |
-| --- | --- | --- |
-| [5.23.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.23.0) | 2026-12-28 | Cell edit previews, VBA compilation requests and tracked patches |
-| [5.22.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.22.0) | 2026-12-27 | Typed Excel errors in filtered data, safer edits and recovery after canceled saves |
-| [5.21.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.21.0) | 2026-12-26 | Hidden rows, incomplete cell scans and VBA form metadata in saved files |
-| [5.20.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.20.0) | 2026-12-25 | Visible cell counts and accurate totals for overlapping ranges |
-| [5.19.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.19.0) | 2026-12-25 | Safer cell edits and recovery after a lost reply |
-| [5.18.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.18.0) | 2026-12-21 | Print audit summaries and literal-text CSV imports |
-| [5.17.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.17.0) | 2026-12-16 | Clearer VBA comparisons for saved workbooks |
-| [5.16.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.16.0) | 2026-12-16 | Interactive CLI batches for Excel |
-| [5.15.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.15.0) | 2026-12-15 | Saved cell changes and local hyperlinks |
-| [5.14.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.14.0) | 2026-12-12 | Print area checks and selective PDF export |
-| [5.13.3](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.13.3) | 2026-12-09 | Excel readiness and batch recovery |
-| [5.13.2](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.13.2) | 2026-12-08 | PivotTable field edits and worker reliability |
-| [5.13.1](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.13.1) | 2026-12-04 | Workbook comparison, chart types, and session reliability |
-| [5.13.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.13.0) | 2026-12-02 | Window diagnostics, VBA, and batch reliability |
-| [5.12.1](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.12.1) | 2026-12-02 | VBA edits, drawing names, and session shutdown |
-| [5.12.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.12.0) | 2026-12-02 | VBA component rename and clearer Excel diagnostics |
-| [5.11.2](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.11.2) | 2026-12-01 | VBA macro options, filtered range copy, and dependency updates |
-| [5.11.1](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.11.1) | 2026-11-28 | Safer workbook edits and clearer session errors |
-| [5.11.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.11.0) | 2026-11-26 | Excel process diagnostics, VBA package comparison, and safer workbook operations |
-| [5.10.2](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.10.2) | 2026-11-25 | Workbook save and close fixes |
-| [5.10.1](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.10.1) | 2026-11-24 | Excel exit diagnostics and safer workbook edits |
-| [5.10.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.10.0) | 2026-11-23 | Operation recovery and reliable workbook commands |
-| [5.9.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.9.0) | 2026-11-22 | Close history, worker readiness, and VBA readback diagnostics |
-| [5.8.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.8.0) | 2026-11-21 | VBA operation receipts, save and close diagnostics, and range search fixes |
-| [5.7.1](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.7.1) | 2026-11-21 | Safer workbook access changes and fixes for worksheet, formatting, VBA and CLI commands |
-| [5.7.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.7.0) | 2026-11-21 | MCP shutdown diagnostics, Excel recovery and safer workbook edits |
-| [5.6.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.6.0) | 2026-11-19 | Literal text writes, VBA label warnings and workbook timings |
-| [5.5.2](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.5.2) | 2026-11-19 | VeryHidden worksheet deletion and NuGet updates |
-| [5.5.1](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.5.1) | 2026-11-19 | VBA return values, timeout tests and workbook inspection guidance |
-| [5.5.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.5.0) | 2026-11-18 | Paged visibility, workbook safeguards and Excel session recovery |
-| [5.4.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.4.0) | 2026-11-17 | Windows MCP bundle, workbook edits, and batch validation |
-| [5.3.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.3.0) | 2026-11-17 | Saved sheet identities, relationship ownership and parent-style diagnostics |
-| [5.2.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.2.0) | 2026-11-16 | Workbook package checks and hidden defined names |
-| [5.1.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.1.0) | 2026-11-16 | Cell inspection and edits, write receipts, and workbook recovery |
-| [5.0.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.0.0) | 2026-11-12 | Workbook and file safety, faster DAX reads, and recoverable Excel sessions |
-| [4.1.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v4.1.0) | 2026-11-05 | Native exit history, clearer failure diagnostics and safer disconnected batches |
-| [4.0.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v4.0.0) | 2026-11-04 | Known-password VBA authentication, CLI stdin migration and worksheet screenshot fixes |
-| [3.6.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v3.6.0) | 2026-11-03 | Native VBA project password configuration and verified dialog cleanup |
-| [3.5.1](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v3.5.1) | 2026-11-03 | MCP SDK maintenance and locked video tooling updates |
-| [3.5.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v3.5.0) | 2026-11-03 | MCP batch, custom slicer styles and cancellable CLI startup waits |
-| [3.4.1](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v3.4.1) | 2026-11-02 | Correct numeric formula classification in spill inspection |
-| [3.4.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v3.4.0) | 2026-11-02 | Compact CLI discovery, upstream 2.6.8 and simpler agent packages |
-| [3.3.1](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v3.3.1) | 2026-11-01 | CLI typed JSON arguments and range/table sort settings |
-| [3.3.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v3.3.0) | 2026-11-01 | Chart title placement, axis line formatting and named-range overwrite protection |
-| [3.2.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v3.2.0) | 2026-10-31 | Worksheet scroll/selection controls and completed-session cancellation recovery |
-| [3.1.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v3.1.0) | 2026-10-30 | Chart text formatting, native PivotCache sharing, close timings and MCP response optimization |
-| [3.0.1](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v3.0.1) | 2026-10-29 | Named-range and chart fixes, idle-resource repair, dependency updates |
-| [3.0.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v3.0.0) | 2026-10-29 | Audit sessions, bounded reads, guarded VBA and CLI migration |
-| [2.5.4](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v2.5.4) | 2026-10-25 | First stable fork: process lifetime and portable packages |
+Select a version for the release notes and downloads. **Changes** compares
+the tagged source with the preceding release. The first comparison starts
+at the upstream 2.5.3 base. **Checks** links to the original verification evidence.
+Test results below describe the builds at release time.
+
+| Version | Published | Summary | Evidence |
+| --- | --- | --- | --- |
+| [5.23.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.23.0) | 2026-12-28 | Cell edit previews, VBA compilation requests and tracked patches | [Changes](https://github.com/Antrakt92/mcp-server-excel/compare/v5.22.0...v5.23.0) · [Checks](https://github.com/Antrakt92/mcp-server-excel/releases/download/v5.23.0/VERIFICATION-RESULTS.json) |
+| [5.22.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.22.0) | 2026-12-27 | Typed Excel errors in filtered data, safer edits and recovery after canceled saves | [Changes](https://github.com/Antrakt92/mcp-server-excel/compare/v5.21.0...v5.22.0) · [Checks](https://github.com/Antrakt92/mcp-server-excel/releases/download/v5.22.0/VERIFICATION-RESULTS.json) |
+| [5.21.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.21.0) | 2026-12-26 | Hidden rows, incomplete cell scans and VBA form metadata in saved files | [Changes](https://github.com/Antrakt92/mcp-server-excel/compare/v5.20.0...v5.21.0) · [Checks](https://github.com/Antrakt92/mcp-server-excel/releases/download/v5.21.0/VERIFICATION-RESULTS.json) |
+| [5.20.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.20.0) | 2026-12-25 | Visible cell counts and accurate totals for overlapping ranges | [Changes](https://github.com/Antrakt92/mcp-server-excel/compare/v5.19.0...v5.20.0) · [Checks](https://github.com/Antrakt92/mcp-server-excel/releases/download/v5.20.0/VERIFICATION-RESULTS.json) |
+| [5.19.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.19.0) | 2026-12-25 | Safer cell edits and recovery after a lost reply | [Changes](https://github.com/Antrakt92/mcp-server-excel/compare/v5.18.0...v5.19.0) · [Checks](https://github.com/Antrakt92/mcp-server-excel/releases/download/v5.19.0/VERIFICATION-RESULTS.json) |
+| [5.18.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.18.0) | 2026-12-21 | Print audit summaries and literal-text CSV imports | [Changes](https://github.com/Antrakt92/mcp-server-excel/compare/v5.17.0...v5.18.0) · [Checks](https://github.com/Antrakt92/mcp-server-excel/releases/download/v5.18.0/VERIFICATION-RESULTS.json) |
+| [5.17.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.17.0) | 2026-12-16 | Clearer VBA comparisons for saved workbooks | [Changes](https://github.com/Antrakt92/mcp-server-excel/compare/v5.16.0...v5.17.0) · [Checks](https://github.com/Antrakt92/mcp-server-excel/releases/download/v5.17.0/VERIFICATION-RESULTS.json) |
+| [5.16.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.16.0) | 2026-12-16 | Interactive CLI batches for Excel | [Changes](https://github.com/Antrakt92/mcp-server-excel/compare/v5.15.0...v5.16.0) · [Checks](https://github.com/Antrakt92/mcp-server-excel/releases/download/v5.16.0/VERIFICATION-RESULTS.json) |
+| [5.15.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.15.0) | 2026-12-15 | Saved cell changes and local hyperlinks | [Changes](https://github.com/Antrakt92/mcp-server-excel/compare/v5.14.0...v5.15.0) · [Checks](https://github.com/Antrakt92/mcp-server-excel/releases/download/v5.15.0/VERIFICATION-RESULTS.json) |
+| [5.14.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.14.0) | 2026-12-12 | Print area checks and selective PDF export | [Changes](https://github.com/Antrakt92/mcp-server-excel/compare/v5.13.3...v5.14.0) · [Checks](https://github.com/Antrakt92/mcp-server-excel/releases/download/v5.14.0/VERIFICATION-RESULTS.json) |
+| [5.13.3](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.13.3) | 2026-12-09 | Excel readiness and batch recovery | [Changes](https://github.com/Antrakt92/mcp-server-excel/compare/v5.13.2...v5.13.3) · [Checks](https://github.com/Antrakt92/mcp-server-excel/releases/download/v5.13.3/VERIFICATION-RESULTS.json) |
+| [5.13.2](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.13.2) | 2026-12-08 | PivotTable field edits and worker reliability | [Changes](https://github.com/Antrakt92/mcp-server-excel/compare/v5.13.1...v5.13.2) · [Checks](https://github.com/Antrakt92/mcp-server-excel/releases/download/v5.13.2/VERIFICATION-RESULTS.json) |
+| [5.13.1](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.13.1) | 2026-12-04 | Workbook comparison, chart types, and session reliability | [Changes](https://github.com/Antrakt92/mcp-server-excel/compare/v5.13.0...v5.13.1) · [Checks](https://github.com/Antrakt92/mcp-server-excel/releases/download/v5.13.1/VERIFICATION-RESULTS.json) |
+| [5.13.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.13.0) | 2026-12-02 | Window diagnostics, VBA, and batch reliability | [Changes](https://github.com/Antrakt92/mcp-server-excel/compare/v5.12.1...v5.13.0) · [Checks](https://github.com/Antrakt92/mcp-server-excel/releases/download/v5.13.0/VERIFICATION-RESULTS.json) |
+| [5.12.1](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.12.1) | 2026-12-02 | VBA edits, drawing names, and session shutdown | [Changes](https://github.com/Antrakt92/mcp-server-excel/compare/v5.12.0...v5.12.1) · [Checks](https://github.com/Antrakt92/mcp-server-excel/releases/download/v5.12.1/VERIFICATION-RESULTS.json) |
+| [5.12.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.12.0) | 2026-12-02 | VBA component rename and clearer Excel diagnostics | [Changes](https://github.com/Antrakt92/mcp-server-excel/compare/v5.11.2...v5.12.0) · [Checks](https://github.com/Antrakt92/mcp-server-excel/releases/download/v5.12.0/VERIFICATION-RESULTS.json) |
+| [5.11.2](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.11.2) | 2026-12-01 | VBA macro options, filtered range copy, and dependency updates | [Changes](https://github.com/Antrakt92/mcp-server-excel/compare/v5.11.1...v5.11.2) · [Checks](https://github.com/Antrakt92/mcp-server-excel/releases/download/v5.11.2/VERIFICATION-RESULTS.json) |
+| [5.11.1](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.11.1) | 2026-11-28 | Safer workbook edits and clearer session errors | [Changes](https://github.com/Antrakt92/mcp-server-excel/compare/v5.11.0...v5.11.1) · [Checks](https://github.com/Antrakt92/mcp-server-excel/releases/download/v5.11.1/VERIFICATION-RESULTS.json) |
+| [5.11.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.11.0) | 2026-11-26 | Excel process diagnostics, VBA package comparison, and safer workbook operations | [Changes](https://github.com/Antrakt92/mcp-server-excel/compare/v5.10.2...v5.11.0) · [Checks](https://github.com/Antrakt92/mcp-server-excel/releases/download/v5.11.0/VERIFICATION-RESULTS.json) |
+| [5.10.2](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.10.2) | 2026-11-25 | Workbook save and close fixes | [Changes](https://github.com/Antrakt92/mcp-server-excel/compare/v5.10.1...v5.10.2) · [Checks](https://github.com/Antrakt92/mcp-server-excel/releases/download/v5.10.2/VERIFICATION-RESULTS.json) |
+| [5.10.1](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.10.1) | 2026-11-24 | Excel exit diagnostics and safer workbook edits | [Changes](https://github.com/Antrakt92/mcp-server-excel/compare/v5.10.0...v5.10.1) · [Checks](https://github.com/Antrakt92/mcp-server-excel/releases/download/v5.10.1/VERIFICATION-RESULTS.json) |
+| [5.10.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.10.0) | 2026-11-23 | Operation recovery and reliable workbook commands | [Changes](https://github.com/Antrakt92/mcp-server-excel/compare/v5.9.0...v5.10.0) · [Checks](https://github.com/Antrakt92/mcp-server-excel/releases/download/v5.10.0/VERIFICATION-RESULTS.json) |
+| [5.9.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.9.0) | 2026-11-22 | Close history, worker readiness, and VBA readback diagnostics | [Changes](https://github.com/Antrakt92/mcp-server-excel/compare/v5.8.0...v5.9.0) · [Checks](https://github.com/Antrakt92/mcp-server-excel/releases/download/v5.9.0/VERIFICATION-RESULTS.json) |
+| [5.8.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.8.0) | 2026-11-21 | VBA operation receipts, save and close diagnostics, and range search fixes | [Changes](https://github.com/Antrakt92/mcp-server-excel/compare/v5.7.1...v5.8.0) · [Checks](https://github.com/Antrakt92/mcp-server-excel/releases/download/v5.8.0/VERIFICATION-RESULTS.json) |
+| [5.7.1](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.7.1) | 2026-11-21 | Safer workbook access changes and fixes for worksheet, formatting, VBA and CLI commands | [Changes](https://github.com/Antrakt92/mcp-server-excel/compare/v5.7.0...v5.7.1) · [Checks](https://github.com/Antrakt92/mcp-server-excel/releases/download/v5.7.1/VERIFICATION-RESULTS.json) |
+| [5.7.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.7.0) | 2026-11-21 | MCP shutdown diagnostics, Excel recovery and safer workbook edits | [Changes](https://github.com/Antrakt92/mcp-server-excel/compare/v5.6.0...v5.7.0) · [Checks](https://github.com/Antrakt92/mcp-server-excel/releases/download/v5.7.0/VERIFICATION-RESULTS.json) |
+| [5.6.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.6.0) | 2026-11-19 | Literal text writes, VBA label warnings and workbook timings | [Changes](https://github.com/Antrakt92/mcp-server-excel/compare/v5.5.2...v5.6.0) · [Checks](https://github.com/Antrakt92/mcp-server-excel/releases/download/v5.6.0/VERIFICATION-RESULTS.json) |
+| [5.5.2](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.5.2) | 2026-11-19 | VeryHidden worksheet deletion and NuGet updates | [Changes](https://github.com/Antrakt92/mcp-server-excel/compare/v5.5.1...v5.5.2) · [Checks](https://github.com/Antrakt92/mcp-server-excel/releases/download/v5.5.2/VERIFICATION-RESULTS.json) |
+| [5.5.1](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.5.1) | 2026-11-19 | VBA return values, timeout tests and workbook inspection guidance | [Changes](https://github.com/Antrakt92/mcp-server-excel/compare/v5.5.0...v5.5.1) · [Checks](https://github.com/Antrakt92/mcp-server-excel/releases/download/v5.5.1/VERIFICATION-RESULTS.json) |
+| [5.5.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.5.0) | 2026-11-18 | Paged visibility, workbook safeguards and Excel session recovery | [Changes](https://github.com/Antrakt92/mcp-server-excel/compare/v5.4.0...v5.5.0) · [Checks](https://github.com/Antrakt92/mcp-server-excel/releases/download/v5.5.0/VERIFICATION-RESULTS.json) |
+| [5.4.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.4.0) | 2026-11-17 | Windows MCP bundle, workbook edits, and batch validation | [Changes](https://github.com/Antrakt92/mcp-server-excel/compare/v5.3.0...v5.4.0) · [Checks](https://github.com/Antrakt92/mcp-server-excel/releases/download/v5.4.0/VERIFICATION-RESULTS.json) |
+| [5.3.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.3.0) | 2026-11-17 | Saved sheet identities, relationship ownership and parent-style diagnostics | [Changes](https://github.com/Antrakt92/mcp-server-excel/compare/v5.2.0...v5.3.0) · [Checks](https://github.com/Antrakt92/mcp-server-excel/releases/download/v5.3.0/VERIFICATION-RESULTS.json) |
+| [5.2.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.2.0) | 2026-11-16 | Workbook package checks and hidden defined names | [Changes](https://github.com/Antrakt92/mcp-server-excel/compare/v5.1.0...v5.2.0) · [Checks](https://github.com/Antrakt92/mcp-server-excel/releases/download/v5.2.0/VERIFICATION-RESULTS.json) |
+| [5.1.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.1.0) | 2026-11-16 | Cell inspection and edits, write receipts, and workbook recovery | [Changes](https://github.com/Antrakt92/mcp-server-excel/compare/v5.0.0...v5.1.0) · [Checks](https://github.com/Antrakt92/mcp-server-excel/releases/download/v5.1.0/VERIFICATION-RESULTS.json) |
+| [5.0.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.0.0) | 2026-11-12 | Workbook and file safety, faster DAX reads, and recoverable Excel sessions | [Changes](https://github.com/Antrakt92/mcp-server-excel/compare/v4.1.0...v5.0.0) · [Checks](https://github.com/Antrakt92/mcp-server-excel/releases/download/v5.0.0/VERIFICATION-RESULTS.json) |
+| [4.1.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v4.1.0) | 2026-11-05 | Native exit history, clearer failure diagnostics and safer disconnected batches | [Changes](https://github.com/Antrakt92/mcp-server-excel/compare/v4.0.0...v4.1.0) · [Checks](https://github.com/Antrakt92/mcp-server-excel/releases/download/v4.1.0/VERIFICATION-RESULTS.json) |
+| [4.0.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v4.0.0) | 2026-11-04 | Known-password VBA authentication, CLI stdin migration and worksheet screenshot fixes | [Changes](https://github.com/Antrakt92/mcp-server-excel/compare/v3.6.0...v4.0.0) · [Checks](https://github.com/Antrakt92/mcp-server-excel/releases/download/v4.0.0/VERIFICATION-RESULTS.json) |
+| [3.6.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v3.6.0) | 2026-11-03 | Native VBA project password configuration and verified dialog cleanup | [Changes](https://github.com/Antrakt92/mcp-server-excel/compare/v3.5.1...v3.6.0) · [Checks](https://github.com/Antrakt92/mcp-server-excel/releases/download/v3.6.0/VERIFICATION-RESULTS.json) |
+| [3.5.1](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v3.5.1) | 2026-11-03 | MCP SDK maintenance and locked video tooling updates | [Changes](https://github.com/Antrakt92/mcp-server-excel/compare/v3.5.0...v3.5.1) · [Checks](https://github.com/Antrakt92/mcp-server-excel/releases/download/v3.5.1/VERIFICATION-RESULTS.json) |
+| [3.5.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v3.5.0) | 2026-11-03 | MCP batch, custom slicer styles and cancellable CLI startup waits | [Changes](https://github.com/Antrakt92/mcp-server-excel/compare/v3.4.1...v3.5.0) · [Checks](https://github.com/Antrakt92/mcp-server-excel/releases/download/v3.5.0/VERIFICATION-RESULTS.json) |
+| [3.4.1](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v3.4.1) | 2026-11-02 | Correct numeric formula classification in spill inspection | [Changes](https://github.com/Antrakt92/mcp-server-excel/compare/v3.4.0...v3.4.1) · [Checks](https://github.com/Antrakt92/mcp-server-excel/releases/download/v3.4.1/VERIFICATION-RESULTS.json) |
+| [3.4.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v3.4.0) | 2026-11-02 | Compact CLI discovery, upstream 2.6.8 and simpler agent packages | [Changes](https://github.com/Antrakt92/mcp-server-excel/compare/v3.3.1...v3.4.0) · [Checks](https://github.com/Antrakt92/mcp-server-excel/releases/download/v3.4.0/VERIFICATION-RESULTS.json) |
+| [3.3.1](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v3.3.1) | 2026-11-01 | CLI typed JSON arguments and range/table sort settings | [Changes](https://github.com/Antrakt92/mcp-server-excel/compare/v3.3.0...v3.3.1) · [Checks](https://github.com/Antrakt92/mcp-server-excel/releases/download/v3.3.1/VERIFICATION-RESULTS.json) |
+| [3.3.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v3.3.0) | 2026-11-01 | Chart title placement, axis line formatting and named-range overwrite protection | [Changes](https://github.com/Antrakt92/mcp-server-excel/compare/v3.2.0...v3.3.0) · [Checks](https://github.com/Antrakt92/mcp-server-excel/releases/download/v3.3.0/VERIFICATION-RESULTS.json) |
+| [3.2.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v3.2.0) | 2026-10-31 | Worksheet scroll/selection controls and completed-session cancellation recovery | [Changes](https://github.com/Antrakt92/mcp-server-excel/compare/v3.1.0...v3.2.0) · [Checks](https://github.com/Antrakt92/mcp-server-excel/releases/download/v3.2.0/VERIFICATION-RESULTS.json) |
+| [3.1.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v3.1.0) | 2026-10-30 | Chart text formatting, native PivotCache sharing, close timings and MCP response optimization | [Changes](https://github.com/Antrakt92/mcp-server-excel/compare/v3.0.1...v3.1.0) · [Checks](https://github.com/Antrakt92/mcp-server-excel/releases/download/v3.1.0/VERIFICATION-RESULTS.json) |
+| [3.0.1](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v3.0.1) | 2026-10-29 | Named-range and chart fixes, idle-resource regression coverage, dependency updates | [Changes](https://github.com/Antrakt92/mcp-server-excel/compare/v3.0.0...v3.0.1) · [Checks](https://github.com/Antrakt92/mcp-server-excel/releases/download/v3.0.1/VERIFICATION-RESULTS.json) |
+| [3.0.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v3.0.0) | 2026-10-29 | Audit sessions, bounded reads, guarded VBA and CLI migration | [Changes](https://github.com/Antrakt92/mcp-server-excel/compare/v2.5.4...v3.0.0) · [Checks](https://github.com/Antrakt92/mcp-server-excel/releases/download/v3.0.0/VERIFICATION-RESULTS.json) |
+| [2.5.4](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v2.5.4) | 2026-10-25 | First stable fork: process lifetime and portable packages | [Changes](https://github.com/Antrakt92/mcp-server-excel/compare/a92b11b94ab6fa04e7de129c4d22504cd873f82d...v2.5.4) · [Checks](VERIFICATION-2.5.4.md) |
 
 ## 5.23.0 — 2026-12-28
 
@@ -77,6 +82,14 @@ Suppose an agent plans to update 50 cells and a colleague has just corrected one
 - Table append flags formulas and ISO dates that would become text. Choose literal text mode when intended. If new rows inherited Text formatting, inspect the table before retrying. Rows may already exist.
 - Startup diagnostics retain both the original failure and cleanup failure. Confirmed process and thread exit release the startup lock. A clean worker exit now leaves time for its final reply within the original deadline. A missing reply stays unconfirmed.
 - The [installation check](https://github.com/Antrakt92/mcp-server-excel/blob/v5.23.0/docs/fork/DOCTOR.md) compares portable packages with their release evidence and identifies running hosts before an upgrade.
+
+### Inventory, recovery and test details
+
+- To get counts alone, turn off `include_sheets`, `include_tables`, `include_defined_names` and `include_preview` when requesting the inventory. Check `inspectedWorksheetCount` and `truncated`. Shapes may include charts, so adding those counts can double-count objects.
+- To retain diagnostic history, set `EXCELMCP_OPERATION_HISTORY=1` before starting both hosts. Keep the original controller, session and operation IDs. For a tracked batch entry, pass `original_controller_id` to `file_read` action `operation-result` or `--original-controller-id` to `excelcli session operation-result`.
+- History holds up to 256 records within 128 KiB and ignores entries older than 24 hours. It omits arguments and results. A different controller still reports `unknown`. Never replay a write based on this history. [Recovery guide](https://github.com/Antrakt92/mcp-server-excel/blob/v5.23.0/docs/fork/RECOVERY.md)
+- After `close(save=true)`, look for explicit `saved: true`. If it is missing, check the session list, close history and saved workbook before retrying.
+- The [isolated navigation test](https://github.com/Antrakt92/mcp-server-excel/blob/v5.23.0/docs/fork/ISOLATED-EXCEL-UI.md) verifies five hit points on the intended shape before clicking. It covers a second window with frozen panes at 125% zoom. This check belongs to the test harness.
 
 ### Verification
 
@@ -110,12 +123,15 @@ Use `table_read` with `action="get-data"` and `visible_only=true`. Both cells ap
 - After a canceled sheet move between files, saving the retained session writes the destination first. A second cancellation leaves the original sheet on disk. Check both workbooks and the operation result before retrying a write. Excel can already have applied some changes.
 - If Excel creates a table but rejects its name or style, the error helps you find the table before trying again. Chart forecasts are validated before the chart changes. DMV queries on a workbook without a Data Model return `Prerequisite`.
 - Saved-file comparisons skip unrelated compatibility markup and flag unsupported records that can affect the result. Print audits keep confirmed findings when coverage is incomplete.
+- A late save reply can be checked through its tracked operation. The receipt keeps the original error alongside any failure to record the late reply. Check the file before sending another save.
 
 ### Find the right command
 
-The [tool directory](https://excelmcp-antrakt.vercel.app/tools/) lets you search 64 MCP tools and 453 actions. Try the [overnight shift tracker](https://excelmcp-antrakt.vercel.app/) or compare [two saved workbooks](https://excelmcp-antrakt.vercel.app/compare-excel-files/). The walkthroughs now adapt to small screens, keyboard navigation and reduced motion.
+The [5.22.0 directory](https://github.com/Antrakt92/mcp-server-excel/blob/v5.22.0/docs/fork/landing/tools/index.html) introduced search across 64 MCP tools and 453 actions. The [live directory](https://excelmcp-antrakt.vercel.app/tools/) follows the latest release. Try the [overnight shift tracker](https://excelmcp-antrakt.vercel.app/) or compare [two saved workbooks](https://excelmcp-antrakt.vercel.app/compare-excel-files/). The walkthroughs now adapt to small screens, keyboard navigation and reduced motion.
 
 The CLI reports invalid arguments as `InvalidInput` before dispatch. Both npm launchers report when the native executable fails to start.
+
+The setup guides cover Claude Desktop and VS Code, sharing a local comparison summary with ChatGPT, and worked VBA and Power Query examples. Opt-in analytics distinguish package clicks from release page visits.
 
 ## 5.21.0 — 2026-12-26
 
@@ -142,6 +158,8 @@ partial results and reports `reasonCode`, the input `side` and the ZIP `part`
 when known. `comparedSheets` counts finished worksheet pairs. `matchedSheets`
 is available after matching. Shared, array and data table formulas can still
 stop the scan. A truncated 128-entry sample can accompany complete totals.
+
+- When a style declaration is missing, the cell report can point to `[Content_Types].xml` with `unsupportedMetadata`. Check the reported part before attributing an incomplete comparison to a worksheet edit.
 
 ### Review VBA form metadata
 
@@ -172,6 +190,7 @@ and 35 hidden cells, counting the intersections just once.
 - In MCP, call `range_read` with `action="get-special-cells"` and `cell_kind="visible"`. In the CLI, use `range get-special-cells --cell-kind visible`.
 - The new [visibility summary](../reference/range.md#how-much-of-a-range-is-visible) reports counts, a percentage and a state of `fullyVisible`, `mixed` or `fullyHidden`. A filter can hide a row. Scrolling has no effect.
 - Existing inputs, `areas` and `cellCount` remain available. Only the visible selector adds `visibility`.
+- Blank cells count as visible when their rows and columns are visible. A visible count measures worksheet layout, regardless of which cells fit on screen.
 
 ### Count overlapping areas once
 
@@ -180,6 +199,10 @@ combined count is seven. The fix applies to `visible`, `formulas`, `constants`,
 `blanks` and `errors`, including defined names that repeat an area. For a workbook-level name,
 use the name as `range_address` and pass an empty `sheet_name`. Scripts that relied on
 inflated counts may need updated expectations.
+
+### Quick Start and demo
+
+The Quick Start walks through an audit of a sample workbook. The demo keeps the four playback controls aligned on small screens.
 
 ### Verification
 
@@ -203,6 +226,8 @@ the target cells, values and workbook formats before more kinds of edits.
 - The CLI preserves partial list results when the daemon exits during a check. A successful MCP batch receipt lookup keeps the original operation in `trackedCommand` when known. Cancelling receipt or process checks no longer asks Excel to show its window.
 
 **Upgrading from 5.18.0** — Finish or hand over active work, extract to a fresh folder and reconnect through the client. A matching controller ID alone cannot confirm a write. If a reply was lost, [inspect the operation and the workbook](RECOVERY.md#when-an-mcp-connection-closes) before continuing.
+
+- The [connection recovery guide](https://github.com/Antrakt92/mcp-server-excel/blob/v5.19.0/docs/fork/RECOVERY.md) adds an isolated idle test. It checks a real session list after a configurable pause. A matching controller ID alone cannot confirm a write or a save.
 
 ### Check edits before writing
 
@@ -231,6 +256,9 @@ the target cells, values and workbook formats before more kinds of edits.
 - Check saved print areas without opening Excel. Use MCP `summary_only` or CLI `--summary-only` for per-sheet counts without individual cell records. The audit reads cached results and does not recalculate formulas.
 - Use `scanComplete` to check coverage and `printAreaStatus` to check for visible errors. Hidden errors and errors outside the print area have separate counts. Check `reasonCodes` for incomplete diagnostics.
 - Literal-text CSV imports into ranges and tables preserve surrounding spaces and fields made entirely of spaces. CLI action discovery now lists all 16 session commands, and MCP help explains how to export print areas or a whole workbook to PDF.
+- A complete scan can still find errors. The original `complete` field remains available. Unsupported sheet collections now fail explicitly instead of silently omitting tabs.
+- Empty CSV fields remain blank in literal text mode. Table input and macro errors on attached workbooks give more specific guidance.
+- The VS Code extension lockfile moved Vite from 8.3.8 to 8.4.4. This change affects extension development.
 
 See the [print audit guide](https://github.com/Antrakt92/mcp-server-excel/blob/v5.18.0/docs/reference/workbook.md) and [release evidence](https://github.com/Antrakt92/mcp-server-excel/releases/download/v5.18.0/VERIFICATION-RESULTS.json).
 
@@ -239,6 +267,7 @@ See the [print audit guide](https://github.com/Antrakt92/mcp-server-excel/blob/v
 - Compare two saved VBA projects with MCP `include_vba_project` or CLI `--include-vba-project`. For each changed `module-source` pair, `vbaProject.sourceDifferences` separates text edits, identifier case changes and hidden attributes. A case change inside a quoted string still counts as a text edit.
 - Check `changedAttributes` for `VB_Base`, `VB_Control` and other attributes. For otherwise matching control records, `secondFieldOnly` identifies a numeric second-field edit. Changes to control names and types remain distinguishable from that case.
 - The strict change list and ZIP allowlist decisions stay intact. The comparison runs without launching Excel and omits source text and attribute values. These labels describe saved differences only.
+- Match entries to modules by name. Added and removed modules have no pair. The `textChange` check compares comments, line endings and string literals exactly. Bracketed expressions can give `changed` even for a case edit.
 
 See the [workbook comparison guide](https://github.com/Antrakt92/mcp-server-excel/blob/v5.17.0/docs/reference/workbook.md) and [release evidence](https://github.com/Antrakt92/mcp-server-excel/releases/download/v5.17.0/VERIFICATION-RESULTS.json).
 
@@ -247,6 +276,8 @@ See the [workbook comparison guide](https://github.com/Antrakt92/mcp-server-exce
 - Start `excelcli -q batch --stream` to send one JSON command per line over stdin. Read each indexed result before deciding what to send next. Closing stdin ends the batch and leaves the workbook session open for an explicit save or close.
 - A malformed UTF-8 line does not block earlier valid commands in the same buffer. Cancellation before dispatch identifies the correct command. If the result of a write is unknown, the stream stops so you can check the workbook before retrying.
 - Updated 14 .NET dependencies, including OpenTelemetry and StreamJsonRpc, and refreshed issue triage and code scanning workflows.
+- Send one JSON object per line. Blank lines are ignored. Arrays and multiline commands are rejected in streaming mode. Existing file batches still work. Any failed entry gives a nonzero final exit code, even when later lines succeed.
+- OpenTelemetry API moved from 1.21.0 to 1.22.0 and StreamJsonRpc from 2.26.150 to 2.26.154. The fork kept its .NET 10.0.404 SDK pin.
 
 See the [CLI examples](https://github.com/Antrakt92/mcp-server-excel/blob/v5.16.0/src/ExcelMcp.CLI/README.md) and [release evidence](https://github.com/Antrakt92/mcp-server-excel/releases/download/v5.16.0/VERIFICATION-RESULTS.json).
 
@@ -256,6 +287,8 @@ See the [CLI examples](https://github.com/Antrakt92/mcp-server-excel/blob/v5.16.
 - Structural comparisons now accept local hyperlink anchors, including sheet names with spaces and parentheses. The exact ZIP allowlist still applies.
 - VBA protection reports clarify that changes to serialized records alone cannot establish whether the protection settings changed.
 - Updated the guides for read-only inspection, CLI launchers, session ownership, refresh verification and print workflows. Added a desktop Excel test for process exit after reading ActiveX captions and a shape action.
+- Renumbering shared strings alone does not count as a value edit. Cache comparisons require a formula on both sides. Direct style checks exclude conditional formatting, theme rendering and rich text runs.
+- Missing cell addresses, unsupported formulas or scan limits discard the entire cell summary. The scan budgets 64 MiB of expanded worksheet and shared string XML and 500,000 combined rows, cells and shared strings per input. The ZIP comparison remains independent.
 
 See the [workbook comparison guide](https://github.com/Antrakt92/mcp-server-excel/blob/v5.15.0/docs/reference/workbook.md) and [release evidence](https://github.com/Antrakt92/mcp-server-excel/releases/download/v5.15.0/VERIFICATION-RESULTS.json).
 
@@ -265,13 +298,15 @@ See the [workbook comparison guide](https://github.com/Antrakt92/mcp-server-exce
 - Export selected print areas with `workbook export-print-areas`. Use a hidden, read-only Excel session with macros disabled. The result gives the page count of the new PDF. The workbook stays open for you to close without saving.
 - Batch input accepts an optional UTF-8 byte order mark. The CLI rejects malformed bytes before sending commands, so it cannot silently substitute characters in a file path or cell value. UTF-16 and UTF-32 files with a byte order mark remain supported.
 - Updated System.Text.Json to 11.0.1.
+- For shared formulas, `directSheetReference` checks the saved definition for sheet-qualified A1 references. A null result means unknown. The report lists up to 1,024 cells while totals cover the full scope.
+- For PDF export, use a new file in an existing folder. Select unique, one-based `area_indices` on one visible sheet or omit them for all configured areas on that sheet. One area can span several pages. Check `pageCount` and close without saving even if export fails.
 
 See the [print workflow](https://github.com/Antrakt92/mcp-server-excel/blob/v5.14.0/docs/reference/workbook.md#check-a-report-before-printing) for examples.
 
 ## 5.13.3 — 2026-12-09
 
 - Queued workbook readiness checks now ask Excel to cancel blocked COM calls. If the check ends without confirming readiness, save and close still wait for a confirmed state. Unsaved work stays in Excel.
-- If a batch opens, creates, or attaches to a workbook and receives an invalid session ID, the CLI and MCP keep the results already returned and stop the batch with an explicit unknown outcome.
+- If a batch opens, creates, or attaches to a workbook and the reply omits the session ID or returns blank or non-text data, the CLI and MCP keep the results already returned and stop the batch with an explicit unknown outcome.
 - The refresh-all guidance now explains that the workbook command explicitly refreshes connections, including those excluded from Excel’s own Refresh All. The command’s behavior is unchanged.
 - Removed unused internal PivotTable field enumeration code. The CLI and MCP field-listing commands continue to use the same implementation.
 
@@ -282,6 +317,7 @@ See the [print workflow](https://github.com/Antrakt92/mcp-server-excel/blob/v5.1
 - Connection and query-table inspection now redacts Access database passwords in provider-specific settings.
 - Sessionless commands keep their selected worker startup task if the controller clears its shared reference during cleanup.
 - Updated the runtime MCP SDK from 2.4.0 to 2.4.1 and the Visual Studio xUnit adapter from 4.0.1 to 4.0.2. Seven workflows now use setup-node 7.2.0. Issue Triage checks that its compiler and action pins agree with the generated workflow.
+- Use `valueFields.fieldName` from `list-fields` to target a repeated PivotTable value field. When the data type is unknown, the supported aggregation is `Count`.
 
 ## 5.13.1 — 2026-12-04
 
@@ -290,6 +326,9 @@ See the [print workflow](https://github.com/Antrakt92/mcp-server-excel/blob/v5.1
 - Discovery no longer leaves a rejected foreign Excel worker in the controller's local tracking. A lost or ambiguous reply still retains the pending claim for safe reconciliation. Late replies also no longer restore sessions already confirmed closed.
 - The CLI and MCP preserve batch item results when a later item fails. Screenshot output is validated before publishing to disk.
 - Table column editing now uses consistent case-insensitive lookup. Drawing layout scans the worksheet's drawing collection once per selection.
+- Adding or renaming a table column rejects blank names and names longer than 255 characters. A case-only rename leaves the original header spelling in place and returns `ColumnNameCasePreserved`.
+- A malformed reply to a write stops the batch with an unconfirmed outcome. Check the workbook before repeating the command.
+- The fork site adds a workbook audit demo recorded with 5.13.0, mobile layouts and opt-in analytics. A new manual workflow verifies the latest stable GitHub release for publication to the MCP Registry.
 
 The Quick Start now has a downloadable workbook and a first read-only check. [Try the workbook audit](https://excelmcp-antrakt.vercel.app/quickstart/#first-audit).
 
@@ -299,6 +338,7 @@ The Quick Start now has a downloadable workbook and a first read-only check. [Tr
 
 - `window.set-view` can select a cell or range without a scroll target. The result reports the scroll position Excel actually applied, including any movement Excel makes when selecting an off-screen cell.
 - Add `--include-windows` to CLI process diagnostics, or set `include_windows: true` on MCP `file_read` with `action: "process-diagnostics"`, to inspect the visibility and bounds of top-level windows on the current Windows desktop for the session's verified, owned Excel process. This includes modeless VBA UserForms. The snapshot contains no window titles or workbook contents.
+- Window diagnostics return up to 64 windows and flag incomplete scans as `partial`. If the process identity cannot be verified, the snapshot is `unavailable`.
 
 ### VBA and session recovery
 
@@ -337,6 +377,7 @@ The Quick Start now has a downloadable workbook and a first read-only check. [Tr
 ### VBA
 
 - Rename standard modules and worksheet VBA components in place with `vba.rename-component`. A worksheet keeps its visible tab name. Update callers that refer to the old name, then save the workbook.
+- VBA renaming requires a writable workbook in an owned session. For a worksheet, the result checks that Excel updated `CodeName` and kept the tab name.
 - Editing a procedure body now preserves its shortcut and description when the declaration or closing line differs only in capitalization.
 - When the VBA editor inserts spaces after commas, source verification reports `codeSpacing`, the first differing line, and the fingerprint read back from Excel. This remains a verification failure, since the text was already written and still differs.
 
@@ -349,7 +390,7 @@ The Quick Start now has a downloadable workbook and a first read-only check. [Tr
 
 ### CLI and MCP
 
-- CLI batch preserves UTF-8 input from redirected stdin and reports daemon startup failures for each affected item.
+- CLI batch preserves UTF-8 input from redirected stdin and rejects malformed bytes before dispatch. It reports daemon startup failures for each affected item. If the daemon connection fails before a command is sent, its entry reports `partialState.outcome` as `not-dispatched`.
 - The MCP host reports transport failures on stderr. The recovery guide explains how to check tool registration before diagnosing a disconnected session.
 
 ### Development dependencies
@@ -366,7 +407,7 @@ The Quick Start now has a downloadable workbook and a first read-only check. [Tr
 ### Dependencies
 
 - VS Code extension packaging uses `minimatch` 11.0.10, up from 11.0.4. Both demo video toolchains use `ws` 8.23.1, up from 8.22.1. These updates address published advisories in the build toolchains. ([minimatch advisory](https://github.com/advisories/GHSA-cf2h-pxjq-68xw), [ws advisory](https://github.com/advisories/GHSA-37g9-w4hg-h9qr))
-- Updated the VS Code extension's Node type definitions to 26.6.11 and Oxlint to 1.96.0. The Python evaluation harness now uses OpenTelemetry API 1.45.3 and tomlkit 0.15.3. The Windows MCP and CLI runtime dependencies and upstream base (2.6.13) are unchanged. ([#149](https://github.com/Antrakt92/mcp-server-excel/pull/149))
+- Updated the VS Code extension’s Node type definitions from 26.6.6 to 26.6.11 and Oxlint from 1.95.0 to 1.96.0. The Python evaluation harness moved OpenTelemetry API from 1.45.2 to 1.45.3 and tomlkit from 0.15.2 to 0.15.3. The Windows MCP and CLI runtime dependencies and upstream base (2.6.13) are unchanged. ([#149](https://github.com/Antrakt92/mcp-server-excel/pull/149))
 
 ## 5.11.1 — 2026-11-28
 
@@ -375,6 +416,7 @@ The Quick Start now has a downloadable workbook and a first read-only check. [Tr
 - Drawing updates reject invalid coordinates and sizes before changing a shape. Creation also checks values against Excel's native numeric limits. Reading a protected group still returns geometry when an empty shape doesn't expose text. ([#143](https://github.com/Antrakt92/mcp-server-excel/pull/143), [#144](https://github.com/Antrakt92/mcp-server-excel/pull/144), [#145](https://github.com/Antrakt92/mcp-server-excel/pull/145))
 - Column widths are checked against Excel's 255-character limit. Oversized validation titles and messages are rejected before replacing existing rules. ([#145](https://github.com/Antrakt92/mcp-server-excel/pull/145))
 - Save As checks the workbook's final path even if Excel fails to restore alerts. Pending path transfers recheck which workbook owns the destination. ([#145](https://github.com/Antrakt92/mcp-server-excel/pull/145))
+- For enabled validation messages, titles can contain up to 32 characters, input messages 254 and error messages 225. Text for disabled messages is ignored during these length checks.
 
 ### CLI and Data Model
 
@@ -391,6 +433,7 @@ Dependencies are unchanged from 5.11.0. The upstream base remains 2.6.13.
 - Use `excelcli session process-diagnostics` or MCP `file_read` with action `process-diagnostics` to read process handles, GDI and USER objects, and private bytes. After exit, the result can include the native exit code and time and an optional matching Windows Application Error event. The direct tool and MCP batch use the same `sessionId` field.
 - `compare-packages` can compare the saved VBA project inside an XLSM. The report separates module source, UserForm designer streams, references, protection metadata, and compiler cache changes. It returns change metadata without exporting module source, reference paths, or protection values.
 - The test harness can check navigation, compile dialogs, and transient window colors on a private Windows desktop. See [isolated Excel UI testing](ISOLATED-EXCEL-UI.md).
+- If the VBA project format or encoding prevents inspection, the report marks that section `unavailable` and keeps the ZIP comparison. A change to `protectionMetadata` means the saved representation differs. Verify the viewing lock in Excel before drawing conclusions about the settings.
 
 ### Workbook and CLI fixes
 
@@ -409,6 +452,9 @@ The upstream base remains **2.6.13**. Dependency versions are unchanged.
 - Save and close diagnostics identify blocking windows, preserve evidence of an initial save, and release quarantined sessions after a confirmed Excel exit.
 - Bounded reads preserve native Excel error values. Connection and Power Query refresh preserve cancellation when cleanup also fails, and screenshot capture checks for cancellation before restoring the workbook view.
 - CLI paths resolve from the caller's directory. Misspelled chart options are rejected, and npm package checks verify the embedded executable version. The upstream CodeQL actions were aligned to **4.39.4**. Runtime dependencies were unchanged.
+- In a failed close, `initialSaveConfirmed` confirms only the first save. Later edits and the close itself may still be unconfirmed. Discovery tries another window in the same Excel process if the first disappears.
+- MCP requires absolute paths for Save As, Save Copy As, workbook and chart exports, and cross-workbook sheet transfers. CLI `--output` rejects paths that would overwrite the requested file or the reference copy.
+- Reading a Data Model measure no longer scans all measures again to find its table. Automatic chart placement skips unused Excel property reads.
 
 [Release notes and packages](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.10.2)
 
@@ -416,7 +462,27 @@ The upstream base remains **2.6.13**. Dependency versions are unchanged.
 
 - VBA operation and close receipts keep their original failure and matching native exit evidence. A retry can report the retained outcome after the worker exits.
 - Visible-row table reads reduce Excel calls. Range sorting validates each key against its rectangle, and hyperlink updates preserve the existing label and tooltip unless replacements are supplied.
-- Updated .NET SDK **10.0.403 → 10.0.404** and related libraries and build tools. See the release's dependency table for the exact runtime and development versions.
+- Updated .NET SDK **10.0.403 → 10.0.404** and related libraries and build tools. The portable applications still target .NET 10.
+- Tracked VBA calls can include the requested procedure name alongside the original RPC or COM error. Workbook locks now follow each session’s lifetime, so unknown IDs no longer leave locks behind.
+- When Excel cannot select visible cells, Special Cells checks individual rows and columns. If the check reaches its limit, it preserves Excel’s error instead of reporting an empty result.
+- Run `excelcli --version` on its own. Combining it with a workbook command now returns an error. CLI and MCP also reject successful operation receipts with no payload.
+
+### Package and tooling changes
+
+| Component | Previous | New |
+| --- | --- | --- |
+| Microsoft.Extensions.AI and AI.Abstractions | 10.11.0 | 11.0.1 |
+| Microsoft.Extensions.Resilience | 11.0.0 | 11.0.1 |
+| Updated Microsoft.Extensions hosting, logging, caching, configuration, diagnostics, file provider and options packages | 10.0.15 | 11.0.0 |
+| Microsoft.Bcl.AsyncInterfaces, System.Text.Json, CodePages, Memory.Data, ProtectedData and RateLimiting | 10.0.15 | 11.0.0 |
+| System.Numerics.Tensors | 10.0.14 | 11.0.0 |
+| Nerdbank.Streams | 2.14.411 | 2.14.416 |
+| .NET analyzers | 10.0.403 | 11.0.100 |
+| VS Code typings, VSCE, Oxlint and Vitest | 1.144.0 / 4.1.0 / 1.90.0 / 5.0.5 | 1.146.0 / 4.1.1 / 1.95.0 / 5.1.1 |
+| Extension tooling dependencies Azure Identity, MSAL Node and minimatch | 4.14.0 / 7.1.2 / 11.0.3 | 4.14.1 / 7.2.3 / 11.0.4 |
+| HyperFrames for the intro and World Bank videos | 0.8.214 / 0.8.223 | 0.9.87 |
+| MkDocs Material | 9.8.1 | 9.8.2 |
+| CodeQL Action and Issue Triage compiler | 4.39.3 / 0.89.21 | 4.39.4 / 1.2.2 |
 
 [Release notes and packages](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.10.1)
 
@@ -425,6 +491,9 @@ The upstream base remains **2.6.13**. Dependency versions are unchanged.
 - Operation receipts preserve the last confirmed worker phase and matching Excel exit. Close reports uncertain outcomes explicitly and only proceeds once Excel reports sufficient readiness.
 - Visibility control remains available when workbook slots are busy. Single-cell operations validate their targets, and DAX checks its destination before creating a connection.
 - CLI startup supports the local .NET tool launcher. Incomplete successful read responses surface as `InvalidResponse` and earlier batch results are kept. Dependency versions were unchanged.
+- If Excel cannot report an OLE DB refresh state, the service still checks other connections and query tables for active refreshes. An unknown state keeps save and close blocked.
+- Visible-cell searches skip fully hidden rows or columns when Excel can confirm the whole selection is hidden. Power Query trace summaries skip entries whose duration would put the end time outside the supported date range.
+- Renaming a Power Query or Data Model table to its existing name now checks that the source exists.
 
 [Release notes and packages](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.10.0)
 
@@ -439,6 +508,7 @@ The upstream base remains **2.6.13**. Dependency versions are unchanged.
 ### VBA source edits
 
 - If the text read back after an import, module replacement, or procedure replacement differs from the supplied code, `partialState.firstDifferentLine` points to the first difference in the normalized input. `partialState.mismatchKind` reports `codeSpacing` when the difference is limited to recognized code spacing. The response omits the source line. The source fingerprint and strict read-back checks still apply.
+- For procedure replacements, count `firstDifferentLine` from the start of the supplied procedure. The returned `sourceHash` covers the whole module as read back from Excel.
 
 The upstream base remains **2.6.13**. Dependency versions are unchanged.
 
@@ -506,7 +576,7 @@ Set `EXCELMCP_STDIO_DIAGNOSTICS=1` to record why the MCP server stopped. The opt
 
 ### Dependencies
 
-This release incorporates upstream **2.6.13**. The portable builds pick up OpenTelemetry PersistentStorage Abstractions and FileSystem **1.1.3 → 1.2.0**, Azure.Core **1.64.0 → 1.65.0**, Polly Core, Extensions and RateLimiting **8.9.0 → 8.9.1**, Nerdbank.MessagePack **1.4.95 → 1.4.104**, Microsoft.NET.StringTools **18.11.0 → 18.12.2**, and System.ClientModel **1.16.0 → 1.17.0**. The affected Microsoft.Bcl and System libraries move from **10.0.14 to 10.0.15**, including System.Text.Json and System.Threading.RateLimiting. Test tooling moves to xunit.analyzers **2.3.0** and coverlet.collector **10.1.1**. The upstream evaluation lockfile was also refreshed.
+This release incorporates upstream **2.6.13**. The portable builds pick up OpenTelemetry PersistentStorage Abstractions and FileSystem **1.1.3 → 1.2.0**, Azure.Core **1.64.0 → 1.65.0**, Polly Core, Extensions and RateLimiting **8.9.0 → 8.9.1**, Nerdbank.MessagePack **1.4.95 → 1.4.104**, Microsoft.NET.StringTools **18.11.0 → 18.12.2**, and System.ClientModel **1.16.0 → 1.17.0**. The affected Microsoft.Bcl and System libraries move from **10.0.14 to 10.0.15**, including System.Text.Json and System.Threading.RateLimiting. Test tooling moves to xunit.analyzers **2.2.0 → 2.3.0** and coverlet.collector **10.1.0 → 10.1.1**. The upstream evaluation lockfile was also refreshed.
 
 [Full comparison](https://github.com/Antrakt92/mcp-server-excel/compare/v5.6.0...v5.7.0) · [Upstream 2.6.13](https://github.com/sbroenne/mcp-server-excel/releases/tag/v2.6.13)
 
@@ -518,6 +588,7 @@ Bulk range writes and table appends now have a literal text mode. Pass `literal_
 - **Empty tables.** An append with a nonblank first row can succeed when Excel leaves its blank insert row outside the table data. In that state the first row needs at least one value.
 - **VBA inspection.** Use `vba_read list` with `include_label_warnings: true` or `excelcli vba list --include-label-warnings` to find labels that may have been intended as calls. Results identify the module, procedure and source line. The scan leaves the project unchanged.
 - **Workbook diagnostics.** `file_read test` and `excelcli session test` report `testTimingsMs` for measured phases, including Excel activation, workbook open and cleanup. Failed startup cleanup has a separate field. Controller and worker intervals can overlap.
+- The VBA label scan returns up to 100 warnings and sets `hasMore` if it finds others. For projects over 2,000,000 characters, omit label diagnostics to list the modules.
 
 No dependency versions changed in this release.
 
@@ -661,6 +732,7 @@ ExcelMCP 5.2.0 adds package comparison for saved workbooks, a check before publi
 - Comparison rejects overlapping ZIP records and invalid compression or size claims. ZIP timestamp and compression changes alone do not count as workbook part changes.
 - Set `package_check` on MCP `workbook` → `save-copy-as`, or pass `--package-check` JSON to the CLI. Give it a saved baseline and exact allowed part names. Excel writes a temporary copy, and ExcelMCP publishes the checked file only if its package differences fit the list. If the check refuses publication, the destination remains intact and the response includes the diff. If another process locks the staged file, the error gives its path.
 - For a standard VBA workbook, an allowlist containing only `xl/vbaProject.bin` will reject a copy if Excel also rewrites a worksheet or any other part. The check covers package bytes. VBA behavior, references and signatures still require their own verification.
+- Checked copies require a baseline with the same `.xlsx` or `.xlsm` extension as the destination. Choose a separate output file. ExcelMCP rejects destinations that point to the baseline or active local workbook, including hard links.
 
 The catalogue now has 449 operations across 64 MCP tools. Runtime dependency versions are unchanged.
 
@@ -671,7 +743,9 @@ This release adds two range commands for inspecting and editing specific cells, 
 ### Range inspection and edits
 
 - `inspect-cells` (MCP `range_read`, CLI `range inspect-cells`) reports values, formulas and displayed text for selected cells.
+- `inspect-cells` accepts one rectangle of up to 64 cells. Text, formula and display previews are limited to 512 characters each. Use `get-values-page` for larger reads without displayed text.
 - `range.patch-cells` updates only the specified cells. Provide expected cell contents to detect conflicting edits before writing. The result identifies cells that need inspection if Excel interrupts a write.
+- `patch-cells` accepts 1–100 distinct single-cell edits with expected and replacement states. It checks all targets before writing and excludes tables, merged cells, arrays, spills and locked cells on protected sheets. A later conflict can leave earlier edits in place.
 - Merging cells checks whether the merge would discard existing contents. To discard them deliberately, set `overwrite_policy` to `allow` in MCP or use `--overwrite-policy allow` in the CLI.
 - CSV writes and appends preserve quoted commas, escaped quotes and embedded newlines. Malformed input reports its source line before any cells are written. A validation formula longer than Excel’s 255-character limit is rejected before replacing the current rule.
 
@@ -685,6 +759,8 @@ This release adds two range commands for inspecting and editing specific cells, 
 
 - Copying a worksheet next to hidden tabs renames the new copy. Moving a worksheet to the end puts it after the last tab, including chart sheets. Unprotecting a worksheet through MCP or CLI no longer opens a password prompt; pass the password explicitly when the worksheet requires one.
 - Named-range, table and PivotTable reads check the size of the requested result before returning it. Power Query evaluation reads in blocks, checks its response budget, and cleans up temporary query objects. To preview a large query, use `Table.FirstN` or `Table.SelectColumns`.
+- Named-range listings omit values from other workbooks. Open the linked workbook’s session to access those cells.
+- If a PivotTable refresh fails after Excel adds or deletes a calculated field, the error identifies the completed change. Check `list-calculated-fields` before retrying.
 
 ### CLI and dependencies
 
@@ -720,6 +796,9 @@ This release fixes cases where ExcelMCP could lose a worksheet or a query load, 
 - Chart and PivotTable operations reject duplicate workbook-wide names. Supported operations can select a worksheet explicitly. Slicer membership is checked against the selected PivotTable.
 - Ordinary PivotTable filters validate all member names before changing the current filter and return what Excel applied. Single-PivotTable refresh honors the requested wait deadline and reports a native refusal.
 - Upstream 2.6.12 adds readable blocking-dialog details to errors, improves workbook and Power Query refresh-all reporting for separate PivotCaches, and includes a short Excel CLI quick-start in the upstream plugin.
+- A batch can use an input file created by an earlier command. ExcelMCP checks that the file exists when the command that needs it runs.
+- An unrelated unavailable workbook path no longer blocks reserving a new file path or URL. Existing files still require an ownership check.
+- First-only replacement starts in row order and changes one occurrence in the first matching cell. Use whole-cell matching for numbers.
 
 ### Performance
 
@@ -734,7 +813,7 @@ This release fixes cases where ExcelMCP could lose a worksheet or a query load, 
 
 ### Dependencies and build
 
-The portable runtime uses the same .NET package versions as 4.1.0. Upstream updated the Actions pins for .NET setup 6.0.0 → 6.1.0, CodeQL init/analyze 4.39.1 → 4.39.3, and Agentic Workflows setup 1.0.1 → 1.1.0. Test-only Python pins moved to pytest-asyncio 1.4.1.post1 and pytest-skill-engineering 1.0.8. The fork's CI mappings now cover the MCP examples, briefing assets, and synthetic OLAP helper. Upstream publishing workflows are scoped to the upstream repository.
+The portable runtime uses the same .NET package versions as 4.1.0. Upstream updated the Actions pins for .NET setup 6.0.0 → 6.1.0, CodeQL init/analyze 4.39.1 → 4.39.3, and Agentic Workflows setup 1.0.1 → 1.1.0. Test-only Python pins moved from 1.4.1 to 1.4.1.post1 for pytest-asyncio and from 1.0.6 to 1.0.8 for pytest-skill-engineering. The fork's CI mappings now cover the MCP examples, briefing assets, and synthetic OLAP helper. Upstream publishing workflows are scoped to the upstream repository.
 
 ## 4.1.0 — 2026-11-05
 
@@ -828,6 +907,8 @@ CLI password calls must migrate to batch JSON on stdin.
 - Historical protection guidance now accurately says unsupported Unicode input
   is rejected before protection changes.
 
+- If the Excel window moves or changes size during capture, the command rejects the outdated crop. Retry once the window is stationary.
+
 ### Dependencies
 
 - Updated the MCP server's existing `System.Numerics.Tensors` dependency from
@@ -894,6 +975,8 @@ tools across 33 feature areas.
 - Native acceptance covers save/reopen, correct and incorrect passwords,
   whitespace/case/escape differences, source and cell preservation, another
   project in the same Excel, and owned process shutdown.
+
+- The workbook must already contain VBA code or a custom form for Excel to retain the project password. Empty projects fail the prerequisite check.
 
 ### Fixed
 
@@ -988,6 +1071,8 @@ workbook and lifecycle safeguards.
 - Integrate the accepted upstream histories of our named-range overwrite
   protection and camelCase CLI sort-option fixes. Both fixes were already in
   3.4.1; they are not new fixes in this release.
+
+- Cancelling `excelcli service stop` also interrupts the wait for another caller to release the startup lock.
 
 ### Dependencies and compatibility
 
@@ -1353,9 +1438,9 @@ fix. No migration is required from fork 3.0.0.
 - **Chart labels:** removing all label fields works even when another series
   already has no labels. The operation no longer tries to read an absent label
   collection before disabling it. This fix comes from upstream.
-- **Idle MCP resources:** integrated the upstream fix for continuing thread and
-  handle growth while idle. Fork EOF, broken-output and owning-client exit
-  handling remain in place.
+- Added upstream regression tests for idle thread and handle growth and
+  client disconnects. The fork had already removed the competing stdin
+  monitor in 2.5.4.
 
 ### Workbook guidance and regression coverage
 
@@ -1505,6 +1590,16 @@ option changes. Existing fork process-lifetime safeguards are retained.
 - Route ADO build-definition checks through the isolated, signed importer when
   configured, preserving the normal machine installation.
 
+### Worksheet and automation details
+
+- If a cross-file sheet transfer fails or stops midway, inspect the reported recovery session before retrying. It can hold both workbooks. An explicit recovery save writes the remaining changes in each file.
+- Power Query lists omit formula previews. Use `excelcli powerquery view` for the full M code. Formula traces default to three steps, 50 cells and 256 characters per preview, with omissions and shortened text flagged.
+- Use `pivottable share-cache` to move an existing PivotTable to another report’s cache without recreating either report. Both reports need compatible worksheet sources.
+- Freezing panes replaces an existing split and keeps the selected cells, even on a scrolled sheet. In Page Layout view, switch to Normal first. Column charts now report each point’s fill transparency, including fully transparent fills.
+- Moving a legacy text or web import preserves its settings and original source cells. Loading it again at the same A1 location refreshes it in place. If refresh fails, the error identifies the remaining imports.
+- After Data Model queries, saving and closing avoids a screen update that could mark the workbook as changed again. Treat `isCalculated: null` as unknown when reading Data Model columns.
+- VBA calls reject more than 30 arguments before running the macro. When Excel blocks a save or refresh, errors can include readable prompt text without answering the dialog.
+
 ### Upstream changes and migration
 
 - CLI commands and batch items now use a common JSON envelope: returned values
@@ -1569,6 +1664,7 @@ contributors, under the original MIT license.
 - Parse standard MCP result JSON once while retaining text/structured content
   and error compatibility.
 - Add fork-specific update checks and portable MCP/CLI downloads.
+- The MCP host keeps standard output for JSON-RPC. If the fork’s release information is unavailable, update checks no longer suggest an upstream package.
 
 ### Workbook ownership
 
@@ -1595,7 +1691,7 @@ and owning-client exit.
 Portable releases require Windows x64, installed desktop Microsoft Excel and an
 interactive desktop. They include the .NET runtime, but not Excel, and are
 unsigned. Download the checksum and manifest files from the same release;
-3.0.x also provides `VERIFICATION-RESULTS.json`. Follow [recovery](RECOVERY.md)
+every release from 3.0.0 through 5.23.0 also provides `VERIFICATION-RESULTS.json`. Follow [recovery](RECOVERY.md)
 to verify source revisions and actual executable hashes.
 
 Validation uses local synthetic fixtures. It does not establish customer-workbook
