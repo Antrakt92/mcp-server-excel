@@ -203,6 +203,11 @@ public sealed class NativeQueryApprovalSettingsTests
         Assert.Empty(Directory.GetFiles(folder.Path, "*.tmp"));
     }
 
+    // The writers block on a test barrier and the archive mutex. Keep the pool
+    // available for the test continuation that observes and releases them.
+    private static Task<NativeQueryApprovalResult> StartWriter(Func<NativeQueryApprovalResult> write) =>
+        Task.Factory.StartNew(write, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+
     [Fact]
     public async Task Set_ConcurrentMatchingRequestReadsCommittedStateBeforeDecidingToWrite()
     {
@@ -228,12 +233,12 @@ public sealed class NativeQueryApprovalSettingsTests
             secondCheckedExcel.TrySetResult();
             return false;
         });
-        var firstUpdate = Task.Run(() => first.SetNativeQueryApproval(required: false, confirm: true));
+        var firstUpdate = StartWriter(() => first.SetNativeQueryApproval(required: false, confirm: true));
         Task<NativeQueryApprovalResult>? secondUpdate = null;
         try
         {
             await preparing.Task.WaitAsync(TimeSpan.FromSeconds(4));
-            secondUpdate = Task.Run(() =>
+            secondUpdate = StartWriter(() =>
             {
                 secondStarted.TrySetResult();
                 return second.SetNativeQueryApproval(required: false, confirm: true);
@@ -279,13 +284,13 @@ public sealed class NativeQueryApprovalSettingsTests
         };
         var first = new SettingsCommands(null, firstSettings, () => false);
         var second = new SettingsCommands(null, new NativeQueryApprovalSettings(archivePath), () => false);
-        var firstUpdate = Task.Run(() => first.SetNativeQueryApproval(required: false, confirm: true));
+        var firstUpdate = StartWriter(() => first.SetNativeQueryApproval(required: false, confirm: true));
         Task<NativeQueryApprovalResult>? secondUpdate = null;
         try
         {
             await verifying.Task.WaitAsync(TimeSpan.FromSeconds(4));
             var secondStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            secondUpdate = Task.Run(() =>
+            secondUpdate = StartWriter(() =>
             {
                 secondStarted.TrySetResult();
                 return second.SetNativeQueryApproval(required: true, confirm: true);
