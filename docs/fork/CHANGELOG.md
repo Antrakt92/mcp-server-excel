@@ -7,6 +7,7 @@ retains the original project's version numbers and contributor credits.
 
 | Version | Published | Summary |
 | --- | --- | --- |
+| [5.23.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.23.0) | 2026-12-28 | Cell edit previews, VBA compilation requests and tracked patches |
 | [5.22.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.22.0) | 2026-12-27 | Typed Excel errors in filtered data, safer edits and recovery after canceled saves |
 | [5.21.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.21.0) | 2026-12-26 | Hidden rows, incomplete cell scans and VBA form metadata in saved files |
 | [5.20.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.20.0) | 2026-12-25 | Visible cell counts and accurate totals for overlapping ranges |
@@ -55,6 +56,31 @@ retains the original project's version numbers and contributor credits.
 | [3.0.1](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v3.0.1) | 2026-10-29 | Named-range and chart fixes, idle-resource repair, dependency updates |
 | [3.0.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v3.0.0) | 2026-10-29 | Audit sessions, bounded reads, guarded VBA and CLI migration |
 | [2.5.4](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v2.5.4) | 2026-10-25 | First stable fork: process lifetime and portable packages |
+
+## 5.23.0 — 2026-12-28
+
+[Download for Windows](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.23.0) · [Compare with 5.22.0](https://github.com/Antrakt92/mcp-server-excel/compare/v5.22.0...v5.23.0) · [Verification results](https://github.com/Antrakt92/mcp-server-excel/releases/download/v5.23.0/VERIFICATION-RESULTS.json)
+
+### Preview changes before writing
+
+Suppose an agent plans to update 50 cells and a colleague has just corrected one of them. Run `range_read` with `action="preview-patch"` or use `excelcli range preview-patch`. Check `canApply`, `conflictAddresses` and `wouldWriteAddresses` before deciding what to write. A successful preview can report a conflict. It leaves cells untouched and does not reserve them.
+
+- Ask `workbook_read` to `inspect` with `include_inventory=true` for workbook object counts. Check the coverage limits before assuming an object is absent.
+- Search for qualified VBA references with `qualified_references_only=true` to get candidate locations without source excerpts. Review indirect calls separately.
+- With explicit approval in a dedicated writable session, `vba.compile` can request compilation of the selected project. Command acceptance alone does not establish that the project compiled. Check the result and any blocking dialog evidence.
+- The [optional Excel MCP skill](https://github.com/Antrakt92/mcp-server-excel/tree/v5.23.0/docs/fork/skills/excel-mcp) includes six guides for agents working with real workbooks.
+
+### Know when to stop and check
+
+- Conditional patches now support operation tracking alongside saves, table appends and VBA invocations. Check the responding controller build. Optional local operation history can help after a controller change. It cannot restore a session or make a retry safe.
+- CLI and MCP batches stop on unconfirmed cell writes or an unconfirmed save during close. Patch and preview reject addresses ending in a line feed.
+- Table append flags formulas and ISO dates that would become text. Choose literal text mode when intended. If new rows inherited Text formatting, inspect the table before retrying. Rows may already exist.
+- Startup diagnostics retain both the original failure and cleanup failure. Confirmed process and thread exit release the startup lock. A clean worker exit now leaves time for its final reply within the original deadline. A missing reply stays unconfirmed.
+- The [installation check](https://github.com/Antrakt92/mcp-server-excel/blob/v5.23.0/docs/fork/DOCTOR.md) compares portable packages with their release evidence and identifies running hosts before an upgrade.
+
+### Verification
+
+The packaged CLI and MCP were tested in desktop Excel with disposable workbooks, including save and reopen, VBA forms, buttons, shortcuts and process exit. The release checks also cover lost replies and compare 100,000-cell workloads against 5.22.0 over three runs per version.
 
 ## 5.22.0 — 2026-12-27
 
