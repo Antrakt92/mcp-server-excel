@@ -113,8 +113,7 @@ public sealed partial class PersistentServiceTablePreflightTests
         Assert.Equal(1, RequireSuccess(_tableCommands.Read(batch, "BottomTable")).Table!.RowCount);
     }
 
-    [Fact]
-    public void Append_EmptyTable_AddsRowsWithoutMovingOutsideCells()
+    private void CreateEmptyAppendTable()
     {
         var batch = _fixture.BatchToken;
         SetValues(batch, "F1:G2", [["Item", "Value"], ["Remove", 1]]);
@@ -146,6 +145,13 @@ public sealed partial class PersistentServiceTablePreflightTests
                 ComUtilities.Release(ref sheet);
             }
         });
+    }
+
+    [Fact]
+    public void Append_EmptyTable_AddsRowsWithoutMovingOutsideCells()
+    {
+        var batch = _fixture.BatchToken;
+        CreateEmptyAppendTable();
         RequireSuccess(_rangeCommands.SetFormulas(batch, "Sales", "F4", [["=100+23"]]));
         Assert.Equal(2, RequireSuccess(_tableCommands.Read(batch, "EmptyAppend")).Table!.Columns.Count);
 
@@ -159,6 +165,108 @@ public sealed partial class PersistentServiceTablePreflightTests
         Assert.Equal(10, Convert.ToInt32(result.Data[0][1], CultureInfo.InvariantCulture));
         Assert.Equal(20, Convert.ToInt32(result.Data[1][1], CultureInfo.InvariantCulture));
         Assert.Equal("=100+23", RequireSuccess(_rangeCommands.GetFormulas(batch, "Sales", "F4")).Formulas[0][0]);
+    }
+
+    [Fact]
+    public async Task Append_FirstRowRejectsTextFormatAndAcceptsFormulaAfterCorrection()
+    {
+        var batch = _fixture.BatchToken;
+        CreateEmptyAppendTable();
+        RequireSuccess(_rangeCommands.SetNumberFormat(batch, "Sales", "G2", "@"));
+        List<List<object?>> rows = [[7, "=F2*2"]];
+        var failure = await _fixture.SendForFailureAsync("table.append", new { tableName = "EmptyAppend", rows });
+        Assert.Contains("G2", failure.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(0, RequireSuccess(_tableCommands.Read(batch, "EmptyAppend")).Table!.RowCount);
+        Assert.All(RequireSuccess(_rangeCommands.GetValues(batch, "Sales", "F2:G2")).Values.Single(), Assert.Null);
+
+        RequireSuccess(_rangeCommands.SetNumberFormat(batch, "Sales", "G2", "General"));
+        RequireSuccess(_tableCommands.Append(batch, "EmptyAppend", rows));
+        var cell = RequireSuccess(_rangeCommands.GetFormulas(batch, "Sales", "G2"));
+        Assert.Equal("=F2*2", cell.Formulas[0][0]);
+        Assert.Equal(14d, Convert.ToDouble(cell.Values[0][0], CultureInfo.InvariantCulture));
+    }
+
+    [Fact]
+    public async Task Append_WithTotalsRejectsTextAfterResizeAndKeepsTotal()
+    {
+        var batch = _fixture.BatchToken;
+        RequireSuccess(_tableCommands.SetColumnTotal(batch, "SalesTable", "Amount", "sum"));
+        RequireSuccess(_rangeCommands.SetNumberFormat(batch, "Sales", "B2:B7", "@"));
+        var total = RequireSuccess(_rangeCommands.GetFormulas(batch, "Sales", "C6"));
+        var failure = await _fixture.SendForFailureAsync("table.append", new
+        {
+            tableName = "SalesTable",
+            rows = new object?[][] { ["North", "2024-02-29", 500, null] }
+        });
+        Assert.Contains("B6", failure.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+        using var state = JsonDocument.Parse(failure.PartialState!);
+        Assert.False(state.RootElement.GetProperty("append").GetProperty("valueWriteAttempted").GetBoolean());
+        var moved = RequireSuccess(_rangeCommands.GetFormulas(batch, "Sales", "C7"));
+        Assert.NotEmpty(total.Formulas[0][0]);
+        Assert.Equal(total.Formulas[0][0], moved.Formulas[0][0]);
+        Assert.Equal(total.Values[0][0], moved.Values[0][0]);
+        Assert.All(RequireSuccess(_rangeCommands.GetValues(batch, "Sales", "A6:D6")).Values.Single(), Assert.Null);
+    }
+
+    [Theory]
+    [InlineData("=C7*2")]
+    [InlineData("2024-02-29")]
+    public async Task Append_TextDestinationRejectsTypedInputBeforeExpansionAndAllowsLiteralRetry(string input)
+    {
+        var batch = _fixture.BatchToken;
+        // Cover both the existing column and the blank expansion area so inheriting
+        // the table format or retaining the worksheet format gives the same conflict.
+        RequireSuccess(_rangeCommands.SetNumberFormat(batch, "Sales", "B2:B7", "@"));
+        var before = GetSourceState("Sales", "A1:D7");
+        List<List<object?>> rows = [["North", "First", 500, null], ["East", input, 600, null]];
+
+        var failure = await _fixture.SendForFailureAsync("table.append", new { tableName = "SalesTable", rows });
+
+        Assert.Equal("InvalidInput", failure.ErrorCategory);
+        Assert.Contains("Text format", failure.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("B7", failure.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+        AssertPreflightPreserved(before, "A1:D7");
+
+        RequireSuccess(_tableCommands.Append(batch, "SalesTable", rows, literalText: true));
+        var table = RequireSuccess(_tableCommands.Read(batch, "SalesTable")).Table;
+        Assert.NotNull(table);
+        Assert.Equal("$A$1:$D$7", table.Range);
+        Assert.Equal(6, table.RowCount);
+        var actual = RequireSuccess(_rangeCommands.GetFormulas(batch, "Sales", "A6:D7"));
+        Assert.All(actual.Formulas.SelectMany(row => row), formula => Assert.Empty(formula));
+        Assert.Equal(["North", "East"], actual.Values.Select(row => Assert.IsType<string>(row[0])));
+        Assert.Equal(["First", input], actual.Values.Select(row => Assert.IsType<string>(row[1])));
+        Assert.Equal([500d, 600d], actual.Values.Select(row => Convert.ToDouble(row[2], CultureInfo.InvariantCulture)));
+        Assert.All(actual.Values, row => Assert.Null(row[3]));
+    }
+
+    [Fact]
+    public async Task Append_InheritedTextFormatReportsExpansionWithoutWritingValues()
+    {
+        var batch = _fixture.BatchToken;
+        SetValues(batch, "F1:G2", [["Units", "Result"], [1, "x"]]);
+        RequireSuccess(_tableCommands.Create(batch, "Sales", "InheritedText", "F1:G2", true));
+        RequireSuccess(_rangeCommands.SetNumberFormat(batch, "Sales", "G2", "@"));
+
+        var failure = await _fixture.SendForFailureAsync("table.append", new
+        {
+            tableName = "InheritedText",
+            rows = new object[][] { [7, "=F3*2"], [9, "2024-02-29"] }
+        });
+
+        Assert.Contains("G3", failure.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+        using var state = JsonDocument.Parse(failure.PartialState!);
+        Assert.Equal("partially-applied", state.RootElement.GetProperty("outcome").GetString());
+        var append = state.RootElement.GetProperty("append");
+        Assert.True(append.GetProperty("expansionVerified").GetBoolean());
+        Assert.False(append.GetProperty("valueWriteAttempted").GetBoolean());
+        Assert.Equal(1, append.GetProperty("originalRowCount").GetInt32());
+        Assert.Equal(3, append.GetProperty("expectedRowCount").GetInt32());
+        Assert.Equal("$F$1:$G$4", RequireSuccess(_tableCommands.Read(batch, "InheritedText")).Table!.Range);
+        var cells = RequireSuccess(_rangeCommands.GetFormulas(batch, "Sales", "F3:G4"));
+        Assert.Equal(2, cells.Values.Count);
+        Assert.All(cells.Values, row => Assert.Collection(row, Assert.Null, Assert.Null));
+        Assert.All(cells.Formulas.SelectMany(row => row), formula => Assert.Empty(formula));
     }
 
     [Fact]

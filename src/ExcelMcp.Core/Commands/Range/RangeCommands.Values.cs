@@ -146,7 +146,7 @@ public partial class RangeCommands
 
     // Excel accepts formula/date strings in Text cells without converting them.
     // Check uniform rectangles in one call. Mixed formats are common across columns.
-    private static void ValidateTypedDestinations(Excel.Range range, object[,] values, CancellationToken ct)
+    internal static void ValidateTypedDestinations(Excel.Range range, object[,] values, CancellationToken ct)
     {
         static bool NeedsConversion(object value) => value is string text &&
             (text.StartsWith('=') || text.Length == 10 && text[4] == '-' && text[7] == '-' &&

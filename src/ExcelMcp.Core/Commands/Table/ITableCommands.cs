@@ -119,6 +119,8 @@ public interface ITableCommands
     /// Provide EITHER rows (inline JSON 2D array) OR rowsFile (path to .json or .csv file), not both.
     /// Every row must match the table's column count. Expansion requires empty, unmerged cells below the table.
     /// Existing totals are preserved. Include null for an intentionally blank cell in an appended row.
+    /// Formulas and ISO dates require destinations without Excel's Text format unless literalText is true.
+    /// If expansion changes the format, inspect partialState.append and the new rows before retrying.
     /// </summary>
     /// <param name="tableName">Name of the table to append to (table auto-expands)</param>
     /// <param name="rows">2D array of row data to append - every row must match the table's column count and column order. Optional if rowsFile is provided.</param>
