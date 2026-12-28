@@ -77,17 +77,18 @@ public interface IWorkbookCommands
     /// Does not edit, save, refresh, recalculate, run macros, or change the active view.
     /// </summary>
     /// <param name="batch">Excel batch session.</param>
-    /// <param name="sheetName">Worksheet name. Required for export-print-areas or when includePreview is true. Otherwise filters sheet/table metadata.</param>
+    /// <param name="sheetName">Worksheet name. Required for export-print-areas or when includePreview is true. Otherwise filters worksheet and table metadata, including worksheet inventory totals.</param>
     /// <param name="includeSheets">Include worksheet names, visibility, and used-range geometry.</param>
     /// <param name="includeTables">Include table names, worksheets, and ranges.</param>
     /// <param name="includeDefinedNames">Include visible user-defined workbook names and their RefersTo expressions.</param>
     /// <param name="includePreview">Include a bounded value/formula preview. Requires sheetName.</param>
     /// <param name="rangeAddress">Optional preview range on sheetName. If omitted, previews the worksheet's UsedRange from its top-left cell.</param>
-    /// <param name="maxItems">Maximum returned items per metadata section, 1-100.</param>
+    /// <param name="maxItems">Maximum returned items per metadata section and worksheets inspected for inventory totals, 1-100.</param>
     /// <param name="maxPreviewRows">Maximum preview rows, 1-10.</param>
     /// <param name="maxPreviewColumns">Maximum preview columns, 1-10.</param>
     /// <param name="maxCellCharacters">Maximum text characters per value/formula cell, 1-200.</param>
     /// <param name="maxPreviewCharacters">Maximum combined text characters in the preview values and formulas, 1-8192.</param>
+    /// <param name="includeInventory">Count all workbook worksheets, connections and Power Queries plus tables, embedded charts and shapes on the first maxItems worksheets in scope. Check inventory.truncated. For counts alone disable sheets, tables, defined names and preview.</param>
     [ServiceAction("inspect")]
     WorkbookOverviewResult Inspect(
         IExcelBatch batch,
@@ -101,7 +102,8 @@ public interface IWorkbookCommands
         int maxPreviewRows = 6,
         int maxPreviewColumns = 6,
         int maxCellCharacters = 160,
-        int maxPreviewCharacters = 4096);
+        int maxPreviewCharacters = 4096,
+        bool includeInventory = false);
 
     /// <summary>Lists every native table/Pivot/slicer/timeline style name, built-in/custom status, and availability flags without a cap.</summary>
     [ServiceAction("list-table-styles")]

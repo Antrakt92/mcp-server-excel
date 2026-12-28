@@ -11,11 +11,13 @@ namespace Sbroenne.ExcelMcp.McpServer.Tests.Integration.Tools;
 [Trait("RequiresExcel", "false")]
 public sealed class RangePatchToolProtocolTests(RecordingProgramTransportFixture fixture)
 {
-    [Fact]
-    public async Task PatchSchema_AllowsEitherValueOrFormulaInEachState()
+    [Theory]
+    [InlineData("range")]
+    [InlineData("range_read")]
+    public async Task PatchSchema_AllowsEitherValueOrFormulaInEachState(string name)
     {
         var tools = await fixture.ListToolsAsync();
-        var tool = Assert.Single(tools, item => item.Name == "range");
+        var tool = Assert.Single(tools, item => item.Name == name);
         var edit = tool.JsonSchema.GetProperty("properties").GetProperty("patch_options")
             .GetProperty("properties").GetProperty("edits").GetProperty("items").GetProperty("properties");
         foreach (string key in new[] { "expected", "replacement" })
@@ -26,6 +28,26 @@ public sealed class RangePatchToolProtocolTests(RecordingProgramTransportFixture
             if (state.TryGetProperty("required", out var required))
                 Assert.Empty(required.EnumerateArray());
         }
+    }
+
+    [Fact]
+    public async Task PreviewRoutesAsReadWithoutIssuingAPatch()
+    {
+        using var options = JsonDocument.Parse(
+            """{"edits":[{"address":"A1","expected":{"value":true},"replacement":{"value":null}}]}""");
+        var call = await fixture.CallToolAsync("range_read", new Dictionary<string, object?>
+        {
+            ["action"] = "preview-patch",
+            ["workbook_session_id"] = "session-1",
+            ["sheet_name"] = "Sheet1",
+            ["patch_options"] = options.RootElement
+        }, RecordingToolTest.Success(
+            """{"success":true,"canApply":false,"conflictAddresses":["A1"],"wouldWriteAddresses":[]}"""),
+            "range.preview-patch",
+            """{"sheetName":"Sheet1","patchOptions":{"edits":[{"address":"A1","expected":{"value":true},"replacement":{"value":null}}]}}""");
+        using var result = JsonDocument.Parse(call.JsonResult);
+        Assert.False(result.RootElement.GetProperty("canApply").GetBoolean());
+        Assert.Equal("A1", result.RootElement.GetProperty("conflictAddresses")[0].GetString());
     }
 
     [Fact]

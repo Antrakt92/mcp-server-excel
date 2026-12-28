@@ -84,7 +84,7 @@ public static partial class ExcelFileTool
             bridge, file_path, workbook_session_id, save, show, timeout_seconds, cancellationToken, open_workbook_id,
             approved, allow_remembered_trust, allow_reopen, read_only);
 
-    /// <summary>Discover already-open workbooks in the current user's Windows session without reopening them, list managed sessions, test a workbook path, or inspect a selected session's opening restrictions with notices. Notices never enable content and return complete:false because not every notification bar is readable. Discover returns workbookId values for file attach, sessionId for workbooks already connected to this host, and complete:false with errors when any application or workbook could not be inspected. Discovery can attach Protected View workbooks when a normal controlling Excel window is available; restricted-only windows report an error. List and discover return controllerId. If it changes after reconnecting, rediscover the workbook and check its state before continuing. List includes canClose, closeReadiness, excelState, operationPending, blockers and recent close evidence. Confirmed blocking dialogs reveal Excel and report readable dialog text in blockingMessage. Ask the user to respond in Excel; input values are not read. activeOperations:0 does not prove refresh has finished.</summary>
+    /// <summary>Discover already-open workbooks in the current user's Windows session without reopening them, list managed sessions, test a workbook path, or inspect a selected session's opening restrictions with notices. Notices never enable content and return complete:false because not every notification bar is readable. Discover returns workbookId values for file attach, sessionId for workbooks already connected to this host, and complete:false with errors when any application or workbook could not be inspected. Discovery can attach Protected View workbooks when a normal controlling Excel window is available; restricted-only windows report an error. List and discover return controllerId and controllerBuild (host, version and sourceCommit). If controllerId changes after reconnecting, rediscover the workbook and check its state before continuing. List includes canClose, closeReadiness, excelState, operationPending, blockers and recent close evidence. Confirmed blocking dialogs reveal Excel and report readable dialog text in blockingMessage. Ask the user to respond in Excel; input values are not read. activeOperations:0 does not prove refresh has finished.</summary>
     /// <remarks>
     /// Test defaults to 120 seconds and validates ordinary files through a temporary read-only Excel open.
     /// IRM/AIP files require visible authentication; Excel determines editing rights, not protection detection.
@@ -98,7 +98,7 @@ public static partial class ExcelFileTool
     /// URLs report unavailable local file details without opening Excel; use open to check access.
     /// Remote existence, size and IRM protection cannot be established by local preflight;
     /// false exists/isIrmProtected values do not prove absence or lack of protection.
-    /// operation-result looks up a tracked table.append, session.save, or vba.invoke command without calling Excel.
+    /// operation-result looks up a tracked range.patch-cells, table.append, session.save, or vba.invoke command without calling Excel.
     /// Results are pending, completed, partially-applied, failed, or unknown. Receipts are retained in the same host for 15 minutes after completion.
     /// If the result is unknown, inspect the workbook before repeating the command.
     /// process-diagnostics samples resources of the owned Excel process or reports an exact recorded exit for the session.
@@ -120,6 +120,7 @@ public static partial class ExcelFileTool
     /// <param name="summary_only">Return audit-print sheet counts and diagnostics without individual cell details. Batch args key: summaryOnly.</param>
     /// <param name="timeout_seconds">Timeout for test, in seconds (10-3600). Batch args key: timeoutSeconds.</param>
     /// <param name="workbook_session_id">Session for notices, operation-result, or process-diagnostics. Attach a discovered Protected View workbook before inspecting notices. Batch entry key: sessionId (outside args).</param>
+    /// <param name="original_controller_id">Original controller UUID from list for operation-result. A different controller can provide opt-in diagnostic history only. Batch args key: originalControllerId.</param>
     /// <param name="operation_id">UUID supplied with the tracked command. Required for operation-result. Batch args key: operationId.</param>
     /// <param name="include_crash_event">Check the local Application log for a confirmed abnormal exit during process-diagnostics. Batch args key: includeCrashEvent.</param>
     /// <param name="include_windows">Sample current-desktop top-level window visibility and bounds for the live owned process during process-diagnostics. Batch args key: includeWindows.</param>
@@ -154,12 +155,15 @@ public static partial class ExcelFileTool
         [McpActionParameter("audit-print"), DefaultValue(null)] string? sheet_name = null,
         [McpActionParameter("audit-print"), DefaultValue(null)] string? range_address = null,
         [McpActionParameter("audit-print"), DefaultValue(false)] bool summary_only = false,
+        [McpActionParameter("operation-result"), DefaultValue(null)] string? original_controller_id = null,
         CancellationToken cancellationToken = default) =>
         action switch
         {
             FileReadAction.OperationResult => ExcelToolsBase.ExecuteToolActionAsync("file_read", "operation-result",
                 () => ExcelToolsBase.ForwardToServiceAsync(bridge, OperationReceipts.LookupCommand, workbook_session_id,
-                    new { operationId = operation_id }, cancellationToken), cancellationToken),
+                    original_controller_id is null
+                        ? new { operationId = operation_id }
+                        : new { operationId = operation_id, originalControllerId = original_controller_id }, cancellationToken), cancellationToken),
             FileReadAction.ProcessDiagnostics => ExcelToolsBase.ExecuteToolActionAsync("file_read", "process-diagnostics",
                 () => ExcelToolsBase.ForwardToServiceAsync(bridge, ExcelController.ProcessDiagnosticsCommand, workbook_session_id,
                     new

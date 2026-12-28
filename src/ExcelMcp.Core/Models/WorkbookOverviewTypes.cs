@@ -20,6 +20,37 @@ public sealed class WorkbookOverviewResult : ResultBase
     /// <summary>Bounded cell preview, when requested.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public WorkbookOverviewPreview? Preview { get; set; }
+
+    /// <summary>Workbook counts and bounded worksheet totals, when requested.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public WorkbookOverviewInventory? Inventory { get; set; }
+}
+
+/// <summary>Workbook counts are unfiltered. Object counts cover only the inspected worksheets.</summary>
+public sealed class WorkbookOverviewInventory
+{
+    /// <summary>All worksheets, excluding standalone chart sheets.</summary>
+    public int WorkbookWorksheetCount { get; init; }
+    /// <summary>All workbook connections, without testing or refreshing them.</summary>
+    public int WorkbookConnectionCount { get; init; }
+    /// <summary>All Power Query definitions, or null when Excel lacks the Queries collection.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
+    public int? WorkbookQueryCount { get; init; }
+    /// <summary>Selected worksheet, omitted for workbook order across all worksheets.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? SheetName { get; init; }
+    /// <summary>Number of worksheets in scope before applying maxItems.</summary>
+    public int WorksheetCount => SheetName is null ? WorkbookWorksheetCount : 1;
+    /// <summary>Number of worksheets inspected for the following object counts.</summary>
+    public int InspectedWorksheetCount { get; set; }
+    /// <summary>True when the worksheet totals cover only a prefix of the selected scope.</summary>
+    public bool Truncated => InspectedWorksheetCount < WorksheetCount;
+    /// <summary>ListObjects on the inspected worksheets.</summary>
+    public long TableCount { get; set; }
+    /// <summary>Embedded chart objects, excluding chart sheets.</summary>
+    public long EmbeddedChartCount { get; set; }
+    /// <summary>Top-level shapes, including embedded charts. A group counts once.</summary>
+    public long ShapeCount { get; set; }
 }
 
 /// <summary>Bounded worksheet metadata and omission count.</summary>

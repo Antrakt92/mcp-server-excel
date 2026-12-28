@@ -10,7 +10,14 @@ summaries below focus on capabilities and their important requirements.
 
 ---
 
-## VBA Macros (17 operations)
+## VBA Macros (18 operations)
+
+On builds exposing `vba.compile`, request a single compiler command with explicit
+`approved: true` only in a dedicated owned Excel instance with the target project's
+code pane already active. A compiler dialog may block the session. A returned
+command or disabled control alone cannot prove that the workbook runs correctly.
+Use `vba.search` with `qualified_references_only` to locate candidate references
+such as `ShiftEntry.Submit` without returning source excerpts.
 
 - **Inspect code:** List procedures with their kinds and line numbers, read a selected procedure or up to 500 lines, or view the full module.
 - **Maintain code:** Import standard modules, update whole modules, replace one procedure only when its source has not changed, or remove components.

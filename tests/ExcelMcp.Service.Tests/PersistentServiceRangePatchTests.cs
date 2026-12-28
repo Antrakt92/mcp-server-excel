@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Sbroenne.ExcelMcp.Core.Commands.Range;
 using Xunit;
 
 namespace Sbroenne.ExcelMcp.Service.Tests;
@@ -215,6 +216,7 @@ public sealed class PersistentServiceRangePatchTests(PersistentServiceWorkbookFi
             """);
         var response = await _fixture.SendForFailureAsync("range.patch-cells", new { sheetName, patchOptions = options.RootElement });
         using var state = JsonDocument.Parse(response.PartialState!);
+        Assert.Equal("unknown", state.RootElement.GetProperty("outcome").GetString());
         Assert.Equal("C2", state.RootElement.GetProperty("unconfirmedAddress").GetString());
         Assert.Equal("C1", state.RootElement.GetProperty("confirmedAddresses")[0].GetString());
         var values = RequireSuccess(_commands.GetValues(_fixture.BatchToken, sheetName, "C1:C3"));
@@ -239,6 +241,44 @@ public sealed class PersistentServiceRangePatchTests(PersistentServiceWorkbookFi
         Assert.Contains("A2", response.ErrorMessage, StringComparison.Ordinal);
         RangeReadAssertions.Number(1, RequireSuccess(_commands.GetValues(_fixture.BatchToken, sheetName, "C1")).Values[0][0]);
         RangeReadAssertions.Number(3, RequireSuccess(_commands.GetValues(_fixture.BatchToken, sheetName, "A3")).Values[0][0]);
+    }
+
+    [Fact]
+    public void PreviewChecksEveryExpectationWithoutWritingAndApplyRechecksAfterAnotherEdit()
+    {
+        var batch = _fixture.BatchToken;
+        var sheet = _fixture.CreateTestSheet(batch);
+        RequireSuccess(_commands.SetValues(batch, sheet, "A1:A2", [[1], [2]]));
+        var args = new
+        {
+            sheetName = sheet,
+            patchOptions = new
+            {
+                edits = new[]
+                {
+                    new { address = "$A$1", expected = new { value = 1 }, replacement = new { value = 8 } },
+                    new { address = "A2", expected = new { value = 2 }, replacement = new { value = 2 } }
+                }
+            }
+        };
+        using var valid = JsonDocument.Parse(_fixture.Send("range.preview-patch", args).Result!);
+        Assert.True(valid.RootElement.GetProperty("success").GetBoolean());
+        Assert.True(valid.RootElement.GetProperty("canApply").GetBoolean());
+        Assert.Equal(2, valid.RootElement.GetProperty("checkedCount").GetInt32());
+        Assert.Equal("A1", Assert.Single(valid.RootElement.GetProperty("wouldWriteAddresses").EnumerateArray()).GetString());
+        Assert.Empty(valid.RootElement.GetProperty("conflictAddresses").EnumerateArray());
+        RangeReadAssertions.Number(1, RequireSuccess(_commands.GetValues(batch, sheet, "A1")).Values[0][0]);
+        RequireSuccess(_commands.SetValues(batch, sheet, "A2", [[7]], overwritePolicy: OverwritePolicy.Allow));
+        using var stale = JsonDocument.Parse(_fixture.Send("range.preview-patch", args).Result!);
+        Assert.False(stale.RootElement.GetProperty("canApply").GetBoolean());
+        Assert.Empty(stale.RootElement.GetProperty("wouldWriteAddresses").EnumerateArray());
+        Assert.Equal("A2", Assert.Single(stale.RootElement.GetProperty("conflictAddresses").EnumerateArray()).GetString());
+        using var attempt = JsonDocument.Parse(_fixture.Send("range.patch-cells", args).Result!);
+        Assert.False(attempt.RootElement.GetProperty("success").GetBoolean());
+        Assert.Equal("A2", attempt.RootElement.GetProperty("conflictAddresses")[0].GetString());
+        var values = RequireSuccess(_commands.GetValues(batch, sheet, "A1:A2"));
+        RangeReadAssertions.Number(1, values.Values[0][0]);
+        RangeReadAssertions.Number(7, values.Values[1][0]);
     }
 
     private JsonElement SendPatch(string sheetName, string expected)

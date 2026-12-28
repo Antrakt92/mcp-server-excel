@@ -803,13 +803,16 @@ public class VbaReferenceInfo
 /// <summary>Limited VBA source search results.</summary>
 public class VbaSearchResult : ResultBase
 {
+    /// <summary>Limitations of opt-in lexical reference searches, omitted for literal searches.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string[]? QualifiedReferenceLimitations { get; set; }
     /// <summary>Located matches in module and source order.</summary>
     public List<VbaSearchMatch> Matches { get; set; } = [];
     /// <summary>Whether additional matches were omitted; narrow the search to inspect them.</summary>
     public bool HasMore { get; set; }
 }
 
-/// <summary>One literal text match in VBA source.</summary>
+/// <summary>One located match in VBA source.</summary>
 public class VbaSearchMatch
 {
     /// <summary>Module containing the match.</summary>
@@ -818,7 +821,7 @@ public class VbaSearchMatch
     public int Line { get; set; }
     /// <summary>One-based source column.</summary>
     public int Column { get; set; }
-    /// <summary>Source excerpt, at most 200 characters.</summary>
+    /// <summary>Source excerpt, at most 200 characters. Empty for qualified reference searches.</summary>
     public string Excerpt { get; set; } = string.Empty;
 }
 

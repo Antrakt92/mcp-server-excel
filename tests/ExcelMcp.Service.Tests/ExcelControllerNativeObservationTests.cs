@@ -156,6 +156,7 @@ public sealed partial class ExcelControllerTests
             using var document = JsonDocument.Parse(partial ? response.PartialState! : response.Result!);
             var root = document.RootElement;
             Assert.Equal(baseline.RootElement.GetProperty("controllerId").GetGuid(), root.GetProperty("controllerId").GetGuid());
+            AssertControllerBuild(root);
             Assert.Equal(!partial, root.GetProperty(partial ? "complete" : "success").GetBoolean());
             Assert.Empty(root.GetProperty("sessions").EnumerateArray());
             Assert.Equal(0, root.GetProperty("count").GetInt32());

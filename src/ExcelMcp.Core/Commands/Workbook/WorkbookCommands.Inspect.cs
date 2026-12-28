@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using Sbroenne.ExcelMcp.ComInterop;
 using Sbroenne.ExcelMcp.ComInterop.Session;
 using Sbroenne.ExcelMcp.Core.Commands.Range;
@@ -28,10 +29,11 @@ public partial class WorkbookCommands
         int maxPreviewRows = 6,
         int maxPreviewColumns = 6,
         int maxCellCharacters = 160,
-        int maxPreviewCharacters = 4096)
+        int maxPreviewCharacters = 4096,
+        bool includeInventory = false)
     {
         ValidateInspectArguments(sheetName, rangeAddress, includeSheets, includeTables,
-            includeDefinedNames, includePreview, maxItems, maxPreviewRows, maxPreviewColumns,
+            includeDefinedNames, includePreview, includeInventory, maxItems, maxPreviewRows, maxPreviewColumns,
             maxCellCharacters, maxPreviewCharacters);
 
         return batch.Execute((ctx, ct) =>
@@ -60,25 +62,29 @@ public partial class WorkbookCommands
                     if (filterWorksheet is null)
                         throw new InvalidOperationException($"Worksheet '{sheetName}' was not found.");
                     selectedSheetName = filterWorksheet.Name;
-                    ComUtilities.Release(ref filterWorksheet);
                 }
 
-                if (result.Sheets is not null || result.Tables is not null)
+                if (result.Sheets is not null || result.Tables is not null || includeInventory)
                 {
                     worksheets = ctx.Book.Worksheets;
                     var worksheetTotal = worksheets.Count;
-                    for (int index = 1; index <= worksheetTotal; index++)
+                    int scopeCount = filterWorksheet is null ? worksheetTotal : 1;
+                    if (includeInventory)
+                        result.Inventory = ReadInventory(ctx.Book, worksheetTotal, selectedSheetName);
+                    int scanCount = result.Sheets is null && result.Tables is null
+                        ? Math.Min(maxItems, scopeCount) : scopeCount;
+                    for (int index = 1; index <= scanCount; index++)
                     {
                         ct.ThrowIfCancellationRequested();
                         Excel.Worksheet? worksheet = null;
                         try
                         {
-                            worksheet = (Excel.Worksheet)worksheets.Item[index];
-                            if (selectedSheetName is not null &&
-                                !string.Equals(worksheet.Name, selectedSheetName, StringComparison.OrdinalIgnoreCase))
-                            {
-                                continue;
-                            }
+                            // Transfer the selected worksheet to this iteration's finally block.
+                            worksheet = filterWorksheet ?? (Excel.Worksheet)worksheets.Item[index];
+                            filterWorksheet = null;
+                            var inventory = index <= maxItems ? result.Inventory : null;
+                            if (inventory is not null)
+                                CountWorksheetObjects(worksheet, inventory);
 
                             if (result.Sheets is not null)
                             {
@@ -111,13 +117,17 @@ public partial class WorkbookCommands
                                 }
                             }
 
-                            if (result.Tables is not null)
+                            if (result.Tables is not null || inventory is not null)
                             {
                                 Excel.ListObjects? tables = null;
                                 try
                                 {
                                     tables = worksheet.ListObjects;
                                     int tableTotal = tables.Count;
+                                    if (inventory is not null)
+                                        inventory.TableCount += tableTotal;
+                                    if (result.Tables is null)
+                                        continue;
                                     for (int tableIndex = 1; tableIndex <= tableTotal; tableIndex++)
                                     {
                                         ct.ThrowIfCancellationRequested();
@@ -278,11 +288,61 @@ public partial class WorkbookCommands
             }
             finally
             {
-                ComUtilities.Release(ref filterWorksheet);
                 ComUtilities.Release(ref workbookNames);
                 ComUtilities.Release(ref worksheets);
+                ComUtilities.Release(ref filterWorksheet);
             }
         });
+    }
+
+    private static WorkbookOverviewInventory ReadInventory(Excel.Workbook book, int worksheetTotal, string? sheetName)
+    {
+        Excel.Connections? connections = null;
+        Excel.Queries? queries = null;
+        try
+        {
+            connections = book.Connections;
+            try
+            {
+                queries = book.Queries;
+            }
+            catch (COMException ex) when (ComErrors.IsMemberUnavailable(ex))
+            {
+                // Older Excel versions lack Workbook.Queries. Unknown is distinct from zero.
+                queries = null;
+            }
+            return new WorkbookOverviewInventory
+            {
+                SheetName = sheetName,
+                WorkbookWorksheetCount = worksheetTotal,
+                WorkbookConnectionCount = connections.Count,
+                WorkbookQueryCount = queries?.Count
+            };
+        }
+        finally
+        {
+            ComUtilities.Release(ref queries);
+            ComUtilities.Release(ref connections);
+        }
+    }
+
+    private static void CountWorksheetObjects(Excel.Worksheet sheet, WorkbookOverviewInventory inventory)
+    {
+        Excel.Shapes? shapes = null;
+        Excel.ChartObjects? charts = null;
+        try
+        {
+            shapes = sheet.Shapes;
+            charts = (Excel.ChartObjects)sheet.ChartObjects();
+            inventory.ShapeCount += shapes.Count;
+            inventory.EmbeddedChartCount += charts.Count;
+            inventory.InspectedWorksheetCount++;
+        }
+        finally
+        {
+            ComUtilities.Release(ref charts);
+            ComUtilities.Release(ref shapes);
+        }
     }
 
     private static void ValidateInspectArguments(
@@ -292,6 +352,7 @@ public partial class WorkbookCommands
         bool includeTables,
         bool includeDefinedNames,
         bool includePreview,
+        bool includeInventory,
         int maxItems,
         int maxPreviewRows,
         int maxPreviewColumns,
@@ -306,7 +367,7 @@ public partial class WorkbookCommands
             throw new ArgumentException("rangeAddress requires includePreview=true.", nameof(rangeAddress));
         if (rangeAddress is not null && string.IsNullOrWhiteSpace(rangeAddress))
             throw new ArgumentException("rangeAddress cannot be empty or whitespace.", nameof(rangeAddress));
-        if (!includeSheets && !includeTables && !includeDefinedNames && !includePreview)
+        if (!includeSheets && !includeTables && !includeDefinedNames && !includePreview && !includeInventory)
             throw new ArgumentException("At least one overview section must be included.");
         if (maxItems is < 1 or > MaxOverviewItems)
             throw new ArgumentOutOfRangeException(nameof(maxItems), $"maxItems must be between 1 and {MaxOverviewItems}.");

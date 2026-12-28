@@ -491,6 +491,8 @@ internal sealed class BatchCommand : AsyncCommand<BatchCommand.Settings>
     {
         using var document = JsonDocument.Parse(args ?? "{}");
         var root = document.RootElement;
+        if (root.ValueKind == JsonValueKind.Object && root.TryGetProperty("originalControllerId", out var original))
+            OperationReceipts.ParseControllerId(original.ValueKind == JsonValueKind.String ? original.GetString() : null);
         return OperationReceipts.ParseId(root.ValueKind == JsonValueKind.Object
             && root.TryGetProperty("operationId", out var value) && value.ValueKind == JsonValueKind.String
             ? value.GetString() : null);

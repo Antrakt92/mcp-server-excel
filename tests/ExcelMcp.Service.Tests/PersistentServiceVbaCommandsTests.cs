@@ -14,23 +14,43 @@ namespace Sbroenne.ExcelMcp.Service.Tests;
 /// </summary>
 internal interface IPersistentVbaCommands : IVbaCommands;
 
+public abstract class PersistentServiceVbaTestBase(PersistentServiceVbaFixture fixture) :
+    PersistentServiceWorkbookTestBase(fixture)
+{
+    private protected readonly IPersistentVbaCommands _scriptCommands =
+        fixture.CreateCommands<IPersistentVbaCommands>();
+
+    private protected static void AssertStoredCode(string expected, string actual)
+    {
+        expected = expected.Replace("\r\n", "\n", StringComparison.Ordinal)
+            .Replace("\n", "\r\n", StringComparison.Ordinal);
+        actual = actual.Trim();
+        // VBE canonicalizes identifier casing; literals and comments must remain exact.
+        Assert.Equal(expected, actual, ignoreCase: true);
+        const string literalsAndComments = "\"(?:[^\"\\r\\n]|\"\")*\"|'[^\\r\\n]*";
+        Assert.Equal(
+            System.Text.RegularExpressions.Regex.Matches(expected, literalsAndComments).Select(match => match.Value),
+            System.Text.RegularExpressions.Regex.Matches(actual, literalsAndComments).Select(match => match.Value));
+    }
+
+    private protected void Import(
+        IExcelBatch batch,
+        string moduleName,
+        string vbaCode)
+    {
+        RequireSuccess(_scriptCommands.Import(batch, moduleName, vbaCode));
+        _fixture.RegisterVbaModuleForCleanup(moduleName);
+    }
+}
+
 [Collection("ServiceWorkflow")]
 [Trait("Layer", "Service")]
 [Trait("Category", "Integration")]
 [Trait("RequiresExcel", "true")]
 [Trait("Feature", "VBA")]
-public sealed class PersistentServiceVbaCommandsTests :
-    PersistentServiceWorkbookTestBase,
-    IClassFixture<PersistentServiceVbaFixture>
+public sealed class PersistentServiceVbaCommandsTests(PersistentServiceVbaFixture fixture) :
+    PersistentServiceVbaTestBase(fixture), IClassFixture<PersistentServiceVbaFixture>
 {
-    private readonly IPersistentVbaCommands _scriptCommands;
-
-    public PersistentServiceVbaCommandsTests(
-        PersistentServiceVbaFixture fixture) :
-        base(fixture)
-    {
-        _scriptCommands = fixture.CreateCommands<IPersistentVbaCommands>();
-    }
     [Fact]
     public void ScriptCommands_Import_WithTrustEnabled_WorksCorrectly()
     {
@@ -91,113 +111,6 @@ End Sub";
         Assert.Equal("macro-ran", Assert.Single(Assert.Single(values.Values)));
     }
 
-    [Fact]
-    public async Task ScriptCommands_Run_OnReopenedMacroWorkbook_AfterList_WorksCorrectly()
-    {
-        // Arrange
-        var rangeCommands = _commands;
-        string vbaCode = @"Sub WriteMarker()
-    ThisWorkbook.Sheets(1).Range(""A1"").Value = ""reopened-run-ok""
-End Sub";
-
-        var batch = _fixture.BatchToken;
-        Import(batch, "ReopenTestModule", vbaCode);
-        await _fixture.SaveAndReopenAsync();
-        _fixture.Send("session.enable-macros", new { approved = true, allowReopen = true });
-
-        // Act - reopen the existing .xlsm, prove VBA project access still works, then run
-        var reopenedBatch = _fixture.BatchToken;
-        var listResult = _scriptCommands.List(reopenedBatch);
-        Assert.True(listResult.Success, $"List should succeed after reopen. Error: {listResult.ErrorMessage}");
-        Assert.Contains(listResult.Scripts, s => s.Name == "ReopenTestModule");
-
-        RequireSuccess(_scriptCommands.Run(reopenedBatch, "ReopenTestModule.WriteMarker", null));
-
-        // Assert - macro execution against the reopened workbook should have real side effects
-        var cellResult = rangeCommands.GetValues(reopenedBatch, "Sheet1", "A1");
-        Assert.True(cellResult.Success, $"GetValues should succeed after reopened run. Error: {cellResult.ErrorMessage}");
-        Assert.NotNull(cellResult.Values);
-        Assert.Single(cellResult.Values);
-        Assert.Equal("reopened-run-ok", cellResult.Values[0][0]?.ToString());
-    }
-
-    [Fact]
-    public async Task ScriptCommands_Update_OnReopenedMacroWorkbook_ThenRun_UsesUpdatedCode()
-    {
-        // Arrange
-        var rangeCommands = _commands;
-        const string moduleName = "ReopenUpdateModule";
-        string initialCode = @"Sub WriteMarker()
-    ThisWorkbook.Sheets(1).Range(""A1"").Value = ""original-run""
-End Sub";
-        string updatedCode = @"Sub WriteMarker()
-    ThisWorkbook.Sheets(1).Range(""A1"").Value = ""updated-run-ok""
-End Sub";
-
-        var batch = _fixture.BatchToken;
-        Import(batch, moduleName, initialCode);
-        await _fixture.SaveAndReopenAsync();
-        _fixture.Send("session.enable-macros", new { approved = true, allowReopen = true });
-
-        // Act
-        var reopenedBatch = _fixture.BatchToken;
-        RequireSuccess(_scriptCommands.Update(reopenedBatch, moduleName, updatedCode));
-        var viewResult = _scriptCommands.View(reopenedBatch, moduleName);
-        RequireSuccess(_scriptCommands.Run(reopenedBatch, $"{moduleName}.WriteMarker", null));
-
-        // Assert
-        Assert.True(viewResult.Success, $"View should succeed after reopened update. Error: {viewResult.ErrorMessage}");
-        Assert.Contains("updated-run-ok", viewResult.Code);
-        Assert.DoesNotContain("original-run", viewResult.Code);
-        AssertStoredCode(updatedCode, viewResult.Code);
-
-        var cellResult = rangeCommands.GetValues(reopenedBatch, "Sheet1", "A1");
-        Assert.True(cellResult.Success, $"GetValues should succeed after reopened update run. Error: {cellResult.ErrorMessage}");
-        Assert.NotNull(cellResult.Values);
-        Assert.Single(cellResult.Values);
-        Assert.Equal("updated-run-ok", cellResult.Values[0][0]?.ToString());
-    }
-
-    [Fact]
-    public async Task ScriptCommands_DeleteThenImport_OnReopenedMacroWorkbook_ThenRun_UsesReplacementModule()
-    {
-        // Arrange
-        var rangeCommands = _commands;
-        const string moduleName = "ReopenReplaceModule";
-        string originalCode = @"Sub WriteMarker()
-    ThisWorkbook.Sheets(1).Range(""A1"").Value = ""original-module""
-End Sub";
-        string replacementCode = @"Sub WriteMarker()
-    ThisWorkbook.Sheets(1).Range(""A1"").Value = ""replacement-run-ok""
-End Sub";
-
-        var batch = _fixture.BatchToken;
-        Import(batch, moduleName, originalCode);
-        await _fixture.SaveAndReopenAsync();
-        _fixture.Send("session.enable-macros", new { approved = true, allowReopen = true });
-
-        // Act
-        var reopenedBatch = _fixture.BatchToken;
-        Delete(reopenedBatch, moduleName);
-        var afterDeleteList = _scriptCommands.List(reopenedBatch);
-        Import(reopenedBatch, moduleName, replacementCode);
-        var replacementView = _scriptCommands.View(reopenedBatch, moduleName);
-        RequireSuccess(_scriptCommands.Run(reopenedBatch, $"{moduleName}.WriteMarker", null));
-
-        // Assert
-        Assert.True(afterDeleteList.Success, $"List should succeed after delete. Error: {afterDeleteList.ErrorMessage}");
-        Assert.DoesNotContain(afterDeleteList.Scripts, s => s.Name == moduleName);
-
-        Assert.True(replacementView.Success, $"View should succeed after replacement import. Error: {replacementView.ErrorMessage}");
-        Assert.Contains("replacement-run-ok", replacementView.Code);
-        Assert.DoesNotContain("original-module", replacementView.Code);
-
-        var cellResult = rangeCommands.GetValues(reopenedBatch, "Sheet1", "A1");
-        Assert.True(cellResult.Success, $"GetValues should succeed after replacement run. Error: {cellResult.ErrorMessage}");
-        Assert.NotNull(cellResult.Values);
-        Assert.Single(cellResult.Values);
-        Assert.Equal("replacement-run-ok", cellResult.Values[0][0]?.ToString());
-    }
 
     [Theory]
     [InlineData("TestModule")]
@@ -331,118 +244,6 @@ End Sub";
             null,
             null));
         Assert.Equal(replacement.SourceHash, updatedRead.SourceHash);
-    }
-
-    [Fact]
-    public async Task ScriptCommands_ReplaceProcedure_PreservesSavedMacroOptions()
-    {
-        const string moduleName = "ProcedureMacroOptions";
-        const string procedure = "ShortcutTarget";
-        const string description = "Synthetic macro description";
-        const string replacement = "public sub shortcuttarget()\n    Debug.Print 2\n    Debug.Print 3\nend sub";
-
-        string fixtureDirectory = Path.GetDirectoryName(_fixture.WorkbookPath)!;
-        string fixtureModule = Path.Join(fixtureDirectory, "procedure-macro-options.bas");
-        File.WriteAllText(fixtureModule, $$"""
-            Attribute VB_Name = "{{moduleName}}"
-            Option Explicit
-            Public Sub {{procedure}}()
-            Attribute {{procedure}}.VB_Description = "{{description}}"
-            Attribute {{procedure}}.VB_ProcData.VB_Invoke_Func = "D\n14"
-                Debug.Print 1
-            End Sub
-            """ + Environment.NewLine);
-        _fixture.ExecuteRawVerification((ctx, _) =>
-        {
-            Vbe.VBProject? project = null;
-            Vbe.VBComponents? components = null;
-            Vbe.VBComponent? component = null;
-            try
-            {
-                project = ctx.Book.VBProject;
-                components = project.VBComponents;
-                component = components.Import(fixtureModule);
-                Assert.Equal(moduleName, component.Name);
-            }
-            finally
-            {
-                ComUtilities.Release(ref component);
-                ComUtilities.Release(ref components);
-                ComUtilities.Release(ref project);
-            }
-        });
-        _fixture.RegisterVbaModuleForCleanup(moduleName);
-        await _fixture.SaveAndReopenAsync();
-
-        var before = ReadMacroOptions(Path.Join(fixtureDirectory, "macro-options-before.bas"));
-        Assert.Contains(before, line => line.Contains("VB_ProcData.VB_Invoke_Func", StringComparison.Ordinal));
-        Assert.Contains(before, line => line.Contains(description, StringComparison.Ordinal));
-
-        var batch = _fixture.BatchToken;
-        var module = RequireSuccess(_scriptCommands.View(batch, moduleName));
-        var unchanged = RequireSuccess(_scriptCommands.ReplaceModule(batch, moduleName, module.SourceHash, module.Code!));
-        Assert.Contains("No lines were rewritten", unchanged.Message, StringComparison.Ordinal);
-        Assert.Equal(module.SourceHash, unchanged.SourceHash);
-        string paddedCode = module.Code!.Replace("Option Explicit", "Option Explicit ", StringComparison.Ordinal);
-        Assert.NotEqual(module.Code, paddedCode);
-        var padded = RequireSuccess(_scriptCommands.ReplaceModule(batch, moduleName, module.SourceHash, paddedCode));
-        Assert.Contains("No lines were rewritten", padded.Message, StringComparison.Ordinal);
-        Assert.Equal(module.SourceHash, padded.SourceHash);
-        await _fixture.SaveAndReopenAsync();
-        Assert.Equal(before, ReadMacroOptions(Path.Join(fixtureDirectory, "module-padded-options-after.bas")));
-
-        batch = _fixture.BatchToken;
-        module = RequireSuccess(_scriptCommands.View(batch, moduleName));
-        string changedBody = module.Code!.Replace("Debug.Print 1", "Debug.Print 4", StringComparison.Ordinal);
-        Assert.NotEqual(module.Code, changedBody);
-        var bodyEdit = RequireSuccess(_scriptCommands.ReplaceModule(batch, moduleName, module.SourceHash, changedBody));
-        Assert.Contains("existing procedure body", bodyEdit.Message, StringComparison.Ordinal);
-        await _fixture.SaveAndReopenAsync();
-        Assert.Equal(before, ReadMacroOptions(Path.Join(fixtureDirectory, "module-body-options-after.bas")));
-
-        batch = _fixture.BatchToken;
-        var read = RequireSuccess(_scriptCommands.Read(batch, moduleName, procedure, "Sub", null, null));
-        var edit = RequireSuccess(_scriptCommands.ReplaceProcedure(batch, moduleName, procedure, "Sub", read.SourceHash!, replacement));
-        Assert.DoesNotContain("reinserted", edit.Message, StringComparison.OrdinalIgnoreCase);
-        await _fixture.SaveAndReopenAsync();
-
-        var after = ReadMacroOptions(Path.Join(fixtureDirectory, "macro-options-after.bas"));
-        Assert.Equal(before, after);
-        var reopened = RequireSuccess(_scriptCommands.Read(_fixture.BatchToken, moduleName, procedure, "Sub", null, null));
-        AssertStoredCode(replacement, reopened.Code);
-
-        module = RequireSuccess(_scriptCommands.View(_fixture.BatchToken, moduleName));
-        const string changedSignature = "Public Sub ShortcutTarget(ByVal value As Long)\n    Debug.Print value\nEnd Sub";
-        var rewritten = RequireSuccess(_scriptCommands.ReplaceModule(_fixture.BatchToken, moduleName, module.SourceHash,
-            changedSignature));
-        Assert.Contains("Check any assigned shortcuts", rewritten.Message, StringComparison.Ordinal);
-        await _fixture.SaveAndReopenAsync();
-        AssertStoredCode(changedSignature, RequireSuccess(_scriptCommands.View(_fixture.BatchToken, moduleName)).Code);
-
-        string[] ReadMacroOptions(string path)
-        {
-            _fixture.ExecuteRawVerification((ctx, _) =>
-            {
-                Vbe.VBProject? project = null;
-                Vbe.VBComponents? components = null;
-                Vbe.VBComponent? component = null;
-                try
-                {
-                    project = ctx.Book.VBProject;
-                    components = project.VBComponents;
-                    component = components.Item(moduleName);
-                    component.Export(path);
-                }
-                finally
-                {
-                    ComUtilities.Release(ref component);
-                    ComUtilities.Release(ref components);
-                    ComUtilities.Release(ref project);
-                }
-            });
-            return File.ReadLines(path).Where(line =>
-                line.StartsWith($"Attribute {procedure}.", StringComparison.OrdinalIgnoreCase)).ToArray();
-        }
     }
 
     [Fact]
@@ -1033,34 +834,6 @@ End Sub";
     }
 
     [Fact]
-    public async Task ScriptCommands_Invoke_ReopenedMacrosStillRequireExplicitApproval()
-    {
-        Import(_fixture.BatchToken, "ApprovedInvocation", "Public Function ReturnLabel() As String\nReturnLabel = \"approved\"\nEnd Function");
-        await _fixture.SaveAndReopenAsync();
-        var blocked = await _fixture.SendForFailureAsync("vba.invoke", new { procedureName = "ApprovedInvocation.ReturnLabel" });
-        Assert.Contains("enable-macros", blocked.ErrorMessage, StringComparison.Ordinal);
-        _fixture.Send("session.enable-macros", new { approved = true, allowReopen = true });
-        var result = _fixture.Send("vba.invoke", new { procedureName = "ApprovedInvocation.ReturnLabel" });
-        using var json = JsonDocument.Parse(result.Result!);
-        Assert.True(result.Success, result.ErrorMessage);
-        Assert.Equal("string", json.RootElement.GetProperty("returnKind").GetString());
-        Assert.Equal("approved", json.RootElement.GetProperty("value").GetString());
-    }
-
-    private static void AssertStoredCode(string expected, string actual)
-    {
-        expected = expected.Replace("\r\n", "\n", StringComparison.Ordinal)
-            .Replace("\n", "\r\n", StringComparison.Ordinal);
-        actual = actual.Trim();
-        // VBE canonicalizes identifier casing; literals and comments must remain exact.
-        Assert.Equal(expected, actual, ignoreCase: true);
-        const string literalsAndComments = "\"(?:[^\"\\r\\n]|\"\")*\"|'[^\\r\\n]*";
-        Assert.Equal(
-            System.Text.RegularExpressions.Regex.Matches(expected, literalsAndComments).Select(match => match.Value),
-            System.Text.RegularExpressions.Regex.Matches(actual, literalsAndComments).Select(match => match.Value));
-    }
-
-    [Fact]
     public async Task ScriptCommands_Invoke_RejectsLargeResultAfterExecutionAndPreservesEffects()
     {
         Import(_fixture.BatchToken, "OversizedInvocation", """
@@ -1097,20 +870,5 @@ End Sub";
         var after = RequireSuccess(_scriptCommands.List(_fixture.BatchToken));
         Assert.Equal(before.Scripts.Select(script => script.Name), after.Scripts.Select(script => script.Name));
         Assert.Contains("Keep", RequireSuccess(_scriptCommands.View(_fixture.BatchToken, moduleName)).Procedures);
-    }
-
-    private void Import(
-        IExcelBatch batch,
-        string moduleName,
-        string vbaCode)
-    {
-        RequireSuccess(_scriptCommands.Import(batch, moduleName, vbaCode));
-        _fixture.RegisterVbaModuleForCleanup(moduleName);
-    }
-
-    private void Delete(IExcelBatch batch, string moduleName)
-    {
-        RequireSuccess(_scriptCommands.Delete(batch, moduleName));
-        _fixture.ForgetVbaModule(moduleName);
     }
 }

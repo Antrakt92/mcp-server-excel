@@ -212,7 +212,7 @@ internal sealed class Program
             {
                 branch.SetDescription("Session management. Use discover to find an already-open workbook, then attach --workbook-id without reopening it. WORKFLOW: open or attach -> use sessionId -> close (--save to persist). Use --show for IRM/auth prompts.");
                 branch.AddCommand<SessionDiscoverCommand>("discover")
-                    .WithDescription("Find already-open workbooks without reopening them. Results include controllerId, saved state and AutoSave setting.");
+                    .WithDescription("Find already-open workbooks without reopening them. Results include controllerId, controllerBuild (host, version and sourceCommit), saved state and AutoSave setting.");
                 branch.AddCommand<SessionAttachCommand>("attach")
                     .WithDescription("Attach to a workbook returned by session discover. Does not reopen the workbook; existing AutoSave remains unchanged.");
                 branch.AddCommand<SessionCreateCommand>("create")
@@ -232,11 +232,11 @@ internal sealed class Program
                 branch.AddCommand<SessionSaveCommand>("save")
                     .WithDescription("Save the current workbook without closing its session. Excel must be ready.");
                 branch.AddCommand<SessionListCommand>("list")
-                    .WithDescription("List sessions with canClose, closeReadiness, blocker details and recentCloseAttempts. A running daemon returns controllerId. If it changes, rediscover the workbook and check its state before continuing. A pending operation is not a completed or failed operation. activeOperations:0 does not prove Excel has finished. After a timeout, check the operation's outcome and inspect the workbook before repeating a change. Confirmed blocking dialogs automatically reveal Excel and include readable dialog text in blockingMessage; partial or unavailable reads are reported. Ask the user to respond in Excel. Dialog types are not identified and input values are not read.");
+                    .WithDescription("List sessions with canClose, closeReadiness, blocker details and recentCloseAttempts. A running daemon returns controllerId and controllerBuild (host, version and sourceCommit). If controllerId changes, rediscover the workbook and check its state before continuing. A pending operation is not a completed or failed operation. activeOperations:0 does not prove Excel has finished. After a timeout, check the operation's outcome and inspect the workbook before repeating a change. Confirmed blocking dialogs automatically reveal Excel and include readable dialog text in blockingMessage; partial or unavailable reads are reported. Ask the user to respond in Excel. Dialog types are not identified and input values are not read.");
                 branch.AddCommand<SessionProcessDiagnosticsCommand>("process-diagnostics")
                     .WithDescription("Inspect resources or recorded process exit for a workbook session");
                 branch.AddCommand<SessionOperationResultCommand>("operation-result")
-                    .WithDescription("Look up a tracked table.append, session.save, or vba.invoke command by operation ID and session.");
+                    .WithDescription("Look up a tracked range.patch-cells, table.append, session.save, or vba.invoke command by operation ID and session.");
                 branch.AddCommand<SessionAuditPrintCommand>("audit-print")
                     .WithDescription("Check saved XLSX/XLSM print areas or a range without opening Excel. Reports formula and cache status, hidden rows and columns, and saved errors without cell values or formula text. Check complete for unresolved scopes or truncated details. Cached results may be stale.");
                 branch.AddCommand<SessionComparePackagesCommand>("compare-packages")

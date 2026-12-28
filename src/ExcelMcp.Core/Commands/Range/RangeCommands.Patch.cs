@@ -9,22 +9,51 @@ namespace Sbroenne.ExcelMcp.Core.Commands.Range;
 public partial class RangeCommands
 {
     /// <inheritdoc />
+    public RangePatchPreviewResult PreviewPatch(IExcelBatch batch, string sheetName, RangePatchOptions patchOptions)
+    {
+        var edits = PrepareCellEdits(patchOptions);
+        return batch.Execute((context, cancellationToken) =>
+        {
+            var conflicts = FindPatchConflicts(context, sheetName, edits, cancellationToken);
+            return new RangePatchPreviewResult
+            {
+                Success = true,
+                FilePath = batch.WorkbookPath,
+                SheetName = sheetName,
+                CheckedCount = edits.Count,
+                ConflictAddresses = conflicts,
+                WouldWriteAddresses = conflicts.Count == 0
+                    ? edits.Where(edit => edit.RequiresWrite).Select(edit => edit.Address).ToList()
+                    : []
+            };
+        });
+    }
+
+    private static List<string> FindPatchConflicts(ExcelContext context, string sheetName,
+        List<PreparedCellEdit> edits, CancellationToken cancellationToken)
+    {
+        List<string> conflicts = [];
+        foreach (var edit in edits)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!WithPatchCell(context, sheetName, edit.Address, cell =>
+            {
+                ValidatePatchTarget(context, cell, edit);
+                return PatchCellMatches(context, cell, edit.Expected);
+            }))
+                conflicts.Add(edit.Address);
+        }
+        return conflicts;
+    }
+
+    /// <inheritdoc />
     public RangePatchResult PatchCells(IExcelBatch batch, string sheetName, RangePatchOptions patchOptions)
     {
         var edits = PrepareCellEdits(patchOptions);
         return batch.Execute((context, cancellationToken) =>
         {
             var result = new RangePatchResult { FilePath = batch.WorkbookPath, SheetName = sheetName };
-            foreach (var edit in edits)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                if (!WithPatchCell(context, sheetName, edit.Address, cell =>
-                {
-                    ValidatePatchTarget(context, cell, edit);
-                    return PatchCellMatches(context, cell, edit.Expected);
-                }))
-                    result.ConflictAddresses.Add(edit.Address);
-            }
+            result.ConflictAddresses.AddRange(FindPatchConflicts(context, sheetName, edits, cancellationToken));
 
             if (result.ConflictAddresses.Count > 0)
                 return PatchConflict(result);

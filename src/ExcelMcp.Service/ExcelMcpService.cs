@@ -461,6 +461,8 @@ public sealed class ExcelMcpService : IDisposable
         try
         {
             // Only these commands execute one native callback after the write-access preflight.
+            if (request.Command == "range.patch-cells" && request.LateNativeCompletion is Task<RangePatchResult> patch)
+                return WrapResult(JsonSerializer.Serialize(await patch.ConfigureAwait(false), ServiceProtocol.JsonOptions));
             if (request.Command == "table.append" && request.LateNativeCompletion is Task<OperationResult> append)
                 return WrapResult(JsonSerializer.Serialize(await append.ConfigureAwait(false), ServiceProtocol.JsonOptions));
             if (request.Command == "vba.invoke" && request.LateNativeCompletion is Task<VbaInvokeResult> invoke)
@@ -511,7 +513,8 @@ public sealed class ExcelMcpService : IDisposable
         ["approved"] = "true only after explicit approval of this action on the selected workbook",
         ["allowRememberedTrust"] = "true only after approval that Excel can remember this file as trusted",
         ["allowReopen"] = "true only after separate approval to close and reopen the saved workbook; opening macros can run",
-        ["operationId"] = "UUID from a tracked table.append, session.save, or vba.invoke request",
+        ["originalControllerId"] = "optional UUID of the original controller for diagnostic history",
+        ["operationId"] = "UUID from a tracked range.patch-cells, table.append, session.save, or vba.invoke request",
         ["includeCrashEvent"] = "whether to check the local Windows Application log for a confirmed abnormal exit",
         ["includeWindows"] = "whether to sample top-level windows of the live owned process",
     };
@@ -527,7 +530,7 @@ public sealed class ExcelMcpService : IDisposable
             "attach" => ["workbookId"],
             "enable-editing" or "enable-connections" => ["approved", "allowRememberedTrust"],
             "enable-macros" => ["approved", "allowReopen"],
-            "operation-result" => ["operationId"],
+            "operation-result" => ["operationId", "originalControllerId"],
             "process-diagnostics" => ["includeCrashEvent", "includeWindows"],
             "compare-packages" => ["beforePath", "afterPath", "allowedParts", "includeStructure", "includeVbaProject", "includeCellChanges"],
             "audit-print" => ["filePath", "sheetName", "rangeAddress", "summaryOnly"],
@@ -1478,7 +1481,7 @@ public sealed class ExcelMcpService : IDisposable
     private static string SerializeRangePatchState(RangePatchResult patch, string? outcome = null) =>
         JsonSerializer.Serialize(new
         {
-            outcome,
+            outcome = outcome ?? (patch.UnconfirmedAddress is not null ? "unknown" : null),
             patch.SheetName,
             patch.WriteReturnedAddresses,
             patch.ConfirmedAddresses,

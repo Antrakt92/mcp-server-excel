@@ -216,7 +216,11 @@ Do not terminate unrelated Excel or MCP processes during recovery. See [recovery
 
 ## Command coverage
 
-The combined catalogue provides **64 MCP tools across 33 feature areas, with 453 operations**. Browse [all 453 operations](FEATURES.md) or inspect the connected server's tool descriptions. The build checks these counts against the compiled contracts.
+The development branch includes `range.preview-patch` and `vba.compile`.
+The 5.22.0 release has 453 operations. Check the connected tool schema before
+using features from this branch.
+
+The combined catalogue provides **64 MCP tools across 33 feature areas, with 455 operations**. Browse [all 455 operations](FEATURES.md) or inspect the connected server's tool descriptions. The build checks these counts against the compiled contracts.
 
 Find this fork on [Glama](https://glama.ai/mcp/servers/Antrakt92/mcp-server-excel) and in the [MCP Registry](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.Antrakt92%2Fmcp-server-excel/versions/latest). The [upstream README](README.upstream.md) links to the original distribution.
 

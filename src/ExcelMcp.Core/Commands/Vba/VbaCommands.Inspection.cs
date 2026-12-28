@@ -111,7 +111,8 @@ public partial class VbaCommands
         string? moduleName = null,
         bool wholeWord = false,
         bool matchCase = false,
-        int maxMatches = 50)
+        int maxMatches = 50,
+        bool qualifiedReferencesOnly = false)
     {
         EnsureVbaFile(batch.WorkbookPath);
         if (string.IsNullOrWhiteSpace(searchText) || searchText.Contains('\r') || searchText.Contains('\n'))
@@ -126,6 +127,8 @@ public partial class VbaCommands
         {
             throw InvalidVbaInput("moduleName cannot be empty when supplied.");
         }
+        var target = qualifiedReferencesOnly ? VbaQualifiedReferences.Parse(searchText, matchCase)
+            ?? throw InvalidVbaInput("Qualified reference searches require Module or Module.Member identifiers.") : null;
 
         return batch.Execute((ctx, ct) =>
         {
@@ -138,7 +141,15 @@ public partial class VbaCommands
                 components = project.VBComponents;
                 int count = Convert.ToInt32(components.Count, CultureInfo.InvariantCulture);
                 bool foundModule = moduleName is null;
-                var result = new VbaSearchResult { Success = true, FilePath = batch.WorkbookPath };
+                var result = new VbaSearchResult
+                {
+                    Success = true,
+                    FilePath = qualifiedReferencesOnly ? null : batch.WorkbookPath,
+                    QualifiedReferenceLimitations = qualifiedReferencesOnly
+                        ? ["lexicalCandidatesOnly", "shadowingAndConditionalCompilationUnresolved",
+                           "dynamicAndUnqualifiedCallsExcluded", "singleLineBareQualifierOnly"]
+                        : null
+                };
                 for (int index = 1; index <= count; index++)
                 {
                     ct.ThrowIfCancellationRequested();
@@ -161,6 +172,19 @@ public partial class VbaCommands
                         }
 
                         int lineCount = Convert.ToInt32(codeModule.CountOfLines, CultureInfo.InvariantCulture);
+                        if (target is not null)
+                        {
+                            var comments = new VbaModuleSource.CommentScanner();
+                            for (int first = 1; first <= lineCount; first += MaximumVbaReadLines)
+                            {
+                                ct.ThrowIfCancellationRequested();
+                                int length = Math.Min(MaximumVbaReadLines, lineCount - first + 1);
+                                string source = ReadLines(codeModule, first, length);
+                                target.Collect(source, name, first, length, ref comments, result, maxMatches);
+                                if (result.HasMore) return result;
+                            }
+                            continue;
+                        }
                         int line = 1;
                         int column = 1;
                         while (line <= lineCount)

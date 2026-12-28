@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using Sbroenne.ExcelMcp.ComInterop.Session;
+using Sbroenne.ExcelMcp.Core.Commands.Range;
 using Sbroenne.ExcelMcp.Core.Commands.Table;
 using Sbroenne.ExcelMcp.Core.Models;
 using Sbroenne.ExcelMcp.Service.Workers;
@@ -706,6 +707,69 @@ public sealed class OperationReceiptsTests
         Assert.Equal("completed", receipt.GetProperty("state").GetString());
         Assert.False(receipt.TryGetProperty("result", out _));
         Assert.DoesNotContain(value, receipt.GetRawText(), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(true, "completed")]
+    [InlineData(false, "failed")]
+    public async Task TrackedPatchWaitsForLateExcelReadback(bool success, string expectedState)
+    {
+        const string command = "range.patch-cells";
+        const string session = "target";
+        using var service = new ExcelMcpService();
+        var completion = new TaskCompletionSource<RangePatchResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var request = new ServiceRequest { Command = command, SessionId = session, LateNativeCompletion = completion.Task };
+        var id = Guid.NewGuid();
+        Assert.Equal(id, OperationReceipts.ValidateTracking(command, id.ToString("D")));
+        var receipts = new OperationReceipts();
+        Assert.Equal(OperationReceipts.Admission.Accepted, receipts.TryBegin(id, command, session, out var operation));
+        var pending = service.ResolveLateNativeResponseAsync(request);
+        Assert.False(pending.IsCompleted);
+        Assert.Equal("pending", Lookup(receipts, id, session).GetProperty("state").GetString());
+        var patch = new RangePatchResult { Success = success, SheetName = "Orders" };
+        if (success)
+            patch.ConfirmedAddresses.Add("B2");
+        else
+        {
+            patch.ConflictAddresses.Add("B2");
+            patch.ErrorCategory = "Conflict";
+            patch.ErrorMessage = "Unexpected value";
+        }
+        completion.SetResult(patch);
+        receipts.Complete(operation, Assert.IsType<ServiceResponse>(await pending));
+        var receipt = Lookup(receipts, id, session);
+        Assert.Equal(expectedState, receipt.GetProperty("state").GetString());
+        Assert.Equal(command, receipt.GetProperty("command").GetString());
+        var result = receipt.GetProperty("result");
+        Assert.Equal(success, result.GetProperty("success").GetBoolean());
+        if (success)
+            Assert.Equal("B2", result.GetProperty("confirmedAddresses")[0].GetString());
+        else
+            Assert.Equal("Conflict", result.GetProperty("errorCategory").GetString());
+        Assert.Equal(OperationReceipts.Admission.Duplicate, receipts.TryBegin(id, command, session, out _));
+    }
+
+    [Fact]
+    public void OriginalControllerPreventsAttributingAnotherControllersReceiptToTheSameRequest()
+    {
+        var current = Guid.NewGuid();
+        var receipts = new OperationReceipts(controllerId: current);
+        var id = Guid.NewGuid();
+        var session = Guid.NewGuid().ToString("N");
+        Assert.Equal(OperationReceipts.Admission.Accepted, receipts.TryBegin(id, "session.save", session, out _));
+        JsonElement Read(string originalControllerId)
+        {
+            var args = JsonSerializer.Serialize(new { operationId = id, originalControllerId });
+            ExcelMcpService.ValidateSessionActionArguments("operation-result", args);
+            using var json = JsonDocument.Parse(receipts.Lookup(args, session).Result!);
+            return json.RootElement.Clone();
+        }
+        Assert.Equal("pending", Read(current.ToString("D")).GetProperty("state").GetString());
+        var different = Read(Guid.NewGuid().ToString("D"));
+        Assert.Equal("unknown", different.GetProperty("state").GetString());
+        Assert.Equal("disabled", different.GetProperty("historicalEvidence").GetProperty("status").GetString());
+        Assert.False(different.TryGetProperty("command", out _));
+        Assert.Throws<ArgumentException>(() => Read("invalid"));
     }
 
     private static JsonElement Lookup(OperationReceipts receipts, Guid id, string sessionId)

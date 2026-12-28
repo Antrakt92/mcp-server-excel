@@ -74,7 +74,7 @@ See [window management](window.md#visibility-and-placement).
 - Report what actually succeeded, the saved file when relevant, and any remaining
   failure. Do not present an attempted action as a completed result.
 
-To track the outcome of `table.append`, `session.save`, or `vba.invoke`, put a
+To track the outcome of `range.patch-cells`, `table.append`, `session.save`, or `vba.invoke`, put a
 fresh UUID in the batch entry's `operationId`, beside `command` and `sessionId`.
 Use it only once.
 
@@ -83,9 +83,11 @@ action `operation-result` (`operation_id`, `workbook_session_id`) or
 `excelcli session operation-result --operation-id <UUID> --session <ID>`.
 A receipt is `pending` while the host waits for the original operation,
 `completed` when that operation succeeded, `partially-applied` when an append
-failed after its table expansion was verified, or `failed` when the operation
-returned another error. Failure can leave workbook changes. `unknown` means the host has no
-confirmed result. Inspect the affected workbook before sending a replacement
+failed after verified table expansion or a failed patch has returned writes
+with no remaining uncertainty, or `failed` for another confirmed failure.
+Failure can leave workbook changes. An unconfirmed write takes precedence.
+Even if earlier setters returned, a failed readback can yield `unknown`.
+A batch stops on an unknown write outcome even without stop-on-error. Inspect the affected workbook before sending a replacement
 command. A completed append can still require a separate save. A completed
 VBA invocation confirms the result of the macro call. Verify the intended
 workbook effects separately. If the formatted result exceeds 8 KiB, the receipt

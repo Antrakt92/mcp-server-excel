@@ -521,6 +521,7 @@ public sealed class BatchCommandTests : IDisposable
     [InlineData("service.shutdown", "{}")]
     [InlineData("session.list", "{}")]
     [InlineData("session.operation-result", """{"operationId":"3e5b3e78-5c0b-4867-be55-e394d00203b0"}""")]
+    [InlineData("session.operation-result", """{"operationId":"3e5b3e78-5c0b-4867-be55-e394d00203b0","originalControllerId":"c4ceb237-61a9-4cca-bb0b-f1570097d209"}""")]
     [InlineData("session.process-diagnostics", """{"includeWindows":true}""")]
     public async Task Batch_ControlAfterOrdinaryWork_KeepsBoundedControlRoute(string command, string commandArgs)
     {

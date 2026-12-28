@@ -27,7 +27,8 @@ public sealed class WorkbookOverviewProtocolTests(RecordingProgramTransportFixtu
             maxPreviewRows = 3,
             maxPreviewColumns = 4,
             maxCellCharacters = 20,
-            maxPreviewCharacters = 123
+            maxPreviewCharacters = 123,
+            includeInventory = true
         }, ServiceProtocol.JsonOptions);
         var call = await fixture.CallToolAsync("workbook_read", new()
         {
@@ -43,7 +44,8 @@ public sealed class WorkbookOverviewProtocolTests(RecordingProgramTransportFixtu
             ["max_preview_rows"] = 3,
             ["max_preview_columns"] = 4,
             ["max_cell_characters"] = 20,
-            ["max_preview_characters"] = 123
+            ["max_preview_characters"] = 123,
+            ["include_inventory"] = true
         }, RecordingToolTest.Success("""{"success":true}"""), "workbook.inspect", expectedArgs);
 
         Assert.False(call.Result.IsError);
@@ -62,5 +64,6 @@ public sealed class WorkbookOverviewProtocolTests(RecordingProgramTransportFixtu
         Assert.True(properties.TryGetProperty("max_preview_rows", out _));
         Assert.True(properties.TryGetProperty("max_preview_columns", out _));
         Assert.True(properties.TryGetProperty("max_preview_characters", out _));
+        Assert.True(properties.TryGetProperty("include_inventory", out _));
     }
 }
