@@ -124,6 +124,19 @@ internal sealed class ExcelWorkerClient
         return released.Response;
     }
 
+    internal static async Task<T> AwaitResponseAsync<T>(
+        Task<T> response, Task exited, Process process, CancellationToken deadline)
+    {
+        var completed = await Task.WhenAny(response, exited).WaitAsync(deadline);
+        // A release asks the worker to exit after sending its reply. The process
+        // signal can arrive before JSON-RPC delivers that reply to this caller.
+        // Drain only that handshake within its original deadline, never infer success.
+        if (completed == exited && exited.IsCompletedSuccessfully && !response.IsCompleted
+            && (typeof(T) != typeof(WorkerRelease) || process.ExitCode != 0))
+            throw new IOException($"Excel worker {process.Id} exited while its response was pending (exit code {process.ExitCode}). Its workbook outcome is unconfirmed; no work was repeated.");
+        return await response.WaitAsync(deadline);
+    }
+
     private Process OpenWorkerProcess()
     {
         try
@@ -164,10 +177,7 @@ internal sealed class ExcelWorkerClient
             using var connection = (IDisposable)proxy;
             var response = invoke(proxy);
             invoked = true;
-            var completed = await Task.WhenAny(response, exited).WaitAsync(deadline.Token);
-            if (completed == exited && exited.IsCompletedSuccessfully && !response.IsCompleted)
-                throw new IOException($"Excel worker {process.Id} exited while its response was pending (exit code {process.ExitCode}). Its workbook outcome is unconfirmed; no work was repeated.");
-            return await response.WaitAsync(deadline.Token);
+            return await AwaitResponseAsync(response, exited, process, deadline.Token);
         }
         catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested
             && (invoked || !connectionCancellation.IsCancellationRequested))
