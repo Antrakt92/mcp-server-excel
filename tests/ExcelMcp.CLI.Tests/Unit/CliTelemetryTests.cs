@@ -99,18 +99,22 @@ public sealed class CliTelemetryTests
     }
 
     [Theory]
-    [InlineData("target", true)]
-    [InlineData("other", false)]
-    public async Task SaveReceipt_TelemetryRequiresTheRequestedSession(string sessionId, bool confirmed)
+    [InlineData("session.save", null, "target", true, true)]
+    [InlineData("session.save", null, "other", true, false)]
+    [InlineData("session.close", """{"save":true}""", "target", false, false)]
+    [InlineData("session.close", """{"save":true}""", "target", true, true)]
+    [InlineData("session.close", """{"save":false}""", "target", false, true)]
+    public async Task SaveReceipt_TelemetryRequiresTheRequestedSession(
+        string command, string? args, string sessionId, bool saved, bool confirmed)
     {
-        var request = new ServiceRequest { Command = "session.save", SessionId = "target" };
+        var request = new ServiceRequest { Command = command, SessionId = "target", Args = args };
         bool? trackedSuccess = null;
         string? failure = null;
         await CliTelemetry.TrackCommandAsync(request,
             () => Task.FromResult(new ServiceResponse
             {
                 Success = true,
-                Result = JsonSerializer.Serialize(new { saved = true, sessionId })
+                Result = JsonSerializer.Serialize(new { saved, sessionId })
             }),
             (_, _, succeeded, category, _) =>
             {

@@ -47,6 +47,9 @@ public sealed class ServiceRequest
     /// <summary>Optional caller-selected receipt ID for a supported workbook command.</summary>
     public string? OperationId { get; init; }
 
+    internal static bool RequestsCloseSave(string command, string? args) =>
+        command == "session.close" && ServiceRegistry.DeserializeArgs<SessionCloseArgs>(args)?.Save == true;
+
     // Host-only cancellation of this request's unstarted Excel work; never serialized.
     internal CancellationToken CallerCancellation { get; set; }
     internal Task? LateNativeCompletion { get; set; }
@@ -90,18 +93,19 @@ public sealed class ServiceResponse
     public string? Result { get; init; }
 
     private const string UnconfirmedSave = "Excel did not confirm the save. Inspect the workbook before continuing.";
+    private const string UnconfirmedClose = "Excel did not confirm the requested close or save. Inspect session status and the saved workbook before continuing.";
     private const string InvalidStartup = "Workbook startup returned no valid session ID. Inspect session status before continuing.";
 
     private static bool StartsSession(string command) => command is "session.open" or "session.create" or "session.attach";
 
-    private ResultJson ReadPayload(string command, JsonDocumentOptions options, string? requestSessionId = null)
+    private ResultJson ReadPayload(string command, JsonDocumentOptions options, string? requestSessionId = null, bool closeWithSave = false)
     {
         var partialState = PartialState;
         // A successful service shutdown can carry a legacy plain-text warning.
         if (Success && command == "service.shutdown" && partialState is not null)
             partialState = JsonSerializer.Serialize(new { shutdownWarning = partialState }, ServiceProtocol.JsonOptions);
 
-        if (StartsSession(command) || command == "session.save")
+        if (StartsSession(command) || command is "session.save" or "session.close")
             options.AllowDuplicateProperties = false;
         var result = ResultJson.Read(Result, command, options, Success, ErrorMessage, ErrorCategory,
             SessionId, ExceptionType, HResult, InnerError, partialState, ServiceRegistry.GetResultContract(command));
@@ -116,20 +120,22 @@ public sealed class ServiceResponse
                 return Unconfirmed("Workbook startup was not confirmed. Inspect session status before continuing.",
                     startup["sessionId"]!.GetValue<string>());
         }
-        else if (command == "session.save")
+        else if (command is "session.save" or "session.close")
         {
+            var unconfirmed = command == "session.close" ? UnconfirmedClose : UnconfirmedSave;
             // Error normalization prefers the envelope ID over an ID in the payload.
-            // A refusal from a different workbook does not settle this save.
+            // A refusal from a different workbook does not settle a save or close.
             var data = !result.Success && Result is not null
                 ? JsonNode.Parse(Result, documentOptions: options) as JsonObject
                 : result.Data as JsonObject;
             if (!MatchesSession(data, requestSessionId))
-                throw new JsonException(UnconfirmedSave);
+                throw new JsonException(unconfirmed);
             if (result.Success && result.CompletionUnconfirmed)
-                return Unconfirmed(UnconfirmedSave, requestSessionId ?? SessionId);
-            if (result.Success && (data?["saved"] is not JsonValue field || !field.TryGetValue<bool>(out var saved) || !saved))
-                return ReadMalformedResult(command, requestSessionId, new JsonException(UnconfirmedSave),
-                    UnconfirmedSave, readOnly: false, result.PartialState);
+                return Unconfirmed(unconfirmed, requestSessionId ?? SessionId);
+            if (result.Success && (command == "session.save" || closeWithSave) &&
+                (data?["saved"] is not JsonValue field || !field.TryGetValue<bool>(out var saved) || !saved))
+                return ReadMalformedResult(command, requestSessionId, new JsonException(unconfirmed),
+                    unconfirmed, readOnly: false, result.PartialState, command == "session.close" ? result : null);
         }
         return result;
 
@@ -157,19 +163,28 @@ public sealed class ServiceResponse
         }
     }
 
-    internal ResultJson ReadCommandResult(string command, JsonDocumentOptions documentOptions = default, string? requestSessionId = null)
+    internal ResultJson ReadCommandResult(ServiceRequest request, JsonDocumentOptions documentOptions = default) =>
+        ReadCommandResult(request.Command, documentOptions, request.SessionId,
+            Success && ServiceRequest.RequestsCloseSave(request.Command, request.Args));
+
+    internal ResultJson ReadCommandResult(string command, JsonDocumentOptions documentOptions = default, string? requestSessionId = null,
+        bool closeWithSave = false)
     {
         if (command == "service.status")
             return ReadServiceStatus(out _);
         try
         {
-            return ReadPayload(command, documentOptions, requestSessionId);
+            return ReadPayload(command, documentOptions, requestSessionId, closeWithSave);
         }
-        catch (JsonException ex) when (command == "session.save" || StartsSession(command))
+        catch (JsonException ex) when (command is "session.save" or "session.close" || StartsSession(command))
         {
-            var saving = command == "session.save";
-            return ReadMalformedResult(command, saving ? requestSessionId : null, ex,
-                saving ? UnconfirmedSave : InvalidStartup, readOnly: false);
+            var message = command switch
+            {
+                "session.save" => UnconfirmedSave,
+                "session.close" => UnconfirmedClose,
+                _ => InvalidStartup
+            };
+            return ReadMalformedResult(command, StartsSession(command) ? null : requestSessionId, ex, message, readOnly: false);
         }
     }
 
@@ -206,7 +221,7 @@ public sealed class ServiceResponse
         Justification = "The fallback preserves the original service error or reports an invalid reply explicitly. Only malformed optional state is omitted.")]
     internal ResultJson ReadMalformedResult(
         string command, string? requestSessionId, Exception parseError, string invalidResponseMessage, bool readOnly,
-        JsonNode? verifiedState = null)
+        JsonNode? verifiedState = null, ResultJson? verifiedClose = null)
     {
         JsonElement? retainedState = null;
         if ((verifiedState?.ToJsonString() ?? PartialState) is { } state)
@@ -231,10 +246,23 @@ public sealed class ServiceResponse
                 message = "Command completion could not be confirmed after an invalid reply. Inspect the affected session before continuing.",
                 operationPartialState = retainedState
             }, ServiceProtocol.JsonOptions);
-        return ResultJson.Read(null, command, delivered: false,
+        // A matched close reply can explain why no save occurred. Keep its diagnostics
+        // without forwarding any unconfirmed saved flag or other outcome fields.
+        JsonObject? diagnostics = null;
+        if (verifiedClose is not null)
+        {
+            diagnostics = [];
+            if (verifiedClose.Warnings is { } warnings)
+                diagnostics["warnings"] = warnings.DeepClone();
+            if (verifiedClose.Data is JsonObject close)
+                foreach (var key in new[] { "message", "closeTimingsMs" })
+                    if (close[key] is { } value)
+                        diagnostics[key] = value.DeepClone();
+        }
+        return ResultJson.Read(diagnostics?.ToJsonString(), command, delivered: false,
             message: (!Success ? ErrorMessage : null) ?? invalidResponseMessage,
             category: (!Success ? ErrorCategory : null) ?? "InvalidResponse",
-            sessionId: command == "session.save" ? requestSessionId ?? SessionId : SessionId ?? requestSessionId,
+            sessionId: command is "session.save" or "session.close" ? requestSessionId ?? SessionId : SessionId ?? requestSessionId,
             exceptionType: ExceptionType ?? parseError.GetType().Name,
             hresult: HResult, innerError: InnerError, partialState: partialState);
     }
@@ -245,7 +273,8 @@ public sealed class ServiceResponse
         string? result = Result;
         try
         {
-            completionUnconfirmed = ReadPayload(request.Command, default, request.SessionId).CompletionUnconfirmed;
+            completionUnconfirmed = ReadPayload(request.Command, default, request.SessionId,
+                Success && ServiceRequest.RequestsCloseSave(request.Command, request.Args)).CompletionUnconfirmed;
         }
         catch (JsonException)
         {

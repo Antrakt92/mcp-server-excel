@@ -672,7 +672,7 @@ public sealed class ExcelMcpService : IDisposable
         Justification = "Preserve failure and native evidence from the original batch on fatal disconnection or an unconfirmed close readiness check.")]
     private ServiceResponse HandleSessionClose(ServiceRequest request)
     {
-        var shouldSave = RequestsCloseSave(request);
+        var shouldSave = ServiceRequest.RequestsCloseSave(request.Command, request.Args);
 
         if (string.IsNullOrWhiteSpace(request.SessionId))
         {
@@ -740,9 +740,6 @@ public sealed class ExcelMcpService : IDisposable
         };
     }
 
-    private static bool RequestsCloseSave(ServiceRequest request) =>
-        ServiceRegistry.DeserializeArgs<SessionCloseArgs>(request.Args)?.Save == true;
-
     private static ServiceResponse WithInitialSaveEvidence(ServiceResponse response, bool initialSaveConfirmed)
     {
         if (!initialSaveConfirmed)
@@ -787,7 +784,7 @@ public sealed class ExcelMcpService : IDisposable
 
     internal static ServiceResponse AlreadyClosedResponse(ServiceRequest request, bool saved)
     {
-        if (!saved && RequestsCloseSave(request))
+        if (!saved && ServiceRequest.RequestsCloseSave(request.Command, request.Args))
             return new ServiceResponse
             {
                 Success = false,

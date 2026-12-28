@@ -645,6 +645,32 @@ public sealed class FileToolRecordingContractTests(
         Assert.False(result.RootElement.TryGetProperty("saved", out _));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task CloseWithSave_RequiresConfirmedSave(bool confirmed)
+    {
+        var (result, requests) = await _fixture.CallSequenceAsync("file", new Dictionary<string, object?>
+        {
+            ["action"] = "close",
+            ["workbook_session_id"] = "target",
+            ["save"] = true
+        }, new ServiceResponse
+        {
+            Success = true,
+            Result = confirmed ? """{"success":true,"saved":true}""" : ClosedWithoutSave
+        });
+
+        RecordingToolTest.AssertRequest(Assert.Single(requests), "session.close", "target", """{"save":true}""");
+        var root = Assert.IsType<JsonElement>(result.StructuredContent);
+        Assert.Equal(confirmed, root.GetProperty("success").GetBoolean());
+        Assert.Equal(!confirmed, result.IsError == true);
+        if (confirmed)
+            Assert.True(root.GetProperty("saved").GetBoolean());
+        else
+            Assert.Equal("unknown", root.GetProperty("partialState").GetProperty("outcome").GetString());
+    }
+
     [Fact]
     public async Task Close_DispatchesExactSessionAndSaveDefault()
     {

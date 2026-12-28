@@ -34,6 +34,23 @@ public class PivotChartStrategy : IChartStrategy
         }
     }
 
+    private static string ReadLinkedPivotTableName(Excel.Chart chart)
+    {
+        Excel.PivotLayout? pivotLayout = null;
+        Excel.PivotTable? pivotTable = null;
+        try
+        {
+            pivotLayout = chart.PivotLayout;
+            pivotTable = pivotLayout.PivotTable;
+            return pivotTable.Name?.ToString() ?? string.Empty;
+        }
+        finally
+        {
+            ComUtilities.Release(ref pivotTable!);
+            ComUtilities.Release(ref pivotLayout!);
+        }
+    }
+
     /// <inheritdoc />
     public ChartInfo GetInfo(Excel.Chart chart, string chartName, string sheetName, Excel.Shape shape)
     {
@@ -51,20 +68,7 @@ public class PivotChartStrategy : IChartStrategy
 
         (info.TopLeftCell, info.BottomRightCell, info.Placement) = ChartPositionHelpers.ReadAnchors(shape);
 
-        // Get linked PivotTable name
-        Excel.PivotLayout? pivotLayout = null;
-        Excel.PivotTable? pivotTable = null;
-        try
-        {
-            pivotLayout = chart.PivotLayout;
-            pivotTable = pivotLayout.PivotTable;
-            info.LinkedPivotTable = pivotTable.Name?.ToString() ?? string.Empty;
-        }
-        finally
-        {
-            ComUtilities.Release(ref pivotTable!);
-            ComUtilities.Release(ref pivotLayout!);
-        }
+        info.LinkedPivotTable = ReadLinkedPivotTableName(chart);
 
         info.SeriesCount = ChartSeriesReader.Count(chart);
 
@@ -89,20 +93,7 @@ public class PivotChartStrategy : IChartStrategy
 
         (info.TopLeftCell, info.BottomRightCell, info.Placement) = ChartPositionHelpers.ReadAnchors(shape);
 
-        // Get linked PivotTable name
-        Excel.PivotLayout? pivotLayout = null;
-        Excel.PivotTable? pivotTable = null;
-        try
-        {
-            pivotLayout = chart.PivotLayout;
-            pivotTable = pivotLayout.PivotTable;
-            info.LinkedPivotTable = pivotTable.Name?.ToString() ?? string.Empty;
-        }
-        finally
-        {
-            ComUtilities.Release(ref pivotTable!);
-            ComUtilities.Release(ref pivotLayout!);
-        }
+        info.LinkedPivotTable = ReadLinkedPivotTableName(chart);
 
         // Get title
         if (chart.HasTitle)

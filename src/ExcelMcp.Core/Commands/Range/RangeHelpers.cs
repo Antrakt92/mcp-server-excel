@@ -119,7 +119,7 @@ public static class RangeHelpers
     private const int ExcelMaxColumns = 16_384;
 
     private static readonly Regex CellReferenceRegex = new(
-        @"^\$?(?<column>[A-Z]{1,3})\$?(?<row>\d{1,7})$",
+        @"^\$?(?<column>[A-Z]{1,3})\$?(?<row>\d{1,7})\z",
         RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
 
     private static readonly Regex ColumnReferenceRegex = new(

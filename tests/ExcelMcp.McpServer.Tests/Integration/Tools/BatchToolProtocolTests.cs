@@ -631,6 +631,30 @@ public sealed class BatchToolProtocolTests(RecordingProgramTransportFixture fixt
     }
 
     [Theory]
+    [InlineData(null)]
+    [InlineData("""{"saved":false}""")]
+    [InlineData("""{"saved":"true"}""")]
+    [InlineData("""{"saved":false,"saved":true}""")]
+    [InlineData("""{"saved":true,"workbook_session_id":"other"}""")]
+    [InlineData("""{"saved":true,"partialState":{"outcome":"unknown"}}""")]
+    public async Task CloseWithSave_StopsBeforeNextEntryWithoutValidConfirmation(string? payload)
+    {
+        var arguments = Arguments("""[{"command":"session.close","args":{"save":true}},{"command":"sheet.list"}]""");
+        arguments.Remove("stop_on_error");
+        var call = await fixture.CallSequenceAsync("batch", arguments,
+            new ServiceResponse { Success = true, SessionId = "recording-session", Result = payload },
+            RecordingToolTest.Success("""{"success":true,"sheets":[]}"""));
+
+        Assert.True(call.Result.IsError);
+        RecordingToolTest.AssertRequest(Assert.Single(call.Requests), "session.close", "recording-session", """{"save":true}""");
+        using var output = Parse(call.Result);
+        Assert.True(output.RootElement.GetProperty("stoppedEarly").GetBoolean());
+        var item = Assert.Single(output.RootElement.GetProperty("results").EnumerateArray());
+        Assert.Equal("InvalidResponse", item.GetProperty("errorCategory").GetString());
+        Assert.Equal("unknown", item.GetProperty("partialState").GetProperty("outcome").GetString());
+    }
+
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task Close_ClearsOnlySuccessfullyClosedDefaultSession(bool success)

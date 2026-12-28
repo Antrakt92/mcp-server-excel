@@ -22,7 +22,7 @@ public sealed record ExcelOperationStatus(
 /// <summary>Bounded dialog evidence without window handles or text.</summary>
 public sealed record ExcelOperationBlocker(string Kind, DateTime ObservedAtUtc)
 {
-    internal static bool SupportsCommand(string? command) => command is "session.save" or "vba.invoke";
+    internal static bool SupportsCommand(string? command) => command is "session.save" or "vba.invoke" or "vba.compile";
 }
 
 /// <summary>A startup wait expired, but its session still owns the Excel instance.</summary>

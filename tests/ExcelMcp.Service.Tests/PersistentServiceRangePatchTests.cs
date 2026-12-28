@@ -243,6 +243,33 @@ public sealed class PersistentServiceRangePatchTests(PersistentServiceWorkbookFi
         RangeReadAssertions.Number(3, RequireSuccess(_commands.GetValues(_fixture.BatchToken, sheetName, "A3")).Values[0][0]);
     }
 
+    [Theory]
+    [InlineData("range.preview-patch")]
+    [InlineData("range.patch-cells")]
+    public async Task Patch_RejectsAddressWithTrailingLineFeedBeforeAnyWrite(string command)
+    {
+        var batch = _fixture.BatchToken;
+        var sheetName = _fixture.CreateTestSheet(batch);
+        RequireSuccess(_commands.SetValues(batch, sheetName, "A1:B1", [[1, 2]]));
+        var failure = await _fixture.SendForFailureAsync(command, new
+        {
+            sheetName,
+            patchOptions = new
+            {
+                edits = new[]
+                {
+                    new { address = "A1", expected = new { value = 1 }, replacement = new { value = 8 } },
+                    new { address = "B1\n", expected = new { value = 2 }, replacement = new { value = 9 } }
+                }
+            }
+        });
+        Assert.Equal("InvalidInput", failure.ErrorCategory);
+        Assert.Contains("A1 cell address", failure.ErrorMessage, StringComparison.Ordinal);
+        var row = Assert.Single(RequireSuccess(_commands.GetValues(batch, sheetName, "A1:B1")).Values);
+        RangeReadAssertions.Number(1, row[0]);
+        RangeReadAssertions.Number(2, row[1]);
+    }
+
     [Fact]
     public void PreviewChecksEveryExpectationWithoutWritingAndApplyRechecksAfterAnotherEdit()
     {

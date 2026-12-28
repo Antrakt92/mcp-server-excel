@@ -417,8 +417,10 @@ public sealed partial class ServiceWorkbookLifecycleTests
         });
     }
 
-    [Fact]
-    public async Task TimedOutOperation_WithOwnedDialog_AllowsOnlyNativeShowHide()
+    [Theory]
+    [InlineData("vba.invoke")]
+    [InlineData("vba.compile")]
+    public async Task TimedOutOperation_WithOwnedDialog_AllowsOnlyNativeShowHide(string command)
     {
         await RunWithCleanupAsync(async (service, directory, sessions) =>
         {
@@ -433,7 +435,7 @@ public sealed partial class ServiceWorkbookLifecycleTests
             using var entered = new ManualResetEventSlim();
             using var release = new ManualResetEventSlim();
             var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            service.SessionManager.SetOperationContext(session, "vba.invoke");
+            service.SessionManager.SetOperationContext(session, command);
             var pending = Task.Run(() => batch.Execute((_, _) =>
             {
                 entered.Set();
@@ -448,27 +450,20 @@ public sealed partial class ServiceWorkbookLifecycleTests
                 }
             }));
 
+            ExcelOperationStatus status;
+            JsonElement row;
             try
             {
                 Assert.True(entered.Wait(TimeSpan.FromSeconds(5)));
                 Assert.Throws<TimeoutException>(() => pending.GetAwaiter().GetResult());
                 Assert.True(batch.HasTimedOutOperation);
                 Assert.True(IsWindowVisible(owner), "Timeout recovery must reveal Excel.");
-                var status = Assert.IsType<ExcelOperationStatus>(service.SessionManager.GetOperationStatus(session));
-                Assert.Equal("vba.invoke", status.Command);
+                status = Assert.IsType<ExcelOperationStatus>(service.SessionManager.GetOperationStatus(session));
                 var list = await service.ProcessAsync(new ServiceRequest { Command = "session.list" })
                     .WaitAsync(TimeSpan.FromSeconds(3));
                 RequireSuccess(list);
                 using var listed = JsonDocument.Parse(list.Result!);
-                var row = Assert.Single(listed.RootElement.GetProperty("sessions").EnumerateArray());
-                var listedBlocker = row.GetProperty("operation").GetProperty("firstBlocker");
-                Assert.Equal("officeModal", listedBlocker.GetProperty("kind").GetString());
-                Assert.Equal(2, listedBlocker.EnumerateObject().Count());
-                Assert.False(row.GetProperty("canClose").GetBoolean());
-                Assert.True(status.ExecutionPending);
-                var blocker = Assert.IsType<ExcelOperationBlocker>(status.FirstBlocker);
-                Assert.Equal("officeModal", blocker.Kind);
-                Assert.True(blocker.ObservedAtUtc >= status.StartedAtUtc);
+                row = Assert.Single(listed.RootElement.GetProperty("sessions").EnumerateArray()).Clone();
                 RequireSuccess(await service.ProcessAsync(new ServiceRequest { Command = "window.hide", SessionId = session })
                     .WaitAsync(TimeSpan.FromSeconds(3)));
                 Assert.False(IsWindowVisible(owner));
@@ -508,7 +503,19 @@ public sealed partial class ServiceWorkbookLifecycleTests
                 Assert.Equal(expectedVisible, IsWindowVisible(owner));
             }
             dialog.Dispose();
+            // Check the pending snapshots after recovery so a missing field cannot strand Excel.
+            var retained = service.SessionManager.GetOperationStatus(session)?.FirstBlocker;
             Assert.Equal("Retained timeout marker", await ReadMarkerAsync(service, session));
+            Assert.Equal(command, status.Command);
+            var listedBlocker = row.GetProperty("operation").GetProperty("firstBlocker");
+            Assert.Equal("officeModal", listedBlocker.GetProperty("kind").GetString());
+            Assert.Equal(2, listedBlocker.EnumerateObject().Count());
+            Assert.False(row.GetProperty("canClose").GetBoolean());
+            Assert.True(status.ExecutionPending);
+            var blocker = Assert.IsType<ExcelOperationBlocker>(status.FirstBlocker);
+            Assert.Equal("officeModal", blocker.Kind);
+            Assert.True(blocker.ObservedAtUtc >= status.StartedAtUtc);
+            Assert.Equal(blocker, retained);
             Assert.False(batch.Execute((context, _) => context.Book.Saved));
         });
     }

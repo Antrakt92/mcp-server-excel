@@ -45,8 +45,10 @@ public sealed class InProcessCliCommandTests
         Assert.Contains("fields", error.GetProperty("message").GetString());
     }
 
-    [Fact]
-    public async Task SessionClose_PreservesActualOutcomeRatherThanInventingSavedState()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SessionClose_PreservesActualOutcomeRatherThanInventingSavedState(bool save)
     {
         var factory = new RecordingClientFactory(new ServiceResponse
         {
@@ -55,13 +57,20 @@ public sealed class InProcessCliCommandTests
         });
         var output = new StringWriter();
         var exit = await Program.RunAsync(
-            ["session", "close", "--session", "target", "--save"],
+            save ? ["session", "close", "--session", "target", "--save"] : ["session", "close", "--session", "target"],
             CreateRuntime(factory, output, new StringWriter()));
-        Assert.Equal(0, exit);
+        Assert.Equal(save ? 1 : 0, exit);
         using var result = JsonDocument.Parse(output.ToString());
         Assert.Equal("Session already closed.", result.RootElement.GetProperty("data").GetProperty("message").GetString());
         Assert.Equal("No save was performed.", Assert.Single(result.RootElement.GetProperty("warnings").EnumerateArray()).GetString());
-        Assert.False(result.RootElement.GetProperty("partialState").GetProperty("changed").GetBoolean());
+        var state = result.RootElement.GetProperty("partialState");
+        if (save)
+        {
+            Assert.Equal("InvalidResponse", result.RootElement.GetProperty("error").GetProperty("category").GetString());
+            Assert.Equal("unknown", state.GetProperty("outcome").GetString());
+            state = state.GetProperty("operationPartialState");
+        }
+        Assert.False(state.GetProperty("changed").GetBoolean());
         Assert.False(result.RootElement.GetProperty("data").TryGetProperty("saved", out _));
     }
 
