@@ -12,6 +12,7 @@ public sealed class AutomationScriptTests
     [Theory]
     [InlineData("cli-build-cleanup.tests.ps1")]
     [InlineData("cli-service-stop.tests.ps1")]
+    [InlineData("Test-ForkInstallation.ps1")]
     public async Task AutomationScripts_Pass(string scriptName)
     {
         var script = Path.Combine(FindRoot(), "scripts", "tests", scriptName);

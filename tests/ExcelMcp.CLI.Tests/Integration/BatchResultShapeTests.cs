@@ -14,6 +14,35 @@ namespace Sbroenne.ExcelMcp.CLI.Tests.Integration;
 public sealed class BatchResultShapeTests
 {
     [Theory]
+    [InlineData(false, """{"closeTimingsMs":{"save":1}}""")]
+    [InlineData(true, """{"saved":false}""")]
+    [InlineData(true, """{"saved":true,"sessionId":"other"}""")]
+    [InlineData(true, """{"saved":true,"partialState":{"outcome":"unknown"}}""")]
+    public async Task CloseWithSave_DoesNotContinueOnUnconfirmedReceipt(bool batch, string payload)
+    {
+        var requests = new List<ServiceRequest>();
+        var result = await InProcessCliHelper.RunAsync(
+            batch ? ["batch", "--session", "target"] : ["session", "close", "--session", "target", "--save"],
+            request =>
+            {
+                requests.Add(request);
+                return new ServiceResponse { Success = true, SessionId = request.SessionId, Result = payload };
+            },
+            batch ? """[{"command":"session.close","args":{"save":true}},{"command":"sheet.list"}]""" : "");
+
+        Assert.Equal("session.close", Assert.Single(requests).Command);
+        Assert.Equal(1, result.ExitCode);
+        using var output = JsonDocument.Parse(result.Stdout);
+        var root = output.RootElement;
+        Assert.False(root.GetProperty("success").GetBoolean());
+        Assert.Equal("InvalidResponse", root.GetProperty("error").GetProperty("category").GetString());
+        Assert.Equal("target", root.GetProperty("error").GetProperty("sessionId").GetString());
+        Assert.Equal("unknown", root.GetProperty("partialState").GetProperty("outcome").GetString());
+        if (!batch)
+            Assert.Equal(1, root.GetProperty("data").GetProperty("closeTimingsMs").GetProperty("save").GetInt32());
+    }
+
+    [Theory]
     [InlineData(false, false)]
     [InlineData(false, true)]
     [InlineData(true, false)]
@@ -34,7 +63,9 @@ public sealed class BatchResultShapeTests
                     ErrorMessage = success ? null : "Original error",
                     HResult = success ? null : "0x800A03EC",
                     PartialState = success ? null : """{"retained":true}""",
-                    Result = """{"closeTimingsMs":{"save":31.25,"workbook-close":0}}"""
+                    Result = success
+                        ? """{"saved":true,"closeTimingsMs":{"save":31.25,"workbook-close":0}}"""
+                        : """{"closeTimingsMs":{"save":31.25,"workbook-close":0}}"""
                 };
             },
             batch ? """{"command":"session.close","args":{"save":true}}""" : "");

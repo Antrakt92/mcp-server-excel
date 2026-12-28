@@ -73,6 +73,7 @@ public sealed class McpResultContractTests(RecordingProgramTransportFixture fixt
             Result = JsonSerializer.Serialize(new
             {
                 success,
+                saved = success,
                 closeTimingsMs = new Dictionary<string, double> { ["save"] = 31.25, ["workbook-close"] = 0 }
             })
         }, "session.close", """{"save":true}""");

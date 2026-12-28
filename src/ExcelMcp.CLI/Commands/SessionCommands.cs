@@ -184,7 +184,7 @@ internal sealed class SessionSaveCommand : AsyncCommand<SessionSaveCommand.Setti
         var request = new ServiceRequest { Command = "session.save", SessionId = settings.SessionId };
         var response = await CliTelemetry.TrackCommandAsync(
             request, () => client.SendAsync(request, cancellationToken));
-        return CliResultOutput.Write(response.ReadCommandResult(request.Command, requestSessionId: request.SessionId), request.Command);
+        return CliResultOutput.Write(response.ReadCommandResult(request), request.Command);
     }
 
     internal sealed class Settings : CommandSettings
@@ -215,7 +215,7 @@ internal sealed class SessionCloseCommand : AsyncCommand<SessionCloseCommand.Set
             request,
             () => client.SendAsync(request, cancellationToken));
 
-        return CliResultOutput.Write(response, request.Command);
+        return CliResultOutput.Write(response.ReadCommandResult(request), request.Command);
     }
 
     internal sealed class Settings : CommandSettings

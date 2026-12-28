@@ -256,6 +256,10 @@ Each entry covers an explicitly requested close on a known session and pairs
 its ID with the Excel PID and exact creation time when available. The history
 keeps up to 16 session/process pairs in the current controller.
 
+When you request `close(save=true)`, the CLI and MCP require an explicit
+`saved: true` in a successful response. If confirmation is missing, check
+the session list, close history and saved file before retrying.
+
 - `closeConfirmed` records a successful close response from the session's worker.
 - `sessionReleased` records that the controller removed the session and its path claims.
 - `saveConfirmed` records an explicit successful save-with-close response.
@@ -305,9 +309,10 @@ Cancelling a receipt or process diagnostic lookup leaves Excel's visibility unch
 - `serviceResponseRecorded` means the worker recorded a Service response.
   A timeout can reach this stage while native work is pending.
 
-For `vba.invoke` or `session.save`, `operation.firstBlocker` in the session list
-can show the first confirmed Office or VBE modal observed during the command.
-A tracked failure can also retain it as `operationEvidence.firstBlocker`. This
+For `vba.compile`, `vba.invoke` or `session.save`, `operation.firstBlocker` in the
+session list can show the first confirmed Office or VBE modal observed during
+the command. For tracked invocations and saves, a failure can also retain it
+as `operationEvidence.firstBlocker`. This
 reports the kind and time, without dialog text. A recorded observation may
 outlive the prompt. Check the current `excelState` before acting. If the
 session is blocked, resolve its dialog in Excel and read the session list

@@ -11,7 +11,7 @@ internal static class ServiceResultOutcome
     {
         try
         {
-            return response.ReadCommandResult(request.Command, requestSessionId: request.SessionId).Error?["category"]?.GetValue<string>();
+            return response.ReadCommandResult(request).Error?["category"]?.GetValue<string>();
         }
         catch (JsonException)
         {

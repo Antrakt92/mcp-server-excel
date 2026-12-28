@@ -64,6 +64,10 @@ jobs:
       - name: Check sample data and build scripts
         run: python -m unittest discover -s samples/world-bank-dashboard -p "test_*.py"
 
+      - name: Check isolated Excel UI helpers without launching Excel
+        working-directory: scripts/tests/native
+        run: python -B -m unittest test_isolated_excel_ui
+
       # This source check does not need a finished site.
       - name: Verify deploy path filter covers every mirrored source
         working-directory: gh-pages
