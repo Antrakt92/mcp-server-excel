@@ -152,7 +152,8 @@ alone misses this incompatibility. Run the Service test
 `StreamJsonRpc_LoadsWithResolvedMessagePackDependencies` when updating either
 package, then verify the CLI and MCP packages.
 
-Both video projects pin HyperFrames 0.10.69. Project checks and short preview
+The introduction pins HyperFrames 0.10.69 and the World Bank briefing pins
+0.10.71. Project checks and short preview
 renders passed for the tracked assets. The World Bank video uses the tracked
 substitute clips unless the original footage has been prepared locally.
 
