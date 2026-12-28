@@ -142,10 +142,10 @@ comments. Failure details remain in its run logs.
 ## Source changes and local verification
 
 Use the stable gh-aw v1.4.8 compiler for this workflow. The separate
-`--gh-aw-ref` pin selects the setup action used by the generated jobs.
+`--gh-aw-ref` pin selects setup action v1.5.3 for the generated jobs.
 
 ```powershell
-gh aw compile issue-triage --gh-aw-ref 3b881d0d905b233d6051ea3db0b5b96578eb94f5 --validate --no-check-update
+gh aw compile issue-triage --gh-aw-ref f6424c4173ca7bfd2039befda9d0501e9ce2a116 --validate --no-check-update
 node --test tests\ExcelMcp.ScriptSafety.Tests\IssueTriage.test.mjs
 dotnet test tests\ExcelMcp.ScriptSafety.Tests\ExcelMcp.ScriptSafety.Tests.csproj `
     -c Release --filter "FullyQualifiedName~IssueTriage|FullyQualifiedName~ValidationAreaTests"
