@@ -1068,8 +1068,7 @@ internal sealed partial class ExcelBatch : IExcelBatch, IExcelBatchTeardownState
                     if (startupStagedFile is not null)
                         WorkbookCreationPublication.DeleteStagingFile(startupStagedFile, _logger);
                     BeforeApplicationLeaseReleaseHookForTests?.Invoke();
-                    _applicationLease?.Dispose();
-                    _applicationLease = null;
+                    ReleaseApplicationLease();
                     _teardownCompletion.TrySetResult();
                     if (_disposed != 0)
                         FinishOperation(executionFailure);
@@ -1165,16 +1164,33 @@ internal sealed partial class ExcelBatch : IExcelBatch, IExcelBatchTeardownState
                 catch (Exception teardownFailure)
                 {
                     RevealForRecovery();
+                    var cleanup = _teardownCompletion.Task.Exception?.InnerException;
                     throw new AggregateException(
                         $"Excel startup failed and exact process teardown could not be confirmed for " +
                         $"process {failedStartupIdentity.ProcessId}. The process identity remains tracked " +
                         "and has not been terminated.",
-                        startupFailure, teardownFailure);
+                        cleanup is null ? [startupFailure, teardownFailure] : [startupFailure, cleanup, teardownFailure]);
                 }
 
                 if (_staThread.IsAlive)
                 {
                     _ = _staThread.Join(TimeSpan.FromSeconds(5));
+                }
+
+                // Direct BeginBatch callers never receive the failed batch to dispose it.
+                // Only recover its lease after both the exact process and STA have exited.
+                if (!_staThread.IsAlive && _teardownCompletion.Task.Exception?.InnerException is { } cleanupFailure)
+                {
+                    const string message = "Excel startup and cleanup both failed. Process exit was confirmed.";
+                    try
+                    {
+                        ReleaseApplicationLease();
+                    }
+                    catch (Exception releaseFailure)
+                    {
+                        throw new AggregateException(message, startupFailure, cleanupFailure, releaseFailure);
+                    }
+                    throw new AggregateException(message, startupFailure, cleanupFailure);
                 }
             }
             else if (_attachedApplication is not null && !_staThread.IsAlive)
@@ -2520,6 +2536,12 @@ internal sealed partial class ExcelBatch : IExcelBatch, IExcelBatchTeardownState
         }
     }
 
+    private void ReleaseApplicationLease()
+    {
+        _applicationLease?.Dispose();
+        _applicationLease = null;
+    }
+
     private bool TryConfirmOwnedProcessTeardown()
     {
         if (_staThread.IsAlive)
@@ -2535,8 +2557,7 @@ internal sealed partial class ExcelBatch : IExcelBatch, IExcelBatchTeardownState
             return false;
         }
 
-        _applicationLease?.Dispose();
-        _applicationLease = null;
+        ReleaseApplicationLease();
         RecordAndRetireNativeExit();
         SessionManager.UntrackExcelProcess(identity);
         return true;

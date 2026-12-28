@@ -41,6 +41,16 @@ public partial class TableCommands
             int originalRowCount = 0;
             int expectedRows = 0;
 
+            void WriteRows(Excel.Range target)
+            {
+                // Resize may have propagated a Text format from the existing table.
+                if (!literalText)
+                    RangeCommands.ValidateTypedDestinations(target, values, ct);
+                ct.ThrowIfCancellationRequested();
+                writeAttempted = true;
+                target.Value2 = values;
+            }
+
             try
             {
                 table = FindTable(ctx.Book, tableName);
@@ -63,7 +73,10 @@ public partial class TableCommands
                 int lastTableRow = tableFirstRow + dataAndHeaderHeight - 1;
                 int firstColumn = tableRange.Column;
                 int rowsToAdd = values.GetLength(0);
-                EnsureAppendSpace(ctx, sheet, lastTableRow, firstColumn, rowsToAdd, columnCount);
+                // The totals row moves on resize. Its current format does not describe
+                // the new data row, so validate that destination only after resize.
+                EnsureAppendSpace(ctx, sheet, lastTableRow, firstColumn, rowsToAdd, columnCount,
+                    literalText || showTotals ? null : values, ct);
                 ct.ThrowIfCancellationRequested();
 
                 expandedRange = tableRange.Resize[dataAndHeaderHeight + rowsToAdd, columnCount];
@@ -78,15 +91,13 @@ public partial class TableCommands
                     if (!Enumerable.Range(1, columnCount).Any(column => values[1, column] is not string { Length: 0 }))
                         throw new InvalidOperationException("Excel did not create a data row in the empty table. Include at least one value in its first appended row.");
 
-                    EnsureAppendSpace(ctx, sheet, lastTableRow, firstColumn, rowsToAdd, columnCount);
+                    EnsureAppendSpace(ctx, sheet, lastTableRow, firstColumn, rowsToAdd, columnCount, null, ct);
                     expandedRows = expandedRange.Rows;
                     destination = expandedRows[dataAndHeaderHeight + 1, Type.Missing];
                     if (RangeHelpers.GetDimensions(destination) != (1, columnCount)
                         || destination.Row != lastTableRow + 1 || destination.Column != firstColumn)
                         throw new InvalidOperationException("Excel did not return the requested first append row.");
-                    ct.ThrowIfCancellationRequested();
-                    writeAttempted = true;
-                    destination.Value2 = values;
+                    WriteRows(destination);
 
                     // Excel may auto-expand or run a workbook handler during the write.
                     // Do not resize over either change. Retry only the original zero-row shape.
@@ -126,9 +137,7 @@ public partial class TableCommands
                 if (!writeAttempted)
                 {
                     destination = firstNewCell.Resize[rowsToAdd, columnCount];
-                    ct.ThrowIfCancellationRequested();
-                    writeAttempted = true;
-                    destination.Value2 = values;
+                    WriteRows(destination);
                 }
                 return new OperationResult { Success = true, FilePath = batch.WorkbookPath };
             }
@@ -160,7 +169,7 @@ public partial class TableCommands
     }
 
     private static void EnsureAppendSpace(ExcelContext context, Excel.Worksheet sheet, int lastTableRow,
-        int firstColumn, int rowsToAdd, int columnCount)
+        int firstColumn, int rowsToAdd, int columnCount, object[,]? typedValues, CancellationToken ct)
     {
         Excel.Range? sheetRows = null;
         Excel.Range? cells = null;
@@ -184,6 +193,8 @@ public partial class TableCommands
                     OperationFailureCategory.Conflict,
                     $"Table expansion would reach occupied or merged cells on worksheet '{sheet.Name}' at {expansion.Address}.");
             }
+            if (typedValues is not null)
+                RangeCommands.ValidateTypedDestinations(expansion, typedValues, ct);
         }
         finally
         {

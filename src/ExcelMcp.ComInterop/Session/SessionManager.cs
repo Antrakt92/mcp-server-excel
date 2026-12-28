@@ -1354,12 +1354,15 @@ public sealed class SessionManager : IDisposable
         }
         catch (Exception teardownFailure)
         {
-            var failure = new AggregateException(
-                "Excel startup and its teardown both failed.", startupFailure, teardownFailure);
+            // Dispose can rethrow the same STA failure already observed by WaitForStartup.
+            var failure = startupFailure is AggregateException aggregate
+                && aggregate.InnerExceptions.Any(error => ReferenceEquals(error, teardownFailure))
+                ? aggregate
+                : new AggregateException("Excel startup and its teardown both failed.", startupFailure, teardownFailure);
             _teardownFailures[sessionId] = new(ExceptionDispatchInfo.Capture(failure));
             RevealForRecovery(sessionId);
             throw new SessionRetainedException(sessionId,
-                $"Excel startup failed and teardown remains unconfirmed. Session '{sessionId}' remains owned: {startupFailure.Message}",
+                $"Excel startup failed. Session '{sessionId}' remains owned pending cleanup reconciliation. {startupFailure.Message}",
                 failure);
         }
         RemoveSessionTracking(sessionId);
