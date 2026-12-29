@@ -609,18 +609,18 @@ internal sealed class BatchCommand : AsyncCommand<BatchCommand.Settings>
         }
 
         cancellationToken.ThrowIfCancellationRequested();
-        content = content.Trim();
+        var trimmed = content.AsSpan().Trim();
 
-        if (string.IsNullOrEmpty(content))
+        if (trimmed.IsEmpty)
         {
             return [];
         }
 
         // Auto-detect format: JSON array vs NDJSON
-        if (content.StartsWith('['))
+        if (trimmed[0] == '[')
         {
             // JSON array format
-            var entries = JsonSerializer.Deserialize<List<BatchEntry>>(content, BatchJsonOptions)
+            var entries = ParseInput<List<BatchEntry>>(content, 0)
                 ?? throw new ArgumentException("Batch input must contain command objects.");
             if (entries.Any(entry => entry is null))
                 throw new ArgumentException("Every batch item must be a command object, not null.");
@@ -629,16 +629,36 @@ internal sealed class BatchCommand : AsyncCommand<BatchCommand.Settings>
 
         // NDJSON format: one JSON object per non-empty line
         var commands = new List<BatchEntry>();
-        foreach (var line in content.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+        var lineNumber = 0;
+        foreach (var range in content.AsSpan().Split('\n'))
         {
-            var trimmed = line.Trim();
-            if (string.IsNullOrEmpty(trimmed)) continue;
-
-            var entry = JsonSerializer.Deserialize<BatchEntry>(trimmed, BatchJsonOptions);
-            commands.Add(entry ?? throw new ArgumentException("Every batch line must be a command object, not null."));
+            var line = content.AsSpan(range);
+            if (!line.IsWhiteSpace())
+            {
+                var entry = ParseInput<BatchEntry>(line, lineNumber);
+                commands.Add(entry ?? throw new ArgumentException("Every batch line must be a command object, not null."));
+            }
+            lineNumber++;
         }
 
         return commands;
+    }
+
+    private static T? ParseInput<T>(ReadOnlySpan<char> source, int firstLine)
+    {
+        var trimmed = source.TrimStart();
+        try
+        {
+            return JsonSerializer.Deserialize<T>(trimmed.TrimEnd(), BatchJsonOptions);
+        }
+        catch (JsonException ex)
+        {
+            // The serializer reports UTF-8 byte positions relative to the trimmed input.
+            var prefix = source[..(source.Length - trimmed.Length)];
+            var offset = ex.LineNumber == 0 ? Encoding.UTF8.GetByteCount(prefix[(prefix.LastIndexOf('\n') + 1)..]) : 0;
+            throw new JsonException("Invalid batch JSON.", null,
+                firstLine + prefix.Count('\n') + ex.LineNumber, offset + ex.BytePositionInLine, ex);
+        }
     }
 
     private static void WriteError(string message)

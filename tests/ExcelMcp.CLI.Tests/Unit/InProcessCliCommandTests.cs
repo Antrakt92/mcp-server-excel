@@ -1699,6 +1699,27 @@ public sealed class InProcessCliCommandTests
         }
     }
 
+    [Theory]
+    [InlineData("\r\n{\"command\":\"diag.ping\"}\r\n\r\n  !private", 3, 2)]
+    [InlineData("\n \n  [!private]", 2, 3)]
+    [InlineData("\n  [\n   !private]", 2, 3)]
+    [InlineData("\u00a0!private", 0, 2)]
+    public async Task BatchDiscovery_ReportsOriginalJsonPosition(string input, int line, int offset)
+    {
+        var factory = new RecordingClientFactory();
+        var output = new StringWriter();
+        var error = new StringWriter();
+        var exit = await Program.RunAsync(
+            ["--quiet", "batch"], CreateRuntime(factory, output, error, input));
+
+        Assert.Equal(1, exit);
+        Assert.Equal(0, factory.ConnectionCount);
+        using var result = JsonDocument.Parse(output.ToString());
+        var message = result.RootElement.GetProperty("error").GetProperty("message").GetString();
+        Assert.Contains($"LineNumber: {line}; BytePositionInLine: {offset}.", message, StringComparison.Ordinal);
+        Assert.DoesNotContain("private", output.ToString() + error, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task BatchDiscovery_WrongArgumentKeysPointToActionHelp()
     {

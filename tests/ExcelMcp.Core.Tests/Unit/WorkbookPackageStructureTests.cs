@@ -591,6 +591,11 @@ public sealed class WorkbookPackageStructureTests : IDisposable
     [InlineData("visible", 1, 0, 0, "visibleErrors")]
     [InlineData("missing", 0, 0, 1, "unknown")]
     [InlineData("hiddenMissing", 0, 0, 1, "noVisibleErrors")]
+    [InlineData("emptyString", 0, 0, 0, "noVisibleErrors")]
+    [InlineData("zeroCdata", 0, 0, 0, "noVisibleErrors")]
+    [InlineData("longPrefix", 0, 0, 0, "noVisibleErrors")]
+    [InlineData("blankCdata", 0, 0, 1, "unknown")]
+    [InlineData("emptyCdata", 0, 0, 1, "unknown")]
     public void AuditPrint_SeparatesSavedVisibleErrorsFromScanAndOutsideErrors(
         string scenario, int visible, int hidden, int missing, string expectedStatus)
     {
@@ -599,6 +604,11 @@ public sealed class WorkbookPackageStructureTests : IDisposable
         {
             "hidden" => """<row r="2" hidden="1"><c r="B2" t="e"><f>1/0</f><v>#DIV/0!</v></c></row>""",
             "visible" => """<row r="2"><c r="B2" t="e"><f>1/0</f><v>#DIV/0!</v></c></row>""",
+            "emptyCdata" => """<row r="2"><c r="B2"><f>0</f><v><![CDATA[]]></v></c></row>""",
+            "blankCdata" => """<row r="2"><c r="B2"><f>0</f><v><![CDATA[  ]]></v></c></row>""",
+            "longPrefix" => $"""<row r="2"><c r="B2"><f>0</f><v><![CDATA[{new string(' ', 2048)}0]]></v></c></row>""",
+            "zeroCdata" => """<row r="2"><c r="B2"><f>0</f><v><![CDATA[0]]></v></c></row>""",
+            "emptyString" => """<row r="2"><c r="B2" t="str"><f>0</f><v><![CDATA[]]></v></c></row>""",
             "hiddenMissing" => """<row r="2" hidden="1"><c r="B2"><f>1+1</f></c></row>""",
             "missing" => """<row r="2"><c r="B2"><f>1+1</f></c></row>""",
             _ => ""
