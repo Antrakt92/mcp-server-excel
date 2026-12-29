@@ -12,6 +12,7 @@ Test results below describe the builds at release time.
 
 | Version | Published | Summary | Evidence |
 | --- | --- | --- | --- |
+| [5.23.1](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.23.1) | 2026-12-29 | Save confirmation, PivotTable grouping and missing formula results in print audits | [Changes](https://github.com/Antrakt92/mcp-server-excel/compare/v5.23.0...v5.23.1) · [Checks](https://github.com/Antrakt92/mcp-server-excel/releases/download/v5.23.1/VERIFICATION-RESULTS.json) |
 | [5.23.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.23.0) | 2026-12-28 | Cell edit previews, VBA compilation requests and tracked patches | [Changes](https://github.com/Antrakt92/mcp-server-excel/compare/v5.22.0...v5.23.0) · [Checks](https://github.com/Antrakt92/mcp-server-excel/releases/download/v5.23.0/VERIFICATION-RESULTS.json) |
 | [5.22.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.22.0) | 2026-12-27 | Typed Excel errors in filtered data, safer edits and recovery after canceled saves | [Changes](https://github.com/Antrakt92/mcp-server-excel/compare/v5.21.0...v5.22.0) · [Checks](https://github.com/Antrakt92/mcp-server-excel/releases/download/v5.22.0/VERIFICATION-RESULTS.json) |
 | [5.21.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.21.0) | 2026-12-26 | Hidden rows, incomplete cell scans and VBA form metadata in saved files | [Changes](https://github.com/Antrakt92/mcp-server-excel/compare/v5.20.0...v5.21.0) · [Checks](https://github.com/Antrakt92/mcp-server-excel/releases/download/v5.21.0/VERIFICATION-RESULTS.json) |
@@ -61,6 +62,19 @@ Test results below describe the builds at release time.
 | [3.0.1](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v3.0.1) | 2026-10-29 | Named-range and chart fixes, idle-resource regression coverage, dependency updates | [Changes](https://github.com/Antrakt92/mcp-server-excel/compare/v3.0.0...v3.0.1) · [Checks](https://github.com/Antrakt92/mcp-server-excel/releases/download/v3.0.1/VERIFICATION-RESULTS.json) |
 | [3.0.0](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v3.0.0) | 2026-10-29 | Audit sessions, bounded reads, guarded VBA and CLI migration | [Changes](https://github.com/Antrakt92/mcp-server-excel/compare/v2.5.4...v3.0.0) · [Checks](https://github.com/Antrakt92/mcp-server-excel/releases/download/v3.0.0/VERIFICATION-RESULTS.json) |
 | [2.5.4](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v2.5.4) | 2026-10-25 | First stable fork: process lifetime and portable packages | [Changes](https://github.com/Antrakt92/mcp-server-excel/compare/a92b11b94ab6fa04e7de129c4d22504cd873f82d...v2.5.4) · [Checks](VERIFICATION-2.5.4.md) |
+
+## 5.23.1 — 2026-12-29
+
+[Download for Windows](https://github.com/Antrakt92/mcp-server-excel/releases/tag/v5.23.1) · [Compare with 5.23.0](https://github.com/Antrakt92/mcp-server-excel/compare/v5.23.0...v5.23.1) · [Verification results](https://github.com/Antrakt92/mcp-server-excel/releases/download/v5.23.1/VERIFICATION-RESULTS.json)
+
+- The release checklist now accounts for every commit, changeset and dependency file in the release range, including changes later reverted. The fork changelog links earlier releases to verification records.
+- **Check a save before retrying.** If closing a single-workbook session with save enabled leaves unsaved edits, the result tells you whether Excel acknowledged a write. Inspect the retained workbook and the file on disk before trying again.
+- **Keep numeric PivotTable intervals intact.** Passing a numeric source field to `ungroup-field` now fails before Excel can remove its bins. For manual groups, pass the generated parent field.
+- **Avoid partial PivotTable edits.** Manual grouping checks for two distinct items, overlapping groups and conflicting names before changing the report. Tables that share a PivotCache still share grouping changes.
+- **Check missing formula results before printing.** `audit-print` now reports an unknown print status when a visible numeric result contains only empty or whitespace CDATA. Numeric zero and empty text results still count as cached.
+- Range values, formulas and named ranges share calculation-mode handling. Regression tests check restoration after successful and failed writes. Simplified worksheet lookup and shared the Excel object cleanup used by sparkline inspection, updates and deletion.
+- **Locate invalid batch input.** Non-streaming CLI batches now report the original zero-based line and UTF-8 byte position, including blank lines and indentation in JSON arrays and newline-delimited commands.
+- **Omit unused session IDs.** CLI batches reject blank session defaults and overrides, including in streaming mode. MCP explains when the session ID is the only applicable parameter or no additional arguments are accepted.
 
 ## 5.23.0 — 2026-12-28
 
