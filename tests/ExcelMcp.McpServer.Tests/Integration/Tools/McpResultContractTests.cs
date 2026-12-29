@@ -239,7 +239,7 @@ public sealed class McpResultContractTests(RecordingProgramTransportFixture fixt
     [Theory]
     [InlineData("file", """{"action":"save","workbook_session_id":"s","save":true}""", "Valid action parameters: workbook_session_id.")]
     [InlineData("file_read", """{"action":"notices","workbook_session_id":"s","include_windows":true}""", "Valid action parameters: workbook_session_id.")]
-    [InlineData("file_read", """{"action":"list","include_windows":true}""", "No other parameters are accepted.")]
+    [InlineData("file_read", """{"action":"list","include_windows":true}""", "Valid action parameters: wait_ready_seconds.")]
     public async Task WrongActionParameter_ReportsApplicableArgumentsBeforeDispatch(
         string tool, string argumentsJson, string expected)
     {

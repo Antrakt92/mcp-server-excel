@@ -13,7 +13,7 @@ namespace Sbroenne.ExcelMcp.Core.Tests.Unit;
 [Trait("Feature", "WorkbookPackageComparison")]
 [Trait("Speed", "Fast")]
 [Trait("RequiresExcel", "false")]
-public sealed class WorkbookPackageStructureTests : IDisposable
+public sealed partial class WorkbookPackageStructureTests : IDisposable
 {
     private const string SpreadsheetNamespace = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
     private const string StrictSpreadsheetNamespace = "http://purl.oclc.org/ooxml/spreadsheetml/main";
@@ -700,6 +700,53 @@ public sealed class WorkbookPackageStructureTests : IDisposable
         }
     }
 
+    [Fact]
+    public void AuditPrint_InvalidFollowerPreservesEvidenceOnlyOnTheBrokenMaster()
+    {
+        string sheet = $"""
+            <worksheet xmlns="{SpreadsheetNamespace}"><sheetData>
+              <row r="1">
+                <c r="A1"><f t="shared" si="7" ref="A1">IF(FALSE,#REF!,1)</f><v>1</v></c>
+                <c r="B1"><f t="shared" si="7"/><v>1</v></c>
+              </row>
+            </sheetData></worksheet>
+            """;
+        string path = Workbook(extraParts: [("xl/worksheets/sheet1.xml", sheet)]);
+        var result = WorkbookPackageComparison.AuditPrint(path, "Data", "A1:B1", default);
+        Assert.Contains("sharedFormulaOutsideRange", result.ReasonCodes);
+        var report = Assert.Single(result.Sheets);
+        Assert.Equal(1, report.BrokenReferenceCells);
+        Assert.Equal("A1", Assert.Single(report.Cells, x => x.HasBrokenReferenceToken).Address);
+    }
+
+    [Fact]
+    public void AuditPrint_ReportsBrokenReferenceTokensEvenWhenTheCacheLooksValid()
+    {
+        string sheet = $"""
+            <worksheet xmlns="{SpreadsheetNamespace}"><sheetData>
+              <row r="1" hidden="1">
+                <c r="A1"><f t="shared" si="7" ref="A1:B1">IF(FALSE,#REF!,1)</f><v>1</v></c>
+                <c r="B1"><f t="shared" si="7"/></c>
+                <c r="C1"><f>IF(FALSE,"#REF!",1)</f><v>1</v></c>
+                <c r="D1"><f>Other!A1+#REF!+#REF!</f><v>1</v></c>
+                <c r="E1"><f>'Tab #REF!'!A1</f><v>1</v></c>
+              </row>
+            </sheetData></worksheet>
+            """;
+        string path = Workbook(extraParts: [("xl/worksheets/sheet1.xml", sheet)]);
+        foreach (bool summary in new[] { false, true })
+        {
+            var result = WorkbookPackageComparison.AuditPrint(path, "Data", "B1:E1", default, summary);
+            Assert.Contains("brokenReferenceToken", result.ReasonCodes);
+            var report = Assert.Single(result.Sheets);
+            Assert.Equal(0, report.HiddenErrors);
+            Assert.Equal(0, report.VisibleErrors);
+            if (!summary)
+                Assert.Equal(["B1", "D1"], report.Cells.Where(x => x.HasBrokenReferenceToken).Select(x => x.Address));
+            Assert.Equal(2, report.BrokenReferenceCells);
+        }
+    }
+
     [Theory]
     [InlineData("A1:C1", "<f t='shared' si='7'/>", 0)]
     [InlineData("A1:C1", "<f t='shared' si='7'>42</f>", 0)]
@@ -1306,6 +1353,83 @@ public sealed class WorkbookPackageStructureTests : IDisposable
         else
             Assert.Empty(cells.Samples);
         Assert.DoesNotContain("123456789", json.GetRawText());
+    }
+
+    [Theory]
+    [InlineData("en-US")]
+    [InlineData("de-DE")]
+    public void CompareCells_ResolvesSharedMembersRegardlessOfOrderIndexOrSparseOverrides(string culture)
+    {
+        var old = CultureInfo.CurrentCulture;
+        try
+        {
+            CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo(culture);
+            const string part = "xl/worksheets/sheet1.xml";
+            string Create(int index, string first, string last, string cache) => Workbook(extraParts:
+                [(part, SheetXml($"""
+                    <row r='1'><c r='A1'>{first}<v>{cache}</v></c></row>
+                    <row r='2'><c r='A2'><v>2</v></c></row>
+                    <row r='4'><c r='B4'><f t='shared' si='{index}' ref='A1:B4'>{last}</f><v>4</v></c></row>
+                    """))]);
+            const string formula = """LOG10('A1 data'!D4+$B4+C$4+$D$4)+LEN("A1")+A1_Total""";
+            string before = Create(1, "<f t='shared' si='1'/>", formula, "1");
+            string renumbered = Create(4, "<f t='shared' si='4'/>", formula, "1");
+            var same = WorkbookPackageComparison.Compare(before, renumbered, null, default, includeCellChanges: true);
+            Assert.False(same.MatchesAllowlist);
+            Assert.True(same.CellChanges!.Complete);
+            Assert.Empty(same.CellChanges.Samples);
+            string explicitCell = Create(4, """<f>LOG10('A1 data'!C1+$B1+B$4+$D$4)+LEN("A1")+A1_Total</f>""", formula, "7");
+            var cacheOnly = WorkbookPackageComparison.Compare(before, explicitCell, [part], default, includeCellChanges: true);
+            Assert.True(cacheOnly.MatchesAllowlist);
+            Assert.True(cacheOnly.CellChanges!.Complete);
+            Assert.Equal(new WorkbookCellChangeSample("cache", "Data", "A1"), Assert.Single(cacheOnly.CellChanges.Samples));
+            string changed = Create(1, "<f t='shared' si='1'/>", formula + "+1", "1");
+            var cells = WorkbookPackageComparison.Compare(before, changed, null, default, includeCellChanges: true).CellChanges!;
+            Assert.True(cells.Complete);
+            Assert.Equal((2, 0, 0), (cells.Formulas, cells.Constants, cells.Caches));
+            Assert.Equal(["A1", "B4"], cells.Samples.Select(s => s.Address));
+            Assert.DoesNotContain("LOG10", JsonSerializer.Serialize(cells));
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = old;
+        }
+    }
+
+    [Theory]
+    [InlineData("SUM(B1:C1)", "SUM(B2:C2)", 0)]
+    [InlineData("SUM(B1:C1)", "SUM(B1:C1)", 2)]
+    [InlineData("B1+$C$1", "B2+$C$2", 2)]
+    [InlineData("B1+LEN(\"B1\")", "B2+LEN(\"B2\")", 2)]
+    [InlineData("SUM(1:1)", "SUM(1:1)", 2)]
+    [InlineData("SUM(A1:Z1!B1)", "SUM(A2:Z1!B2)", 2)]
+    public void CompareCells_MovingSharedMasterRequiresEquivalentReferences(string first, string last, int formulas)
+    {
+        string Create(string a, string b) => Workbook(extraParts: [("xl/worksheets/sheet1.xml", SheetXml(
+            $"<row r='1'><c r='A1'>{a}</c></row><row r='2'><c r='A2'>{b}</c></row>"))]);
+        const string follower = "<f t='shared' si='0'/>";
+        static string Master(string formula) => $"<f t='shared' si='0' ref='A1:XFD1048576'>{formula}</f>";
+        var result = WorkbookPackageComparison.Compare(Create(Master(first), follower), Create(follower, Master(last)),
+            null, default, includeCellChanges: true);
+        Assert.True(result.CellChanges!.Complete);
+        Assert.Equal(formulas, result.CellChanges.Formulas);
+        Assert.Equal(formulas, result.CellChanges.Samples.Count);
+    }
+
+    [Theory]
+    [InlineData("<f t='shared' si='2' ref='B1'>1</f>")]
+    [InlineData("<f t='shared' si='1' ref='B1:A1'>1</f>")]
+    [InlineData("<f t='shared' si='1' ref='B1'>1</f>")]
+    [InlineData("<f t='shared' si='1' ref='A1:B1'/>")]
+    [InlineData("<f t='shared' si='bad' ref='A1:B1'>1</f>")]
+    public void CompareCells_RejectsMalformedSharedGroups(string second)
+    {
+        string path = Workbook(extraParts: [("xl/worksheets/sheet1.xml", SheetXml(
+            $"<row r='1'><c r='A1'><f t='shared' si='1'/></c><c r='B1'>{second}</c></row>"))]);
+        var result = WorkbookPackageComparison.Compare(path, path, null, default, includeCellChanges: true);
+        Assert.True(result.MatchesAllowlist);
+        Assert.True(result.CellChanges!.Unsupported);
+        Assert.Equal("sharedFormula", result.CellChanges.ReasonCode);
     }
 
     [Theory]

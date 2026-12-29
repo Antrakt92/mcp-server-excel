@@ -84,7 +84,7 @@ public static partial class WorkbookPackageComparison
         catch (XmlException error) { return context.Failure(error, token, result); }
     }
 
-    private sealed record SavedCell(string? Formula, string? Value, string Style);
+    private sealed record SavedCell(string? Formula, string? Value, string Style, SharedCellFormula? Group);
     private sealed class CellSheet(string defaultStyle)
     {
         internal readonly Dictionary<int, bool?> Rows = [];
@@ -127,7 +127,7 @@ public static partial class WorkbookPackageComparison
             token.ThrowIfCancellationRequested();
             var a = left.Cells.GetValueOrDefault(address);
             var b = right.Cells.GetValueOrDefault(address);
-            if (a?.Formula != b?.Formula)
+            if (!SameFormula(a, b, address))
             {
                 result.Formulas++;
                 result.Sample("formula", name, address);
@@ -269,6 +269,7 @@ public static partial class WorkbookPackageComparison
             _context.Side = _side;
             _context.Enter("unsupportedWorksheet", part);
             var sheet = new CellSheet(_styles[0]);
+            var groups = new Dictionary<uint, SharedCellFormula>();
             bool found = false, inData = false, foundFormat = false;
             int row = 0;
             Scan(part, "worksheet", (reader, ns) =>
@@ -312,10 +313,10 @@ public static partial class WorkbookPackageComparison
                     {
                         string address = reader.GetAttribute("r") ?? "";
                         if (address.Length is 0 or > 10 || address.Any(c => !char.IsAsciiLetterUpper(c) && !char.IsAsciiDigit(c)) ||
-                            !RangeHelpers.TryParseCellReference(address, out _, out int cellRow) || cellRow != row ||
+                            !RangeHelpers.TryParseCellReference(address, out int column, out int cellRow) || cellRow != row ||
                             address.AsSpan().TrimStart("ABCDEFGHIJKLMNOPQRSTUVWXYZ").StartsWith("0", StringComparison.Ordinal))
                             throw _context.Invalid("invalidCellAddress");
-                        if (!sheet.Cells.TryAdd(address, Parse(Record(reader), ns)))
+                        if (!sheet.Cells.TryAdd(address, Parse(Record(reader), ns, groups, column, row)))
                             throw _context.Invalid("duplicateCell");
                     }
                     else
@@ -324,6 +325,12 @@ public static partial class WorkbookPackageComparison
             });
             if (!found)
                 throw new InvalidDataException();
+            foreach (var group in groups.Values)
+            {
+                _token.ThrowIfCancellationRequested();
+                if (!group.Valid)
+                    throw _context.Invalid("sharedFormula");
+            }
             return sheet;
         }
 
@@ -341,18 +348,27 @@ public static partial class WorkbookPackageComparison
             int.TryParse(raw, NumberStyles.None, CultureInfo.InvariantCulture, out int index) && index < values.Count
                 ? values[index] : throw _context.Invalid(reason);
 
-        private SavedCell Parse(XElement cell, XNamespace ns)
+        private SavedCell Parse(XElement cell, XNamespace ns, Dictionary<uint, SharedCellFormula> groups, int column, int row)
         {
             var f = cell.Element(ns + "f");
-            if ((string?)f?.Attribute("t") is { } kind and not "normal")
+            SharedCellFormula? group = null;
+            if ((string?)f?.Attribute("t") == "shared")
+            {
+                if (!uint.TryParse((string?)f.Attribute("si"), NumberStyles.None, CultureInfo.InvariantCulture, out uint id))
+                    throw _context.Invalid("sharedFormula");
+                if (!groups.TryGetValue(id, out group))
+                    groups.Add(id, group = new SharedCellFormula());
+                if (!group.Add(column, row, (string?)f.Attribute("ref"), f.Value))
+                    throw _context.Invalid("sharedFormula");
+            }
+            else if ((string?)f?.Attribute("t") is { } kind and not "normal")
                 throw _context.Invalid(kind switch
                 {
-                    "shared" => "sharedFormula",
                     "array" => "arrayFormula",
                     "dataTable" => "dataTableFormula",
                     _ => "unsupportedFormula"
                 });
-            if (f?.Value.Length == 0 || cell.Elements(ns + "f").Skip(1).Any() ||
+            if ((group is null && f?.Value.Length == 0) || cell.Elements(ns + "f").Skip(1).Any() ||
                 cell.Elements(ns + "v").Skip(1).Any() || cell.Elements(ns + "is").Skip(1).Any())
                 throw _context.Invalid("invalidCell");
             string? raw = cell.Element(ns + "v")?.Value;
@@ -367,7 +383,7 @@ public static partial class WorkbookPackageComparison
                 "str" or "n" or "b" or "d" or "e" => raw is null ? null : type + ":" + raw,
                 _ => throw _context.Invalid("unsupportedCellType")
             };
-            return new SavedCell(f?.Value, value, Lookup(_styles, (string?)cell.Attribute("s") ?? "0", "invalidStyleIndex"));
+            return new SavedCell(f?.Value, value, Lookup(_styles, (string?)cell.Attribute("s") ?? "0", "invalidStyleIndex"), group);
         }
     }
 }

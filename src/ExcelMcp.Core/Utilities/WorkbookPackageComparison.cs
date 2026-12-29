@@ -30,12 +30,16 @@ public static partial class WorkbookPackageComparison
     private static readonly XNamespace RelationshipsNamespace = "http://schemas.openxmlformats.org/package/2006/relationships";
     private static readonly uint[] Crc32Table = CreateCrc32Table();
 
-    /// <summary>Returns the complete difference and checks it against exact case-sensitive ZIP entry names.</summary>
+    /// <summary>Pages the difference and checks it against exact case-sensitive ZIP entry names.</summary>
     public static WorkbookPackageComparisonResult Compare(
         string beforePath, string afterPath, IReadOnlyList<string>? allowedParts, CancellationToken cancellationToken,
-        bool includeStructure = false, bool includeVbaProject = false, bool includeCellChanges = false)
+        bool includeStructure = false, bool includeVbaProject = false, bool includeCellChanges = false,
+        int changeOffset = 0, int changeLimit = MaxReportedChanges)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        ArgumentOutOfRangeException.ThrowIfNegative(changeOffset);
+        ArgumentOutOfRangeException.ThrowIfLessThan(changeLimit, 1);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(changeLimit, MaxReportedChanges);
         string beforeFile = NormalizePackagePath(beforePath);
         string afterFile = NormalizePackagePath(afterPath);
         var allowlist = ValidateAllowlist(allowedParts);
@@ -43,7 +47,7 @@ public static partial class WorkbookPackageComparison
         using var beforeStream = new FileStream(beforeFile, FileMode.Open, FileAccess.Read, FileShare.Read);
         using var afterStream = new FileStream(afterFile, FileMode.Open, FileAccess.Read, FileShare.Read);
         return ComparePinned(beforeStream, afterStream, beforeFile, afterFile, allowlist, cancellationToken,
-            includeStructure, includeVbaProject, includeCellChanges);
+            includeStructure, includeVbaProject, includeCellChanges, changeOffset, changeLimit);
     }
 
     // The checked save keeps these file identities pinned until publication. The paths supply their expected formats.
@@ -59,7 +63,8 @@ public static partial class WorkbookPackageComparison
     private static WorkbookPackageComparisonResult ComparePinned(
         FileStream beforeStream, FileStream afterStream, string beforeFile, string afterFile,
         HashSet<string> allowlist, CancellationToken cancellationToken, bool includeStructure = false,
-        bool includeVbaProject = false, bool includeCellChanges = false)
+        bool includeVbaProject = false, bool includeCellChanges = false,
+        int changeOffset = 0, int changeLimit = MaxReportedChanges)
     {
         WorkbookCellChanges? cellFailure = null;
         PackageInventory Inventory(FileStream stream, string file, string side)
@@ -84,6 +89,7 @@ public static partial class WorkbookPackageComparison
         var before = beforeInventory.Hashes;
         var after = afterInventory.Hashes;
         var changes = new List<WorkbookPackagePartChange>();
+        int total = 0, unexpected = 0;
 
         foreach (string name in before.Keys.Union(after.Keys, StringComparer.Ordinal).Order(StringComparer.Ordinal))
         {
@@ -92,8 +98,13 @@ public static partial class WorkbookPackageComparison
             after.TryGetValue(name, out string? afterHash);
             if (beforeHash == afterHash)
                 continue;
-            if (changes.Count == MaxReportedChanges)
-                throw new InvalidDataException($"The package comparison has too many changes to report (maximum {MaxReportedChanges}).");
+            // The checked-save decision must cover even the differences outside this page.
+            bool allowed = allowlist.Contains(name);
+            if (!allowed)
+                unexpected++;
+            total++;
+            if (total <= changeOffset || changes.Count == changeLimit)
+                continue;
 
             changes.Add(new WorkbookPackagePartChange
             {
@@ -101,7 +112,7 @@ public static partial class WorkbookPackageComparison
                 ChangeKind = beforeHash is null ? "added" : afterHash is null ? "removed" : "changed",
                 BeforeSha256 = beforeHash,
                 AfterSha256 = afterHash,
-                Allowed = allowlist.Contains(name)
+                Allowed = allowed
             });
         }
 
@@ -119,7 +130,11 @@ public static partial class WorkbookPackageComparison
             Success = true,
             BeforePartCount = before.Count,
             AfterPartCount = after.Count,
-            MatchesAllowlist = changes.All(part => part.Allowed),
+            MatchesAllowlist = unexpected == 0,
+            TotalChanges = total,
+            UnexpectedChanges = unexpected,
+            ChangeOffset = changeOffset,
+            AssetPayloads = includeStructure ? CompareAssetPayloads(before, after, cancellationToken) : null,
             Changes = changes,
             Structure = structure,
             CellChanges = !includeCellChanges ? null : cellFailure ?? CompareCells(

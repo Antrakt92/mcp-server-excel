@@ -168,18 +168,25 @@ public static partial class WorkbookPackageComparison
         private int _declarations;
         private bool _hasMasterFormula;
         private bool _rangeInScope;
-        private bool _memberInScope;
+        private int _membersInScope;
+        private int _followersInScope;
+        internal bool Broken { get; private set; }
         private bool? _direct;
 
-        internal void Add(int column, int row, bool inScope, bool hasFormula, string? range, bool? direct, PrintRectangle[] areas)
+        internal void Add(int column, int row, bool inScope, bool hasFormula, string? range, bool? direct, bool broken, PrintRectangle[] areas)
         {
-            _memberInScope |= inScope;
+            if (inScope)
+                _membersInScope++;
             _bounds = _members++ == 0 ? new PrintRectangle(column, row, column, row) :
                 new PrintRectangle(Math.Min(_bounds.Left, column), Math.Min(_bounds.Top, row),
                     Math.Max(_bounds.Right, column), Math.Max(_bounds.Bottom, row));
             // Followers may carry ignored formula text. Only the master supplies a ref.
             if (range is null)
+            {
+                if (inScope)
+                    _followersInScope++;
                 return;
+            }
             _declarations++;
             _hasMasterFormula = hasFormula;
             if (TryRectangle(range, out var extent))
@@ -189,6 +196,7 @@ public static partial class WorkbookPackageComparison
                 {
                     _range = extent;
                     _direct = direct;
+                    Broken = broken;
                 }
             }
         }
@@ -198,7 +206,7 @@ public static partial class WorkbookPackageComparison
 
         internal void Report(WorkbookPrintSheetAudit report)
         {
-            if (!_memberInScope && !_rangeInScope)
+            if (_membersInScope == 0 && !_rangeInScope)
                 return;
             report.SharedFormulaGroups++;
             string? issue = _declarations switch
@@ -210,7 +218,11 @@ public static partial class WorkbookPackageComparison
                     !_range.Contains(_bounds.Right, _bounds.Bottom) => "sharedFormulaOutsideRange",
                 _ => null
             };
-            if (issue is not null || _memberInScope && _direct is null)
+            if (issue is not null)
+                Broken = false;
+            if (Broken)
+                report.BrokenReferenceCells += _followersInScope;
+            if (issue is not null || _membersInScope > 0 && _direct is null)
                 report.MarkIncomplete("unresolvedReference");
             if (issue is not null)
                 report.MarkIncomplete(issue);
@@ -391,6 +403,7 @@ public static partial class WorkbookPackageComparison
             bool? direct = null;
             if (kind is "normal" or "shared" or "array" && !string.IsNullOrEmpty(formula))
                 direct = DirectReference(formula, report.SheetName);
+            bool broken = formula is not null && ContainsBrokenReference(formula);
             uint groupId = 0;
             bool grouped = kind == "shared" && uint.TryParse(group, NumberStyles.None, CultureInfo.InvariantCulture, out groupId);
             bool inScope = areas.Any(area => area.Contains(column, row));
@@ -403,7 +416,7 @@ public static partial class WorkbookPackageComparison
                     else
                         report.MarkIncomplete("sharedGroupLimit");
                 }
-                state?.Add(column, row, inScope, !string.IsNullOrWhiteSpace(formula), sharedRange, direct, areas);
+                state?.Add(column, row, inScope, !string.IsNullOrWhiteSpace(formula), sharedRange, direct, broken, areas);
             }
             else if (kind == "shared" && (inScope ||
                 sharedRange is not null && TryRectangle(sharedRange, out var extent) && areas.Any(extent.Intersects)))
@@ -440,6 +453,10 @@ public static partial class WorkbookPackageComparison
                 if (!cached)
                     report.MarkIncomplete("missingErrorCache");
             }
+            // Preserve a literal on a master even if the group cannot be resolved.
+            bool literalBroken = broken && (kind != "shared" || sharedRange is not null);
+            if (literalBroken)
+                report.BrokenReferenceCells++;
             if (kind is not null and not "shared" && direct is null)
                 report.MarkIncomplete("unresolvedReference");
             if (summaryOnly)
@@ -461,6 +478,7 @@ public static partial class WorkbookPackageComparison
             cells.Add(new WorkbookPrintCell(address, formulaKind, error ? "error" : cached ? "present" : "missing",
                 kind == "shared" ? null : direct, hiddenRow, hiddenColumns[column])
             {
+                HasBrokenReferenceToken = literalBroken,
                 VisibilityKnown = visibilityKnown
             });
         }
@@ -482,10 +500,16 @@ public static partial class WorkbookPackageComparison
             token.ThrowIfCancellationRequested();
             group.Report(report);
         }
+        if (report.BrokenReferenceCells > 0)
+            report.MarkIncomplete("brokenReferenceToken");
         foreach (var member in shared)
         {
-            bool? direct = groups.GetValueOrDefault(member.Group)?.DirectAt(member.Column, member.Row);
-            cells[member.Index] = cells[member.Index] with { DirectSheetReference = direct };
+            var group = groups.GetValueOrDefault(member.Group);
+            cells[member.Index] = cells[member.Index] with
+            {
+                DirectSheetReference = group?.DirectAt(member.Column, member.Row),
+                HasBrokenReferenceToken = cells[member.Index].HasBrokenReferenceToken || group?.Broken == true
+            };
         }
         if (!foundData)
             report.MarkIncomplete("missingSheetData", scanIncomplete: true);
@@ -577,6 +601,37 @@ public static partial class WorkbookPackageComparison
             }
         }
         return text.ToString();
+    }
+
+    private static bool ContainsBrokenReference(string formula)
+    {
+        if (!formula.Contains("#REF!", StringComparison.OrdinalIgnoreCase))
+            return false;
+        int brackets = 0;
+        for (int i = 0; i < formula.Length; i++)
+        {
+            char c = formula[i];
+            if (brackets > 0)
+            {
+                if (c == '\'')
+                    i++;
+                else if (c == '[')
+                    brackets++;
+                else if (c == ']')
+                    brackets--;
+            }
+            else if (c == '[')
+                brackets++;
+            else if (c is '"' or '\'')
+            {
+                i = formula.IndexOf(c, i + 1);
+                if (i < 0)
+                    return false;
+            }
+            else if (c == '#' && formula.AsSpan(i).StartsWith("#REF!", StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+        return false;
     }
 
     // Only classify explicit sheet-qualified A1 references. Ignore string literals, including escaped quotes.

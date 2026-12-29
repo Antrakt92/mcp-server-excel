@@ -436,7 +436,7 @@ public sealed class WorkbookPackageComparisonTests : IDisposable
     }
 
     [Fact]
-    public void Compare_RejectsMoreChangesThanCanBeReportedAndObservesCancellation()
+    public void Compare_PagesLargeDifferencesWithoutWeakeningPolicyAndObservesCancellation()
     {
         var before = Workbook(".xlsx");
         var after = Workbook(".xlsx", Enumerable.Range(0, 1025)
@@ -444,8 +444,33 @@ public sealed class WorkbookPackageComparisonTests : IDisposable
         using var cancellation = new CancellationTokenSource();
         cancellation.Cancel();
 
-        Assert.Contains("too many changes", Assert.Throws<InvalidDataException>(() =>
-            WorkbookPackageComparison.Compare(before, after, null, default)).Message, StringComparison.OrdinalIgnoreCase);
+        var first = WorkbookPackageComparison.Compare(before, after, null, default);
+        Assert.Equal(1025, first.TotalChanges);
+        Assert.Equal(1025, first.UnexpectedChanges);
+        Assert.Equal(1024, first.Changes.Count);
+        Assert.True(first.ChangesTruncated);
+        Assert.Equal(1024, first.NextChangeOffset);
+        var allowed = first.Changes.Select(x => x.PartName).ToArray();
+        var page = WorkbookPackageComparison.Compare(before, after, allowed, default, changeLimit: 2);
+        Assert.All(page.Changes, change => Assert.True(change.Allowed));
+        Assert.False(page.MatchesAllowlist);
+        Assert.Equal(1, page.UnexpectedChanges);
+        Assert.Equal(2, page.NextChangeOffset);
+        var last = WorkbookPackageComparison.Compare(before, after, allowed, default, changeOffset: 1024);
+        Assert.False(Assert.Single(last.Changes).Allowed);
+        Assert.Null(last.NextChangeOffset);
+        Assert.Equal(Enumerable.Range(0, 1025).Select(i => $"xl/extra{i}.bin").Order(StringComparer.Ordinal),
+            allowed.Append(last.Changes[0].PartName));
+        var empty = WorkbookPackageComparison.Compare(before, after, null, default, changeOffset: int.MaxValue);
+        Assert.Empty(empty.Changes);
+        Assert.Null(empty.NextChangeOffset);
+        Assert.False(empty.MatchesAllowlist);
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            WorkbookPackageComparison.Compare(before, after, null, default, changeOffset: -1));
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            WorkbookPackageComparison.Compare(before, after, null, default, changeLimit: 0));
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            WorkbookPackageComparison.Compare(before, after, null, default, changeLimit: 1025));
         Assert.Throws<OperationCanceledException>(() =>
             WorkbookPackageComparison.Compare(before, after, null, cancellation.Token));
     }

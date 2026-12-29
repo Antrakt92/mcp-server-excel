@@ -17,6 +17,24 @@ public sealed class FileToolRecordingContractTests(
     private readonly RecordingProgramTransportFixture _fixture = fixture;
 
     [Fact]
+    public async Task List_ExplicitWaitForwardsOneReadAndPreservesUnknown()
+    {
+        var call = await _fixture.CallToolAsync("file_read", new Dictionary<string, object?>
+        {
+            ["action"] = "list",
+            ["wait_ready_seconds"] = 5
+        }, new ServiceResponse
+        {
+            Success = true,
+            Result = """{"success":true,"sessions":[{"sessionId":"first","canClose":false,"excelState":"unknown"}],"count":1}"""
+        }, "session.list", expectedSessionId: null, expectedArgsJson: """{"waitReadySeconds":5}""");
+        using var result = JsonDocument.Parse(call.JsonResult);
+        var session = Assert.Single(result.RootElement.GetProperty("sessions").EnumerateArray());
+        Assert.False(session.GetProperty("canClose").GetBoolean());
+        Assert.Equal("unknown", session.GetProperty("excelState").GetString());
+    }
+
+    [Fact]
     public async Task List_MapsEverySessionIdentifierAndPreservesOperationState()
     {
         var call = await _fixture.CallToolAsync("file_read", new Dictionary<string, object?>

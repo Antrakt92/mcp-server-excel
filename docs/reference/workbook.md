@@ -179,8 +179,17 @@ mismatch. The report contains part names and hashes. For a scope such as
 VBA project bytes, allow only the exact VBA part name and check that it
 appears as changed. File comparison alone cannot establish VBA compatibility,
 Excel calculation results, or rendering. The comparator caps each ZIP at
-256 MiB and 8,192 parts, and reports up to 1,024 changed parts. It rejects
-split, encrypted, or ZIP64 archives and returns an error if a limit is exceeded.
+256 MiB and 8,192 parts. Split, encrypted and ZIP64 archives are rejected.
+
+For large reports, request 1 to 1,024 entries per page with MCP
+`change_limit` (CLI `--change-limit`, batch `changeLimit`). The default is
+1,024. Start at offset zero. While `nextChangeOffset` is present, pass it as
+`change_offset` (CLI `--change-offset`, batch `changeOffset`). Each request
+reopens both files. Use the same unchanged inputs and options throughout.
+The exact part names are ordered ordinally. `changesTruncated` means the
+current page alone omits differences, including earlier pages. Always check
+`totalChanges`, `unexpectedChanges` and `matchesAllowlist` across the whole
+comparison. Even an empty page can accompany a failed allowlist check.
 
 To locate changes after an Excel save, set MCP `include_cell_changes` to
 `true`, pass CLI `--include-cell-changes`, or use batch `includeCellChanges`.
@@ -195,6 +204,12 @@ Styles compare direct cell formats, excluding conditional formatting, theme
 rendering and rich text runs. Cache differences count only where both cells
 contain formulas.
 
+Shared formulas are compared at their member addresses. Group numbers can
+change without changing a formula. Ordinary relative A1 references are compared
+as offsets, preserving absolute references and quoted text. Sparse groups can
+contain overrides. For ambiguous syntax the comparison requires the same
+source and origin, so moving a master can report a conservative difference.
+
 **Check `cellChanges.complete` first.** On an incomplete scan, `unsupported` is
 true. The report discards partial change counts and samples. Zeroes in that
 case cannot establish that the sheets match. `matchedSheets` counts common
@@ -205,13 +220,13 @@ and the totals are still valid.
 
 For example, `reasonCode: sharedFormula`, `side: after`,
 `part: xl/worksheets/sheet2.xml`, `comparedSheets: 1` and `matchedSheets: 3`
-mean that the scanner encountered a shared formula in the second input after
+mean that the scanner could not resolve a shared formula group in the second input after
 one successful pair. The formula itself may be unchanged. The diagnostic uses
 a ZIP part name when available and excludes XML text and parser messages.
 
 | Example reason codes | What to check |
 | --- | --- |
-| `sharedFormula`, `arrayFormula`, `dataTableFormula`, `unsupportedFormula` | Formula representations outside the supported normal form |
+| `sharedFormula`, `arrayFormula`, `dataTableFormula`, `unsupportedFormula` | Invalid shared groups or unsupported formula representations |
 | `invalidCellAddress`, `invalidRow`, `duplicateCell`, `invalidStyleIndex`, `invalidSharedStringIndex` | Saved record addresses, flags and lookup tables |
 | `xmlReadFailure`, `alternateContent`, `unsupportedLayout`, `unsupportedRelationship`, `unsupportedWorksheet` | XML reader limits, invalid XML, relationships or unsupported markup in the indicated part |
 | `metadataLimit`, `xmlByteLimit`, `recordLimit` | Metadata limits, 64 MiB of expanded worksheet and shared string XML, or 500,000 combined rows, cells and shared strings per input |
@@ -228,7 +243,14 @@ establish who edited a workbook or how. `matchesAllowlist` still checks every
 changed part, even if the cell scan stops early or reports no differences.
 
 Set MCP `include_structure` to `true`, or add CLI `--include-structure`, for
-structural diagnostics. Batch arguments use `includeStructure`. The optional
+structural diagnostics. Batch arguments use `includeStructure`.
+The accompanying `assetPayloads` counts ActiveX binaries and media separately.
+Matching uses uncompressed bytes with duplicate counts, regardless of filename.
+For example, renumbering two identical images keeps both matches. A replacement
+counts as one removed payload and one added payload. These counts include
+unreferenced files and cannot establish correct placement or control behavior.
+
+The optional
 `structure` contains before/after manifests with saved tab positions, sheet
 names, `sheetId`, relationship IDs, part names, sheet types and `CodeName`.
 Defined names include their zero-based `localSheetId` and resolved sheet scope.
@@ -670,6 +692,13 @@ stored result. A stored result can be stale. This command never recalculates
 or returns formula text or cell values. `directSheetReference` describes
 sheet-qualified A1 references, including those from shared formula definitions.
 It does not trace indirect dependencies. A null result means unknown.
+A `brokenReferenceToken` reason means the scanner found a literal `#REF!`
+in a formula outside quoted text or structured selectors. Check the sheet's
+`brokenReferenceCells` count and the `hasBrokenReferenceToken` flag in cell
+details. A formula can contain a broken reference in an unused branch even
+when its saved result shows no error. Shared members inherit their master's
+token flag when their group is valid.
+
 Detail stops at 1,024 cells across the report. When `truncated` is true the
 counts still cover the scope.
 

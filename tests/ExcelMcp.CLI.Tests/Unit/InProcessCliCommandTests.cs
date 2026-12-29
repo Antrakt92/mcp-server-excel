@@ -541,7 +541,8 @@ public sealed class InProcessCliCommandTests
         int exit = await Program.RunAsync(
             ["--quiet", "session", "compare-packages", "--before-path", @"C:\source.xlsm",
                 "--after-path", @"C:\saved.xlsm", "--allow-part", "xl/vbaProject.bin",
-                "--allow-part", "docProps/core.xml", "--include-structure", "--include-vba-project", "--include-cell-changes"],
+                "--allow-part", "docProps/core.xml", "--include-structure", "--include-vba-project", "--include-cell-changes",
+                "--change-offset", "7", "--change-limit", "13"],
             CreateRuntime(factory, output, new StringWriter()));
 
         Assert.Equal(0, exit);
@@ -554,6 +555,8 @@ public sealed class InProcessCliCommandTests
         Assert.True(arguments.RootElement.GetProperty("includeStructure").GetBoolean());
         Assert.True(arguments.RootElement.GetProperty("includeVbaProject").GetBoolean());
         Assert.True(arguments.RootElement.GetProperty("includeCellChanges").GetBoolean());
+        Assert.Equal(7, arguments.RootElement.GetProperty("changeOffset").GetInt32());
+        Assert.Equal(13, arguments.RootElement.GetProperty("changeLimit").GetInt32());
         string[] expectedParts = ["xl/vbaProject.bin", "docProps/core.xml"];
         Assert.Equal(expectedParts,
             arguments.RootElement.GetProperty("allowedParts").EnumerateArray().Select(part => part.GetString()));
@@ -1073,6 +1076,7 @@ public sealed class InProcessCliCommandTests
     [Theory]
     [InlineData("busy")]
     [InlineData("dialogOpen")]
+    [InlineData("unknown")]
     public async Task SessionList_NativeRefreshWithoutTrackedWork_PreservesCannotClose(string excelState)
     {
         var daemonConnection = new RecordingDaemonConnection(new ServiceResponse
@@ -1083,10 +1087,12 @@ public sealed class InProcessCliCommandTests
         var output = new StringWriter();
         var error = new StringWriter();
         var exitCode = await Program.RunAsync(
-            ["--quiet", "session", "list"],
+            ["--quiet", "session", "list", "--wait-ready-seconds", "3"],
             CreateRuntime(new RecordingClientFactory(), output, error, daemonConnection: daemonConnection));
         Assert.Equal(0, exitCode);
-        Assert.Equal("session.list", Assert.Single(daemonConnection.Requests).Command);
+        var request = Assert.Single(daemonConnection.Requests);
+        Assert.Equal("session.list", request.Command);
+        Assert.Equal("""{"waitReadySeconds":3}""", request.Args);
         using var result = JsonDocument.Parse(output.ToString());
         var session = Assert.Single(result.RootElement.GetProperty("data").GetProperty("sessions").EnumerateArray());
         Assert.Equal(0, session.GetProperty("activeOperations").GetInt32());
@@ -2707,7 +2713,7 @@ public sealed class InProcessCliCommandTests
             new StringWriter(),
             daemonConnection: daemonConnection));
 
-        var exitCode = await new SessionListCommand().ExecuteAsync(null!, CancellationToken.None);
+        var exitCode = await new SessionListCommand().ExecuteAsync(null!, new(), CancellationToken.None);
 
         Assert.Equal(0, exitCode);
         Assert.Equal("session.list", Assert.Single(daemonConnection.Requests).Command);

@@ -108,10 +108,10 @@ public static partial class ExcelFileTool
     /// audit-print checks saved XLSX/XLSM print areas or a specified range without opening Excel.
     /// It reports formula and cache status, hidden rows and columns, and saved errors without cell values or formula text.
     /// Check scanComplete and printAreaStatus before relying on visibleErrors. Each sheet counts unknownVisibilityErrors separately.
-    /// Check complete for unresolved scopes or truncated details. Shared formula diagnostics cover saved groups. Cached results may be stale and UDFs are not executed.
+    /// Check complete for unresolved scopes or truncated details. Check brokenReferenceCells even for valid caches. Cached results may be stale and UDFs are not executed.
     /// compare-packages compares two saved XLSX/XLSM files without opening Excel.
     /// It returns added, removed and changed part names and SHA-256 hashes.
-    /// matchesAllowlist reports whether every difference was allowed. A mismatch still returns the complete diff.
+    /// matchesAllowlist reports whether every difference was allowed. Totals cover every page. Follow nextChangeOffset on unchanged files for all differences.
     /// </remarks>
     /// <param name="action">Discover open workbooks, test a path or inspect managed sessions, notices, process diagnostics and operation receipts. Compare saved packages or audit print areas without opening Excel. Batch command: session.{action}.</param>
     /// <param name="file_path">Required for test (full Windows path or URL) and audit-print (absolute Windows path to a saved XLSX/XLSM). Batch args key: filePath.</param>
@@ -119,6 +119,7 @@ public static partial class ExcelFileTool
     /// <param name="range_address">A1 range for audit-print instead of the saved print area. Requires sheet_name. Batch args key: rangeAddress.</param>
     /// <param name="summary_only">Return audit-print sheet counts and diagnostics without individual cell details. Batch args key: summaryOnly.</param>
     /// <param name="timeout_seconds">Timeout for test, in seconds (10-3600). Batch args key: timeoutSeconds.</param>
+    /// <param name="wait_ready_seconds">List only. Wait up to 0–5 seconds for unknown idle readiness to resolve (default 0). Check canClose in the returned snapshot. Batch args key: waitReadySeconds.</param>
     /// <param name="workbook_session_id">Session for notices, operation-result, or process-diagnostics. Attach a discovered Protected View workbook before inspecting notices. Batch entry key: sessionId (outside args).</param>
     /// <param name="original_controller_id">Original controller UUID from list for operation-result. A different controller can provide opt-in diagnostic history only. Batch args key: originalControllerId.</param>
     /// <param name="operation_id">UUID supplied with the tracked command. Required for operation-result. Batch args key: operationId.</param>
@@ -126,8 +127,10 @@ public static partial class ExcelFileTool
     /// <param name="include_windows">Sample current-desktop top-level window visibility and bounds for the live owned process during process-diagnostics. Batch args key: includeWindows.</param>
     /// <param name="before_path">Absolute Windows path to the original saved XLSX/XLSM. Required for compare-packages. Batch args key: beforePath.</param>
     /// <param name="after_path">Absolute Windows path to the resulting saved XLSX/XLSM. Required for compare-packages. Batch args key: afterPath.</param>
+    /// <param name="change_offset">Zero-based offset into ordered changed parts. Batch args key: changeOffset.</param>
+    /// <param name="change_limit">Part changes per page, 1 to 1024. Batch args key: changeLimit.</param>
     /// <param name="allowed_parts">Exact package part names allowed to change. Omit to allow no changes. Batch args key: allowedParts.</param>
-    /// <param name="include_structure">Include bounded saved sheet identities, relationships, local name scopes and parent-style candidates. Does not change matchesAllowlist. Batch args key: includeStructure.</param>
+    /// <param name="include_structure">Include bounded saved sheet identities, relationships, local name scopes, parent-style candidates and ActiveX/media payload counts. Does not change matchesAllowlist. Batch args key: includeStructure.</param>
     /// <param name="include_cell_changes">Count saved cell and row visibility changes with sample addresses, excluding values and formula text. If cellChanges.complete is false, ignore change counts and check reasonCode, side, part, comparedSheets and matchedSheets. Does not change matchesAllowlist. Batch args key: includeCellChanges.</param>
     /// <param name="include_vba_project">Compare saved VBA modules, forms and project metadata without returning contents. sourceDifferences explains recognized case, GUID and control order edits alongside strict changes. Does not change matchesAllowlist. Batch args key: includeVbaProject.</param>
     [McpServerTool(Name = "file_read", Title = "Read-Only File Operations", ReadOnly = true,
@@ -148,6 +151,8 @@ public static partial class ExcelFileTool
         [McpActionParameter("process-diagnostics"), DefaultValue(false)] bool include_windows = false,
         [McpActionParameter("compare-packages", Required = true), DefaultValue(null)] string? before_path = null,
         [McpActionParameter("compare-packages", Required = true), DefaultValue(null)] string? after_path = null,
+        [McpActionParameter("compare-packages"), DefaultValue(0)] int change_offset = 0,
+        [McpActionParameter("compare-packages"), DefaultValue(1024)] int change_limit = 1024,
         [McpActionParameter("compare-packages"), DefaultValue(null)] string[]? allowed_parts = null,
         [McpActionParameter("compare-packages"), DefaultValue(false)] bool include_structure = false,
         [McpActionParameter("compare-packages"), DefaultValue(false)] bool include_vba_project = false,
@@ -156,6 +161,7 @@ public static partial class ExcelFileTool
         [McpActionParameter("audit-print"), DefaultValue(null)] string? range_address = null,
         [McpActionParameter("audit-print"), DefaultValue(false)] bool summary_only = false,
         [McpActionParameter("operation-result"), DefaultValue(null)] string? original_controller_id = null,
+        [McpActionParameter("list"), DefaultValue(0)] int wait_ready_seconds = 0,
         CancellationToken cancellationToken = default) =>
         action switch
         {
@@ -182,17 +188,19 @@ public static partial class ExcelFileTool
                         beforePath = before_path,
                         afterPath = after_path,
                         allowedParts = allowed_parts,
+                        changeOffset = change_offset,
+                        changeLimit = change_limit,
                         includeStructure = include_structure,
                         includeVbaProject = include_vba_project,
                         includeCellChanges = include_cell_changes
                     },
                     cancellationToken), cancellationToken),
-            _ => ExecuteFileReadAsync(action, bridge, file_path, timeout_seconds, workbook_session_id, cancellationToken)
+            _ => ExecuteFileReadAsync(action, bridge, file_path, timeout_seconds, workbook_session_id, wait_ready_seconds, cancellationToken)
         };
 
     private static Task<CallToolResult> ExecuteFileReadAsync(
         FileReadAction action, ServiceBridge.ServiceBridge bridge, string? filePath,
-        int timeoutSeconds, string? sessionId, CancellationToken cancellationToken)
+        int timeoutSeconds, string? sessionId, int waitReadySeconds, CancellationToken cancellationToken)
     {
         var fileAction = action switch
         {
@@ -205,7 +213,7 @@ public static partial class ExcelFileTool
         return ExecuteFileToolActionAsync(
             "file_read",
             fileAction, bridge, filePath, sessionId, save: false, show: false,
-            timeout_seconds: timeoutSeconds, cancellationToken: cancellationToken);
+            timeout_seconds: timeoutSeconds, cancellationToken: cancellationToken, wait_ready_seconds: waitReadySeconds);
     }
 
     private static Task<CallToolResult> ExecuteFileToolActionAsync(
@@ -222,7 +230,8 @@ public static partial class ExcelFileTool
         bool approved = false,
         bool allow_remembered_trust = false,
         bool allow_reopen = false,
-        bool read_only = false) =>
+        bool read_only = false,
+        int wait_ready_seconds = 0) =>
         ExcelToolsBase.ExecuteToolActionAsync(toolName, action.ToActionString(), async () =>
         {
             if (timeout_seconds is < 10 or > 3600)
@@ -245,7 +254,9 @@ public static partial class ExcelFileTool
             }
             var response = action switch
             {
-                FileAction.List => await bridge.SendAsync("session.list", cancellationToken: cancellationToken),
+                FileAction.List => await bridge.SendAsync("session.list",
+                    args: wait_ready_seconds == 0 ? null : new { waitReadySeconds = wait_ready_seconds },
+                    cancellationToken: cancellationToken),
                 FileAction.Discover => await bridge.SendAsync("session.discover", cancellationToken: cancellationToken),
                 FileAction.Attach => await bridge.SendAsync(
                     "session.attach", args: new { workbookId = open_workbook_id },

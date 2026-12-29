@@ -56,6 +56,8 @@ public sealed class WorkbookPrintSheetAudit
     public int HiddenColumns { get; internal set; }
     /// <summary>Number of cells carrying a formula element in scope.</summary>
     public int FormulaCount { get; internal set; }
+    /// <summary>Cells with a saved #REF! token outside literals, independent of the cached result.</summary>
+    public int BrokenReferenceCells { get; internal set; }
     /// <summary>Distinct shared indexes with a member or declared range intersecting the selection.</summary>
     public int SharedFormulaGroups { get; internal set; }
     /// <summary>Structurally resolved groups with fewer shared members than cells in their full rectangle.
@@ -85,6 +87,9 @@ public sealed record WorkbookPrintCell(
     bool HiddenRow,
     bool HiddenColumn)
 {
+    /// <summary>True when the saved formula contains a broken reference token.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool HasBrokenReferenceToken { get; init; }
     /// <summary>False when neither a hidden nor a visible cell can be confirmed from saved markup.</summary>
     public bool VisibilityKnown { get; init; } = true;
 }
