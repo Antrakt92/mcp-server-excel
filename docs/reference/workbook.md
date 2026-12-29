@@ -673,12 +673,36 @@ It does not trace indirect dependencies. A null result means unknown.
 Detail stops at 1,024 cells across the report. When `truncated` is true the
 counts still cover the scope.
 
+### Check a saved report before exporting
+
+`cacheEvidence: "savedOnly"` means the audit inspected the results stored in
+the file. Even a complete scan with zero errors cannot establish freshness.
+`udfVerification: "notPerformed"` means the audit never runs user-defined
+functions. If required functions are unavailable, leave recalculation unverified.
+
+For each worksheet, `sharedFormulaGroups` counts shared formula groups touching
+the selected scope. Inspect the reason codes for missing or duplicate masters,
+invalid ranges and members outside their declared rectangle. A positive
+`sparseSharedFormulaGroups` count alone can reflect legitimate overrides.
+Inspect those cells before changing the group in Excel.
+
+For example, after a tank reading changes, recalculate the affected ranges
+in dependency order from volumes through allocations to totals and recipient
+sheets. Check the results against an independent calculation. Restore the
+original calculation settings, save the requested changes and, if a baseline is
+available, compare the saved packages before reopening for PDF export.
+
 ### Verify PDF pagination in Excel
 
 Open a dedicated hidden session with `file` action `open` and `read_only: true`.
 Keep macros disabled. Use `workbook` action `export-print-areas` with
 `workbook_session_id`, `sheet_name`, `target_path` and optional `area_indices`.
-Close with `save: false` even if export fails.
+For one PDF in a specific sheet order, replace `sheet_name` and `area_indices`
+with `sheet_names`, a string containing a JSON array such as
+`["Summary", "Receiver B", "Receiver A"]`. Supply 1 to 32 unique
+visible sheets with configured print areas. Excel renders each sheet separately,
+so printed page numbers can restart. Check the ordered `sheets` results and the
+total `pageCount`. Close with `save: false` even if export fails.
 
 ```powershell
 excelcli session open C:\Reports\Book.xlsm --read-only
@@ -687,7 +711,7 @@ excelcli workbook export-print-areas --session <id> --sheet-name Summary --area-
 excelcli session close --session <id>
 ```
 
-Use a new PDF path in an existing directory. Select unique, one-based areas
+Use a new PDF path in an existing directory. In single-sheet mode select unique, one-based areas
 on one visible worksheet. Omit the indices to print all configured areas on
 that sheet. Excel prints in area order and can repeat print titles. Compare
 `pageCount` from the generated PDF with the expected number of pages, which

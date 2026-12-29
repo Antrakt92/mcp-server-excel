@@ -669,7 +669,82 @@ public sealed class WorkbookPackageStructureTests : IDisposable
         Assert.True(selected.ScanComplete);
         Assert.False(selected.Complete);
         Assert.Equal(sheetStatus, selected.PrintAreaStatus);
-        Assert.Equal("unresolvedReference", Assert.Single(selected.ReasonCodes));
+        Assert.Equal(["unresolvedReference", "sharedFormulaMissingMaster"], selected.ReasonCodes);
+    }
+
+    [Theory]
+    [InlineData("<f>2</f>", "<f t='shared' si='1'/>", "sharedFormulaMissingMaster")]
+    [InlineData("<f t='shared' si='1' ref='A1:B1'/>", "<f t='shared' si='1'/>", "sharedFormulaMissingMaster")]
+    [InlineData("<f t='shared' si='1' ref='A1:B1'>1</f>", "<f t='shared' si='1' ref='B1'/>", "sharedFormulaDuplicateMaster")]
+    [InlineData("<f t='shared' si='1' ref='A1:B1'>1</f>", "<f t='shared' si='1' ref='B1'>2</f>", "sharedFormulaDuplicateMaster")]
+    [InlineData("<f t='shared' si='1' ref='B1'>1</f>", "<f t='shared' si='1'/>", "sharedFormulaInvalidRange")]
+    [InlineData("<f t='shared' si='1' ref='A1'>1</f>", "<f t='shared' si='1'/>", "sharedFormulaOutsideRange")]
+    [InlineData("<f>2</f>", "<f t='shared' si='bad'/>", "sharedFormulaInvalidIndex")]
+    [InlineData("<f t='shared' si='bad' ref='A1:B1'>1</f>", "<f>42</f>", "sharedFormulaInvalidIndex")]
+    [InlineData("<f t='shared' ref='A1:B1'>1</f>", "", "sharedFormulaInvalidIndex")]
+    public void AuditPrint_SharedFormulaFailuresAreDistinctAcrossScopeBoundary(string first, string second, string reason)
+    {
+        string sheet = $"""
+            <worksheet xmlns="{SpreadsheetNamespace}"><sheetData>
+              <row r="1"><c r="A1">{first}<v>1</v></c><c r="B1">{second}<v>2</v></c></row>
+            </sheetData></worksheet>
+            """;
+        string path = Workbook(extraParts: [("xl/worksheets/sheet1.xml", sheet)]);
+        foreach (bool summary in new[] { false, true })
+        {
+            var result = WorkbookPackageComparison.AuditPrint(path, "Data", "B1", default, summary);
+            Assert.False(result.Complete);
+            Assert.True(result.ScanComplete);
+            Assert.Equal(["unresolvedReference", reason], result.ReasonCodes);
+            Assert.Equal("noVisibleErrors", result.PrintAreaStatus);
+        }
+    }
+
+    [Theory]
+    [InlineData("A1:C1", "<f t='shared' si='7'/>", 0)]
+    [InlineData("A1:C1", "<f t='shared' si='7'>42</f>", 0)]
+    [InlineData("A1:C1", "<f>42</f>", 1)]
+    [InlineData("A1:C1", "", 1)]
+    [InlineData("A1:XFD1048576", "", 1)]
+    public void AuditPrint_SharedFormulaDensityAllowsOverridesAndLateMasters(string range, string middle, int sparse)
+    {
+        string sheet = $"""
+            <worksheet xmlns="{SpreadsheetNamespace}"><sheetData>
+              <row r="1">
+                <c r="A1"><f t="shared" si="7"/><v>789654</v></c>
+                <c r="B1">{middle}<v>789654</v></c>
+                <c r="C1"><f t="shared" si="7" ref="{range}">PrivateUdf(Other!B1)</f><v>789654</v></c>
+                <c r="D1"><f t="shared" si="8"/><v>789654</v></c>
+              </row>
+            </sheetData></worksheet>
+            """;
+        string path = Workbook(extraParts: [("xl/worksheets/sheet1.xml", sheet)]);
+        foreach (bool summary in new[] { false, true })
+        {
+            var result = WorkbookPackageComparison.AuditPrint(path, "Data", "A1", default, summary);
+            Assert.True(result.Complete);
+            var report = Assert.Single(result.Sheets);
+            Assert.Equal(1, report.FormulaCount);
+            if (!summary)
+                Assert.True(Assert.Single(report.Cells).DirectSheetReference);
+            var json = JsonSerializer.SerializeToElement(result, JsonSerializerOptions.Web);
+            Assert.Equal("savedOnly", json.GetProperty("cacheEvidence").GetString());
+            Assert.Equal("notPerformed", json.GetProperty("udfVerification").GetString());
+            var saved = json.GetProperty("sheets")[0];
+            Assert.Equal(1, saved.GetProperty("sharedFormulaGroups").GetInt32());
+            Assert.Equal(sparse, saved.GetProperty("sparseSharedFormulaGroups").GetInt32());
+            Assert.DoesNotContain("PrivateUdf", json.GetRawText());
+            Assert.DoesNotContain("789654", json.GetRawText());
+        }
+        var inside = WorkbookPackageComparison.AuditPrint(path, "Data", "B1", default);
+        Assert.True(inside.Complete);
+        var selected = Assert.Single(inside.Sheets);
+        Assert.Equal(1, selected.SharedFormulaGroups);
+        Assert.Equal(sparse, selected.SparseSharedFormulaGroups);
+        if (middle.Length == 0)
+            Assert.Empty(selected.Cells);
+        else
+            Assert.Equal(sparse == 0, Assert.Single(selected.Cells).DirectSheetReference);
     }
 
     [Theory]
