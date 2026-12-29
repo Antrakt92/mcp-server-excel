@@ -146,6 +146,7 @@ public partial class PivotTableCommands
             Excel.PivotCache? cache = null;
             Excel.PivotField? field = null;
             Excel.Range? dataRange = null;
+            Excel.PivotField? child = null;
             object? ungroupResult = null;
             try
             {
@@ -158,6 +159,20 @@ public partial class PivotTableCommands
                 }
 
                 field = (Excel.PivotField)pivot.PivotFields(groupedFieldName);
+                RequireAxisField(field);
+                // Numeric bins live on the source field. Ungroup would silently change
+                // its items while leaving the field in place, failing the postcondition.
+                const string guidance = "Cannot confirm a child field. Use the generated field name returned by group-items.";
+                try
+                {
+                    child = field.ChildField;
+                }
+                catch (System.Runtime.InteropServices.COMException ex) when (ex.ErrorCode == unchecked((int)0x800A03EC))
+                {
+                    throw new InvalidOperationException(guidance, ex);
+                }
+                if (child is null)
+                    throw new InvalidOperationException(guidance);
                 dataRange = field.DataRange;
                 ungroupResult = dataRange.Ungroup();
                 if (GetPivotFieldItemSnapshot(pivot).ContainsKey(groupedFieldName))
@@ -178,6 +193,7 @@ public partial class PivotTableCommands
             {
                 ComUtilities.Release(ref ungroupResult);
                 ComUtilities.Release(ref dataRange);
+                ComUtilities.Release(ref child);
                 ComUtilities.Release(ref field);
                 ComUtilities.Release(ref cache);
                 ComUtilities.Release(ref pivot);
