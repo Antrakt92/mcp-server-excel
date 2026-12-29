@@ -439,12 +439,7 @@ public sealed class ExcelMcpService : IDisposable
     private ServiceResponse HandleSessionSave(ServiceRequest request) =>
         WithSessionAsync(request, batch =>
         {
-            if (batch is ExcelBatch owned)
-                owned.Save(default, observeSave: true);
-            else if (batch is AttachedWorkbookBatch attached)
-                attached.Save(default, observeSave: true);
-            else
-                batch.Save();
+            ExcelShutdownService.SaveWithEvidence(batch);
             return SavedResponse(request.SessionId);
         }).GetAwaiter().GetResult();
 

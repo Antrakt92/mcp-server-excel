@@ -1,6 +1,7 @@
 using Sbroenne.ExcelMcp.ComInterop;
 using Sbroenne.ExcelMcp.ComInterop.Session;
 using Sbroenne.ExcelMcp.Core.Models;
+using Sbroenne.ExcelMcp.Core.Utilities;
 using Excel = Microsoft.Office.Interop.Excel;
 
 namespace Sbroenne.ExcelMcp.Core.Commands.Window;
@@ -23,7 +24,7 @@ public partial class WindowCommands
             Excel.Window? window = null;
             try
             {
-                sheet = FindRequiredSheet(ctx.Book, sheetName);
+                sheet = WorksheetLookup.Require(ctx.Book, sheetName);
                 windows = ctx.Book.Windows;
                 window = windows[1];
                 ActivateWorksheetView(window, sheet);
@@ -61,7 +62,7 @@ public partial class WindowCommands
             Excel.Pane? pane = null;
             try
             {
-                sheet = FindRequiredSheet(ctx.Book, sheetName);
+                sheet = WorksheetLookup.Require(ctx.Book, sheetName);
                 if (topLeftCell is not null)
                 {
                     origin = sheet.Range[topLeftCell];
@@ -206,7 +207,7 @@ public partial class WindowCommands
             Excel.Window? window = null;
             try
             {
-                sheet = FindRequiredSheet(ctx.Book, sheetName);
+                sheet = WorksheetLookup.Require(ctx.Book, sheetName);
                 windows = ctx.Book.Windows;
                 window = windows[1];
                 ActivateWorksheetView(window, sheet);
@@ -261,7 +262,7 @@ public partial class WindowCommands
             Excel.Window? window = null;
             try
             {
-                sheet = FindRequiredSheet(ctx.Book, sheetName);
+                sheet = WorksheetLookup.Require(ctx.Book, sheetName);
                 windows = ctx.Book.Windows;
                 window = windows[1];
                 ActivateWorksheetView(window, sheet);
@@ -293,7 +294,7 @@ public partial class WindowCommands
             Excel.Window? window = null;
             try
             {
-                sheet = FindRequiredSheet(ctx.Book, sheetName);
+                sheet = WorksheetLookup.Require(ctx.Book, sheetName);
                 windows = ctx.Book.Windows;
                 window = windows[1];
                 ActivateWorksheetView(window, sheet);
@@ -328,7 +329,7 @@ public partial class WindowCommands
             Excel.Window? window = null;
             try
             {
-                sheet = FindRequiredSheet(ctx.Book, sheetName);
+                sheet = WorksheetLookup.Require(ctx.Book, sheetName);
                 windows = ctx.Book.Windows;
                 window = windows[1];
                 ActivateWorksheetView(window, sheet);
@@ -369,7 +370,7 @@ public partial class WindowCommands
             Excel.Window? window = null;
             try
             {
-                sheet = FindRequiredSheet(ctx.Book, sheetName);
+                sheet = WorksheetLookup.Require(ctx.Book, sheetName);
                 windows = ctx.Book.Windows;
                 window = windows[1];
                 ActivateWorksheetView(window, sheet);
@@ -403,12 +404,6 @@ public partial class WindowCommands
                 ComUtilities.Release(ref sheet);
             }
         });
-    }
-
-    private static Excel.Worksheet FindRequiredSheet(Excel.Workbook workbook, string sheetName)
-    {
-        return ComUtilities.FindSheet(workbook, sheetName)
-            ?? throw new InvalidOperationException($"Sheet '{sheetName}' not found.");
     }
 
     private static void ActivateWorksheetView(Excel.Window window, Excel.Worksheet sheet)

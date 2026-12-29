@@ -82,19 +82,12 @@ public sealed partial class ServiceWorkbookLifecycleTests
             Assert.Equal("pending", await ReadMarkerAsync(service, session));
             Assert.Equal("veto", await ReadMarkerAsync(service, session, rangeAddress: "B1"));
             Assert.Equal(baseline, await HashPhysicalWorkbookAsync(path));
-            if (command == "session.save")
-            {
-                using var state = JsonDocument.Parse(Assert.IsType<string>(response.PartialState));
-                var save = state.RootElement.GetProperty("save");
-                Assert.True(save.GetProperty("hasUnsavedChanges").GetBoolean());
-                Assert.True(save.GetProperty("excelReportedSaveSucceeded").ValueKind is JsonValueKind.Null or JsonValueKind.False);
-            }
-            else
-            {
-                Assert.Contains("not saved", response.ErrorMessage, StringComparison.OrdinalIgnoreCase);
-                using var state = JsonDocument.Parse(response.PartialState ?? "{}");
-                Assert.False(state.RootElement.TryGetProperty("initialSaveConfirmed", out _));
-            }
+            Assert.Contains("unsaved changes", response.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+            using var state = JsonDocument.Parse(Assert.IsType<string>(response.PartialState));
+            var save = state.RootElement.GetProperty("save");
+            Assert.True(save.GetProperty("hasUnsavedChanges").GetBoolean());
+            Assert.True(save.GetProperty("excelReportedSaveSucceeded").ValueKind is JsonValueKind.Null or JsonValueKind.False);
+            Assert.False(state.RootElement.TryGetProperty("initialSaveConfirmed", out _));
 
             await CloseSessionAsync(service, session, save: false);
             sessions.TryRemove(session, out _);
@@ -107,10 +100,13 @@ public sealed partial class ServiceWorkbookLifecycleTests
     }
 
     [Theory]
-    [InlineData(false, false)]
-    [InlineData(true, false)]
-    [InlineData(false, true)]
-    public async Task Save_WhenWorkbookRemainsDirty_SeparatesExcelWriteReportAndSessionState(bool attached, bool veto)
+    [InlineData(false, false, false)]
+    [InlineData(true, false, false)]
+    [InlineData(false, true, false)]
+    [InlineData(false, false, true)]
+    [InlineData(true, false, true)]
+    [InlineData(false, true, true)]
+    public async Task Save_WhenWorkbookRemainsDirty_SeparatesExcelWriteReportAndSessionState(bool attached, bool veto, bool close)
     {
         await RunWithCleanupAsync(async (service, directory, sessions) =>
         {
@@ -169,7 +165,9 @@ public sealed partial class ServiceWorkbookLifecycleTests
             });
             try
             {
-                var response = await service.ProcessAsync(saveRequest);
+                var response = await service.ProcessAsync(close
+                    ? new ServiceRequest { Command = "session.close", SessionId = session, Args = """{"save":true}""" }
+                    : saveRequest);
                 Assert.False(response.Success);
                 Assert.Equal(1, callbackCount);
                 Assert.Same(batch, service.SessionManager.GetSession(session));
@@ -178,7 +176,9 @@ public sealed partial class ServiceWorkbookLifecycleTests
                 var afterSaveHash = await HashPhysicalWorkbookAsync(path);
                 var changedOnDisk = !savedHash.AsSpan().SequenceEqual(afterSaveHash);
                 Assert.Equal(!veto, changedOnDisk);
+                Assert.DoesNotContain("was not saved", response.ErrorMessage, StringComparison.OrdinalIgnoreCase);
                 using var state = JsonDocument.Parse(Assert.IsType<string>(response.PartialState));
+                Assert.False(state.RootElement.TryGetProperty("initialSaveConfirmed", out _));
                 var save = state.RootElement.GetProperty("save");
                 Assert.True(save.GetProperty("hasUnsavedChanges").GetBoolean());
                 Assert.False(save.TryGetProperty("observationError", out _));

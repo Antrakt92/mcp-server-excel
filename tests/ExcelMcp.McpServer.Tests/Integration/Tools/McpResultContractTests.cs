@@ -237,6 +237,23 @@ public sealed class McpResultContractTests(RecordingProgramTransportFixture fixt
     }
 
     [Theory]
+    [InlineData("file", """{"action":"save","workbook_session_id":"s","save":true}""", "Valid action parameters: workbook_session_id.")]
+    [InlineData("file_read", """{"action":"notices","workbook_session_id":"s","include_windows":true}""", "Valid action parameters: workbook_session_id.")]
+    [InlineData("file_read", """{"action":"list","include_windows":true}""", "No other parameters are accepted.")]
+    public async Task WrongActionParameter_ReportsApplicableArgumentsBeforeDispatch(
+        string tool, string argumentsJson, string expected)
+    {
+        var arguments = JsonSerializer.Deserialize<Dictionary<string, object?>>(argumentsJson)!;
+        var result = await fixture.CallResultWithoutDispatchAsync(tool, arguments);
+
+        Assert.True(result.IsError);
+        Assert.NotNull(result.StructuredContent);
+        var error = result.StructuredContent.Value;
+        Assert.Equal("InvalidInput", error.GetProperty("errorCategory").GetString());
+        Assert.Contains(expected, error.GetProperty("errorMessage").GetString(), StringComparison.Ordinal);
+    }
+
+    [Theory]
     [InlineData("workbook_read", "get-info")]
     [InlineData("worksheet_read", "list")]
     [InlineData("screenshot", "capture")]

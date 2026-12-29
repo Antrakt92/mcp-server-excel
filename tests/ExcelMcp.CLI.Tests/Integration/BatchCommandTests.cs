@@ -516,6 +516,33 @@ public sealed class BatchCommandTests : IDisposable
     }
 
     [Theory]
+    [InlineData(false, "session.list", "")]
+    [InlineData(true, "session.list", " ")]
+    [InlineData(false, "session.open", " ")]
+    [InlineData(true, "session.open", "")]
+    public async Task Batch_BlankSessionOverride_IsRejectedBeforeRouting(bool stream, string command, string sessionId)
+    {
+        using var output = new FlushRecordingWriter();
+        using var error = new StringWriter();
+        var client = new StartupFailingBatchClient(
+            _ => throw new InvalidOperationException("Unexpected startup"),
+            _ => throw new InvalidOperationException("Unexpected control request"));
+        var args = command == "session.open" ? """{"filePath":"C:\\Temp\\Demo.xlsx"}""" : "{}";
+        var entry = $$$"""{"command":"{{{command}}}","sessionId":"{{{sessionId}}}","args":{{{args}}}}""";
+        using var input = new StringReader(stream ? entry : $"[{entry}]");
+        var runtime = new CliCommandRuntime(client, input, output, error, isOutputRedirected: true, daemonConnection: client);
+
+        Assert.Equal(1, await Program.RunAsync(stream ? ["--quiet", "batch", "--stream"] : ["--quiet", "batch"], runtime));
+        Assert.Equal(0, client.ControlRequests);
+        Assert.Equal(0, client.ConnectAttempts);
+        using var item = JsonDocument.Parse(output.ToString());
+        Assert.False(item.RootElement.GetProperty("success").GetBoolean());
+        var failure = item.RootElement.GetProperty("error");
+        Assert.Equal("InvalidInput", failure.GetProperty("category").GetString());
+        Assert.Contains("sessionId", failure.GetProperty("message").GetString(), StringComparison.Ordinal);
+    }
+
+    [Theory]
     [InlineData("service.status", "{}")]
     [InlineData("service.ping", "{}")]
     [InlineData("service.shutdown", "{}")]

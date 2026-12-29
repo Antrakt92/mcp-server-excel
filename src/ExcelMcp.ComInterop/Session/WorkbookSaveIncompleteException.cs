@@ -10,12 +10,14 @@ internal sealed class WorkbookSaveIncompleteException(
     internal bool? HasUnsavedChanges { get; } = hasUnsavedChanges;
 
     private static string CreateMessage(string fileName, bool? excelReportedSaveSucceeded, bool? hasUnsavedChanges) =>
-        (hasUnsavedChanges == true ? $"Workbook '{fileName}' still has unsaved changes. " :
+        (hasUnsavedChanges == true ? $"Unsaved changes remain in '{fileName}'. " :
             $"The unsaved state of workbook '{fileName}' could not be confirmed after the save attempt. ") +
         (excelReportedSaveSucceeded switch
         {
             true => "Excel reported a successful write during the save call. ",
             false => "Excel reported an unsuccessful save. ",
             _ => "Whether Excel wrote the file is unconfirmed. "
-        }) + "Inspect the workbook and saved file before retrying.";
+        }) + (hasUnsavedChanges == true
+            ? "Compare the workbook with the saved file to see which changes were not saved before retrying."
+            : "Inspect the workbook and saved file before retrying.");
 }

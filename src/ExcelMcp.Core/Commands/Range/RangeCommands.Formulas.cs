@@ -147,8 +147,7 @@ public partial class RangeCommands
         return batch.Execute((ctx, ct) =>
         {
             Excel.Range? range = null;
-            int originalCalculation = -1;
-            bool calculationChanged = false;
+            Excel.XlCalculation? originalCalculation = null;
             Exception? operationFailure = null;
 
             try
@@ -165,13 +164,7 @@ public partial class RangeCommands
                 ValidateTypedDestinations(range, arrayFormulas, ct);
                 ct.ThrowIfCancellationRequested();
 
-                // Calculation suppressed here (not in ExcelWriteGuard) because Data Model ops need it enabled
-                originalCalculation = (int)ctx.App.Calculation;
-                if (originalCalculation != -4135) // xlCalculationManual
-                {
-                    ctx.App.Calculation = (Excel.XlCalculation)(-4135);
-                    calculationChanged = true;
-                }
+                originalCalculation = RangeHelpers.SuspendCalculationForWrite(ctx);
 
                 // Choose before writing. Retrying a failed write through the legacy API is unsafe.
                 if (ctx.Capabilities.SupportsFormula2)
@@ -207,11 +200,7 @@ public partial class RangeCommands
             {
                 try
                 {
-                    if (calculationChanged && originalCalculation != -1)
-                    {
-                        OperationCleanup.Run(() => ctx.App.Calculation = (Excel.XlCalculation)originalCalculation,
-                            operationFailure);
-                    }
+                    RangeHelpers.RestoreCalculationAfterWrite(ctx, originalCalculation, operationFailure);
                 }
                 finally
                 {

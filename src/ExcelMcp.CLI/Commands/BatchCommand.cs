@@ -252,6 +252,8 @@ internal sealed class BatchCommand : AsyncCommand<BatchCommand.Settings>
             var validationStopwatch = Stopwatch.StartNew();
             try
             {
+                if (cmd.SessionId is not null && string.IsNullOrWhiteSpace(cmd.SessionId))
+                    throw new ArgumentException("sessionId must be a non-empty string.");
                 ServiceRegistry.ValidateCommandArguments(command, argsJson);
                 if (IsDiagnosticRead(command))
                 {

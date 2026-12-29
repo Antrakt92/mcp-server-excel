@@ -330,8 +330,7 @@ public partial class NamedRangeCommands
         {
             Excel.Name? nameObj = null;
             Excel.Range? refersToRange = null;
-            int originalCalculation = -1;
-            bool calculationChanged = false;
+            Excel.XlCalculation? originalCalculation = null;
             Exception? operationFailure = null;
 
             try
@@ -345,13 +344,7 @@ public partial class NamedRangeCommands
                 refersToRange = nameObj.RefersToRange;
                 RangeHelpers.RequireNamedRangeWorkbook(refersToRange, ctx.Book, name);
 
-                // Calculation suppressed here (not in ExcelWriteGuard) because Data Model ops need it enabled
-                originalCalculation = (int)ctx.App.Calculation;
-                if (originalCalculation != -4135) // xlCalculationManual
-                {
-                    ctx.App.Calculation = (Excel.XlCalculation)(-4135);
-                    calculationChanged = true;
-                }
+                originalCalculation = RangeHelpers.SuspendCalculationForWrite(ctx);
 
                 refersToRange.Value2 = cellValue;
 
@@ -366,11 +359,7 @@ public partial class NamedRangeCommands
             {
                 try
                 {
-                    if (calculationChanged && originalCalculation != -1)
-                    {
-                        OperationCleanup.Run(() => ctx.App.Calculation = (Excel.XlCalculation)originalCalculation,
-                            operationFailure);
-                    }
+                    RangeHelpers.RestoreCalculationAfterWrite(ctx, originalCalculation, operationFailure);
                 }
                 finally
                 {

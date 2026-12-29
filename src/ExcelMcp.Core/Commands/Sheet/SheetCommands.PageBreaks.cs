@@ -23,7 +23,7 @@ public partial class SheetCommands
             Excel.PageSetup? pageSetup = null;
             try
             {
-                sheet = FindRequiredSheet(ctx.Book, sheetName);
+                sheet = WorksheetLookup.Require(ctx.Book, sheetName);
                 if (sheet.ProtectContents)
                     throw new InvalidOperationException("Unprotect the worksheet before replacing manual page breaks.");
                 horizontal = sheet.HPageBreaks;
@@ -107,7 +107,7 @@ public partial class SheetCommands
             Excel.VPageBreaks? vertical = null;
             try
             {
-                sheet = FindRequiredSheet(ctx.Book, sheetName);
+                sheet = WorksheetLookup.Require(ctx.Book, sheetName);
                 setup = sheet.PageSetup;
                 var result = new SheetPageBreaksResult
                 {

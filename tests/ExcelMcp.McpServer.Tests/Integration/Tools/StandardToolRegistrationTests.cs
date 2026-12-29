@@ -54,6 +54,11 @@ public sealed class StandardToolRegistrationTests(ITestOutputHelper output)
             $"{tool.Name} must advertise readOnlyHint=true."));
         Assert.Equal("attach,close,create,enable-connections,enable-editing,enable-macros,open,save", ActionNames("file"));
         Assert.Equal("audit-print,compare-packages,discover,list,notices,operation-result,process-diagnostics,test", ActionNames("file_read"));
+        var fileReadHelp = byName["file_read"].JsonSchema.GetProperty("properties").GetProperty("action")
+            .GetProperty("description").GetString();
+        Assert.Contains("saved", fileReadHelp, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("process", fileReadHelp, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("session.{action}", fileReadHelp, StringComparison.Ordinal);
         Assert.Equal("list", ActionNames("worksheet_read"));
         Assert.Equal("get-settings", ActionNames("calculation_mode_read"));
         Assert.DoesNotContain(

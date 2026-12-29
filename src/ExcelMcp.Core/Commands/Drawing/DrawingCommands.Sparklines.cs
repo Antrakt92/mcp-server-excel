@@ -1,6 +1,7 @@
 using Sbroenne.ExcelMcp.ComInterop;
 using Sbroenne.ExcelMcp.ComInterop.Session;
 using Sbroenne.ExcelMcp.Core.Models;
+using Sbroenne.ExcelMcp.Core.Utilities;
 using Excel = Microsoft.Office.Interop.Excel;
 
 namespace Sbroenne.ExcelMcp.Core.Commands.Drawing;
@@ -17,7 +18,7 @@ public sealed partial class DrawingCommands
             Excel.SparklineGroups? groups = null;
             try
             {
-                sheet = GetSheet(ctx.Book, sheetName);
+                sheet = WorksheetLookup.Require(ctx.Book, sheetName);
                 cells = sheet.Cells;
                 groups = cells.SparklineGroups;
                 var result = new SparklineListResult
@@ -65,7 +66,7 @@ public sealed partial class DrawingCommands
             Excel.SparklineGroup? group = null;
             try
             {
-                sheet = GetSheet(ctx.Book, sheetName);
+                sheet = WorksheetLookup.Require(ctx.Book, sheetName);
                 cells = sheet.Cells;
                 groups = cells.SparklineGroups;
                 group = FindSparklineGroup(groups, locationAddress, ct)
@@ -102,7 +103,7 @@ public sealed partial class DrawingCommands
             Excel.SparklineGroup? group = null;
             try
             {
-                sheet = GetSheet(ctx.Book, sheetName);
+                sheet = WorksheetLookup.Require(ctx.Book, sheetName);
                 location = sheet.Range[locationAddress];
                 groups = location.SparklineGroups;
                 if (groups.Count > 0)
@@ -145,7 +146,7 @@ public sealed partial class DrawingCommands
             Excel.SparklineGroup? group = null;
             try
             {
-                sheet = GetSheet(ctx.Book, sheetName);
+                sheet = WorksheetLookup.Require(ctx.Book, sheetName);
                 cells = sheet.Cells;
                 groups = cells.SparklineGroups;
                 group = FindSparklineGroup(groups, locationAddress, ct)
@@ -187,7 +188,7 @@ public sealed partial class DrawingCommands
             Excel.SparklineGroup? group = null;
             try
             {
-                sheet = GetSheet(ctx.Book, sheetName);
+                sheet = WorksheetLookup.Require(ctx.Book, sheetName);
                 cells = sheet.Cells;
                 groups = cells.SparklineGroups;
                 group = FindSparklineGroup(groups, locationAddress, ct)

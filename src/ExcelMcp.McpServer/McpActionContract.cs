@@ -52,8 +52,15 @@ internal static class McpActionContract
         var allowed = parameters.Select(parameter => parameter.Name).ToHashSet(StringComparer.Ordinal);
         var invalid = supplied.Where(name => !allowed.Contains(name)).Order(StringComparer.Ordinal).ToArray();
         if (invalid.Length > 0)
+        {
+            var names = string.Join(", ", allowed.Where(name => name is not ("action" or "workbook_session_id")).Order(StringComparer.Ordinal));
+            var guidance = names.Length > 0
+                ? $"Valid action parameters: {names}."
+                : allowed.Contains("workbook_session_id")
+                    ? "Valid action parameters: workbook_session_id."
+                    : "No other parameters are accepted.";
             throw new ArgumentException(
-                $"Parameter(s) {string.Join(", ", invalid)} are not valid for {tool}.{action}. " +
-                $"Valid action parameters: {string.Join(", ", allowed.Where(name => name is not ("action" or "workbook_session_id")).Order(StringComparer.Ordinal))}.");
+                $"Parameter(s) {string.Join(", ", invalid)} are not valid for {tool}.{action}. {guidance}");
+        }
     }
 }
