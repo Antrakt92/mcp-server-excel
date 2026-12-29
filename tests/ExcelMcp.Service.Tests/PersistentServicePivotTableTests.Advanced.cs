@@ -25,6 +25,18 @@ public sealed partial class PersistentServicePivotTableTests
         RequireSuccess(_pivotCommands.AddRowField(batch, "ManualGroupingPivot", "Region"));
         RequireSuccess(_pivotCommands.AddValueField(batch, "ManualGroupingPivot", "Sales"));
 
+        void RejectWithoutChangingLayout(string first, string second, string label)
+        {
+            var before = RequireSuccess(_pivotCommands.GetData(batch, "ManualGroupingPivot")).Values;
+            var failure = Record.Exception(() => _pivotCommands.GroupItems(
+                batch, "ManualGroupingPivot", "Region", [first, second], label));
+            Assert.Equal(before, RequireSuccess(_pivotCommands.GetData(batch, "ManualGroupingPivot")).Values);
+            Assert.IsType<ArgumentException>(failure);
+        }
+
+        RejectWithoutChangingLayout("North", "South", "west");
+        RejectWithoutChangingLayout("North", "north", "Repeated");
+
         var groupResult = _pivotCommands.GroupItems(
             batch,
             "ManualGroupingPivot",
@@ -47,6 +59,8 @@ public sealed partial class PersistentServicePivotTableTests
         var allRegions = Assert.Single(firstGroupedData.Values, row => row[0]?.ToString() == "All Regions");
         Assert.Equal(650d, Convert.ToDouble(allRegions[^1], System.Globalization.CultureInfo.InvariantCulture));
 
+        RejectWithoutChangingLayout("West", "East", "all regions");
+        RejectWithoutChangingLayout("North", "West", "Overlap");
         var secondGroupResult = _pivotCommands.GroupItems(
             batch,
             "ManualGroupingPivot",

@@ -68,6 +68,9 @@ internal sealed class BatchCommand : AsyncCommand<BatchCommand.Settings>
         Justification = "CLI batch boundary reports input and execution failures and exits nonzero. JSON parse diagnostics retain type and numeric positions without exposing token-bearing parser messages.")]
     public override async Task<int> ExecuteAsync(CommandContext context, Settings settings, CancellationToken cancellationToken)
     {
+        if (settings.SessionId is not null && string.IsNullOrWhiteSpace(settings.SessionId))
+            return CliErrorOutput.WriteError("--session must be a non-empty string.");
+
         using var connection = new BatchConnection(CliCommandRuntime.Current, settings.SessionId);
         if (settings.Stream)
             return await ExecuteStreamingAsync(settings, connection, cancellationToken);

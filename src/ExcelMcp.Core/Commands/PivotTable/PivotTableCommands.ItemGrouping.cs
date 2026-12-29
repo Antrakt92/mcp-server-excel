@@ -29,6 +29,10 @@ public partial class PivotTableCommands
             throw new ArgumentException("Item names cannot be empty.", nameof(itemNames));
         }
 
+        var distinctItems = itemNames.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        if (distinctItems.Length < 2)
+            throw new ArgumentException("Select at least two distinct items.", nameof(itemNames));
+
         if (string.IsNullOrWhiteSpace(groupName))
         {
             throw new ArgumentException("Group name cannot be empty.", nameof(groupName));
@@ -61,9 +65,34 @@ public partial class PivotTableCommands
                         $"Field '{fieldName}' must be placed in the Row or Column area before grouping items.");
                 }
 
-                var sourceItemNames = GetPivotItemNames(field);
                 var fieldsBefore = GetPivotFieldItemSnapshot(pivot);
-                foreach (var itemName in itemNames.Distinct(StringComparer.OrdinalIgnoreCase))
+                var sourceItemNames = fieldsBefore[field.Name];
+                // Excel groups first and renames second. A conflicting caption would
+                // otherwise leave a generated group behind even though the call fails.
+                var siblings = sourceItemNames;
+                if (Convert.ToInt32((object)field.GroupLevel, System.Globalization.CultureInfo.InvariantCulture) > 1)
+                {
+                    Excel.PivotField? parent = null;
+                    try
+                    {
+                        parent = field.ParentField;
+                        if (!fieldsBefore.TryGetValue(parent.Name, out siblings))
+                            throw new InvalidOperationException("Place the parent field on the axis before adding another group.");
+                        foreach (var name in distinctItems)
+                        {
+                            if (!siblings.Contains(name) || HasMultipleChildren(parent, name))
+                                throw new ArgumentException("Selected items already belong to a group. Ungroup it first.", nameof(itemNames));
+                        }
+                    }
+                    finally
+                    {
+                        ComUtilities.Release(ref parent);
+                    }
+                }
+                if (siblings.Contains(groupName) && !distinctItems.Contains(groupName, StringComparer.OrdinalIgnoreCase))
+                    throw new ArgumentException("Group name conflicts with an existing group or unselected item.", nameof(groupName));
+
+                foreach (var itemName in distinctItems)
                 {
                     ct.ThrowIfCancellationRequested();
                     Excel.PivotItem? item = null;
@@ -119,7 +148,7 @@ public partial class PivotTableCommands
                     FieldName = fieldName,
                     GroupedFieldName = groupedFieldName,
                     GroupName = groupName,
-                    Items = [.. itemNames],
+                    Items = [.. distinctItems],
                     FilePath = batch.WorkbookPath
                 };
             }
@@ -232,6 +261,23 @@ public partial class PivotTableCommands
         finally
         {
             ComUtilities.Release(ref fields);
+        }
+    }
+
+    private static bool HasMultipleChildren(Excel.PivotField parent, string name)
+    {
+        Excel.PivotItem? item = null;
+        Excel.PivotItems? children = null;
+        try
+        {
+            item = (Excel.PivotItem)parent.PivotItems(name);
+            children = (Excel.PivotItems)item.ChildItems[Type.Missing];
+            return children.Count > 1;
+        }
+        finally
+        {
+            ComUtilities.Release(ref children);
+            ComUtilities.Release(ref item);
         }
     }
 

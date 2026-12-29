@@ -516,6 +516,31 @@ public sealed class BatchCommandTests : IDisposable
     }
 
     [Theory]
+    [InlineData(false, "--session")]
+    [InlineData(true, "-s")]
+    public async Task Batch_BlankSessionDefault_IsRejectedBeforeRouting(bool stream, string option)
+    {
+        using var output = new StringWriter();
+        using var error = new StringWriter();
+        var client = new StartupFailingBatchClient(
+            _ => throw new InvalidOperationException("Unexpected startup"),
+            _ => throw new InvalidOperationException("Unexpected control request"));
+        const string entry = """{"command":"session.open","args":{"filePath":"C:\\Temp\\Demo.xlsx"}}""";
+        using var input = new StringReader(stream ? entry : $"[{entry}]");
+        var runtime = new CliCommandRuntime(client, input, output, error, isOutputRedirected: true, daemonConnection: client);
+        string[] args = stream ? ["--quiet", "batch", "--stream", option, " "] : ["--quiet", "batch", option, " "];
+
+        Assert.Equal(1, await Program.RunAsync(args, runtime));
+        Assert.Equal(0, client.ControlRequests);
+        Assert.Equal(0, client.ConnectAttempts);
+        using var result = JsonDocument.Parse(output.ToString());
+        Assert.False(result.RootElement.GetProperty("success").GetBoolean());
+        var failure = result.RootElement.GetProperty("error");
+        Assert.Equal("InvalidInput", failure.GetProperty("category").GetString());
+        Assert.Contains("--session", failure.GetProperty("message").GetString(), StringComparison.Ordinal);
+    }
+
+    [Theory]
     [InlineData(false, "session.list", "")]
     [InlineData(true, "session.list", " ")]
     [InlineData(false, "session.open", " ")]
