@@ -1,6 +1,7 @@
 using Sbroenne.ExcelMcp.ComInterop;
 using Sbroenne.ExcelMcp.ComInterop.Session;
 using Sbroenne.ExcelMcp.Core.Models;
+using Sbroenne.ExcelMcp.Core.Utilities;
 using Excel = Microsoft.Office.Interop.Excel;
 
 namespace Sbroenne.ExcelMcp.Core.Commands;
@@ -48,7 +49,7 @@ public partial class SheetCommands
             Excel.Outline? outline = null;
             try
             {
-                sheet = FindRequiredSheet(ctx.Book, sheetName);
+                sheet = WorksheetLookup.Require(ctx.Book, sheetName);
                 range = sheet.Range[rangeAddress];
                 target = axis == OutlineAxis.Rows ? range.EntireRow : range.EntireColumn;
                 outline = sheet.Outline;
@@ -93,7 +94,7 @@ public partial class SheetCommands
             Excel.Outline? outline = null;
             try
             {
-                sheet = FindRequiredSheet(ctx.Book, sheetName);
+                sheet = WorksheetLookup.Require(ctx.Book, sheetName);
                 outline = sheet.Outline;
 
                 if (parsedSummaryRow.HasValue)
@@ -150,7 +151,7 @@ public partial class SheetCommands
             object? showResult = null;
             try
             {
-                sheet = FindRequiredSheet(ctx.Book, sheetName);
+                sheet = WorksheetLookup.Require(ctx.Book, sheetName);
                 outline = sheet.Outline;
                 showResult = outline.ShowLevels(
                     rowLevels.HasValue ? rowLevels.Value : Type.Missing,
@@ -177,7 +178,7 @@ public partial class SheetCommands
             object? clearResult = null;
             try
             {
-                sheet = FindRequiredSheet(ctx.Book, sheetName);
+                sheet = WorksheetLookup.Require(ctx.Book, sheetName);
                 cells = sheet.Cells;
                 clearResult = cells.ClearOutline();
                 return OutlineOperationResult(batch, "clear-outline", sheetName);
@@ -209,7 +210,7 @@ public partial class SheetCommands
             object? modifyResult = null;
             try
             {
-                sheet = FindRequiredSheet(ctx.Book, sheetName);
+                sheet = WorksheetLookup.Require(ctx.Book, sheetName);
                 range = sheet.Range[rangeAddress];
                 target = axis == OutlineAxis.Rows ? range.EntireRow : range.EntireColumn;
                 modifyResult = modify(target);
@@ -223,12 +224,6 @@ public partial class SheetCommands
                 ComUtilities.Release(ref sheet);
             }
         });
-    }
-
-    private static Excel.Worksheet FindRequiredSheet(Excel.Workbook workbook, string sheetName)
-    {
-        return ComUtilities.FindSheet(workbook, sheetName)
-            ?? throw new InvalidOperationException($"Sheet '{sheetName}' not found.");
     }
 
     private static Excel.XlSummaryRow ParseSummaryRow(string summaryRow)

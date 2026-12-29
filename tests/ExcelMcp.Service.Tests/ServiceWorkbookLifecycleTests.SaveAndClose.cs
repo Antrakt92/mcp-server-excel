@@ -65,9 +65,10 @@ public sealed partial class ServiceWorkbookLifecycleTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task CloseWithSave_PreservesLateEditWhenFinalSaveOrCloseIsRefused(bool multipleWindows)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task CloseWithSave_PreservesLateEditWhenFinalSaveOrCloseIsRefused(bool multipleWindows, bool editAfterSave)
     {
         await RunWithCleanupAsync(async (service, directory, sessions) =>
         {
@@ -79,6 +80,14 @@ public sealed partial class ServiceWorkbookLifecycleTests
             var saveAttempts = 0;
             var addedWindow = false;
             var subscribed = false;
+            const string finalMarker = "Edited after the second save";
+            Excel.AppEvents_WorkbookAfterSaveEventHandler editAgain = (workbook, success) =>
+            {
+                if (!success || !string.Equals(workbook.FullName, path, StringComparison.OrdinalIgnoreCase))
+                    return;
+                saveAttempts++;
+                WriteLateCloseSaveMarker(workbook, finalMarker);
+            };
             Excel.AppEvents_WorkbookBeforeSaveEventHandler cancelSave =
                 (Excel.Workbook _, bool _, ref bool cancel) =>
                 {
@@ -102,7 +111,10 @@ public sealed partial class ServiceWorkbookLifecycleTests
                 }
                 else
                 {
-                    context.App.WorkbookBeforeSave += cancelSave;
+                    if (editAfterSave)
+                        context.App.WorkbookAfterSave += editAgain;
+                    else
+                        context.App.WorkbookBeforeSave += cancelSave;
                     subscribed = true;
                 }
             });
@@ -119,7 +131,7 @@ public sealed partial class ServiceWorkbookLifecycleTests
                 Assert.True(partial.RootElement.GetProperty("initialSaveConfirmed").GetBoolean());
                 Assert.Same(batch, service.SessionManager.GetSession(session));
                 Assert.False(batch.Execute((context, _) => context.Book.Saved));
-                Assert.Equal(LateCloseSaveMarker, await ReadMarkerAsync(service, session));
+                Assert.Equal(editAfterSave ? finalMarker : LateCloseSaveMarker, await ReadMarkerAsync(service, session));
                 if (multipleWindows)
                 {
                     Assert.Equal("Busy", response.ErrorCategory);
@@ -129,7 +141,13 @@ public sealed partial class ServiceWorkbookLifecycleTests
                 else
                 {
                     Assert.Equal(1, saveAttempts);
-                    Assert.Contains("was not saved", response.ErrorMessage, StringComparison.Ordinal);
+                    var evidence = partial.RootElement.GetProperty("save");
+                    Assert.True(evidence.GetProperty("hasUnsavedChanges").GetBoolean());
+                    var reported = evidence.GetProperty("excelReportedSaveSucceeded");
+                    if (editAfterSave)
+                        Assert.True(reported.GetBoolean());
+                    else
+                        Assert.True(reported.ValueKind is JsonValueKind.Null or JsonValueKind.False);
                 }
             }
             finally
@@ -138,7 +156,9 @@ public sealed partial class ServiceWorkbookLifecycleTests
                 if (ReferenceEquals(batch, service.SessionManager.GetSessionForDiagnostics(session)))
                     batch.Execute((context, _) =>
                     {
-                        if (subscribed)
+                        if (subscribed && editAfterSave)
+                            context.App.WorkbookAfterSave -= editAgain;
+                        else if (subscribed)
                             context.App.WorkbookBeforeSave -= cancelSave;
                         if (!addedWindow)
                             return;
@@ -165,7 +185,7 @@ public sealed partial class ServiceWorkbookLifecycleTests
             sessions.TryRemove(session, out _);
             var reopened = await OpenSessionAsync(service, path);
             sessions[reopened] = 0;
-            Assert.Equal(FirstCloseSaveMarker, await ReadMarkerAsync(service, reopened));
+            Assert.Equal(editAfterSave ? LateCloseSaveMarker : FirstCloseSaveMarker, await ReadMarkerAsync(service, reopened));
         });
     }
 
@@ -250,7 +270,7 @@ public sealed partial class ServiceWorkbookLifecycleTests
         });
     }
 
-    private static void WriteLateCloseSaveMarker(Excel.Workbook workbook)
+    private static void WriteLateCloseSaveMarker(Excel.Workbook workbook, string marker = LateCloseSaveMarker)
     {
         Excel.Sheets? sheets = null;
         Excel.Worksheet? sheet = null;
@@ -260,7 +280,7 @@ public sealed partial class ServiceWorkbookLifecycleTests
             sheets = workbook.Worksheets;
             sheet = (Excel.Worksheet)sheets[1];
             cell = sheet.Range["A1"];
-            cell.Value2 = LateCloseSaveMarker;
+            cell.Value2 = marker;
         }
         finally
         {

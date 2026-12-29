@@ -69,8 +69,7 @@ public partial class RangeCommands
         return batch.Execute((ctx, ct) =>
         {
             Excel.Range? range = null;
-            int originalCalculation = -1;
-            bool calculationChanged = false;
+            Excel.XlCalculation? originalCalculation = null;
             Exception? operationFailure = null;
 
             try
@@ -89,13 +88,7 @@ public partial class RangeCommands
 
                 ct.ThrowIfCancellationRequested();
 
-                // Data Model operations need calculation enabled outside the write.
-                originalCalculation = (int)ctx.App.Calculation;
-                if (originalCalculation != -4135) // xlCalculationManual
-                {
-                    ctx.App.Calculation = (Excel.XlCalculation)(-4135);
-                    calculationChanged = true;
-                }
+                originalCalculation = RangeHelpers.SuspendCalculationForWrite(ctx);
 
                 if (formulaCount > 0)
                 {
@@ -130,11 +123,7 @@ public partial class RangeCommands
             {
                 try
                 {
-                    if (calculationChanged && originalCalculation != -1)
-                    {
-                        OperationCleanup.Run(() => ctx.App.Calculation = (Excel.XlCalculation)originalCalculation,
-                            operationFailure);
-                    }
+                    RangeHelpers.RestoreCalculationAfterWrite(ctx, originalCalculation, operationFailure);
                 }
                 finally
                 {

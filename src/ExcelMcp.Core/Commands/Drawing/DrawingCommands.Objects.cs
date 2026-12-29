@@ -2,6 +2,7 @@ using System.Runtime.InteropServices;
 using Sbroenne.ExcelMcp.ComInterop;
 using Sbroenne.ExcelMcp.ComInterop.Session;
 using Sbroenne.ExcelMcp.Core.Models;
+using Sbroenne.ExcelMcp.Core.Utilities;
 using Excel = Microsoft.Office.Interop.Excel;
 using Office = Microsoft.Office.Core;
 
@@ -18,7 +19,7 @@ public sealed partial class DrawingCommands
             Excel.Shapes? shapes = null;
             try
             {
-                sheet = GetSheet(ctx.Book, sheetName);
+                sheet = WorksheetLookup.Require(ctx.Book, sheetName);
                 shapes = sheet.Shapes;
                 var result = new DrawingObjectListResult
                 {
@@ -62,7 +63,7 @@ public sealed partial class DrawingCommands
             Excel.Shape? shape = null;
             try
             {
-                sheet = GetSheet(ctx.Book, sheetName);
+                sheet = WorksheetLookup.Require(ctx.Book, sheetName);
                 shapes = sheet.Shapes;
                 shape = FindShape(shapes, objectName, ct)
                     ?? throw new InvalidOperationException($"Drawing object '{objectName}' not found on sheet '{sheetName}'.");
@@ -103,7 +104,7 @@ public sealed partial class DrawingCommands
             Excel.Shape? shape = null;
             try
             {
-                sheet = GetSheet(ctx.Book, sheetName);
+                sheet = WorksheetLookup.Require(ctx.Book, sheetName);
                 shapes = sheet.Shapes;
                 EnsureUniqueLayoutName(shapes, name, ct);
                 ct.ThrowIfCancellationRequested();
@@ -156,7 +157,7 @@ public sealed partial class DrawingCommands
             Excel.Shape? shape = null;
             try
             {
-                sheet = GetSheet(ctx.Book, sheetName);
+                sheet = WorksheetLookup.Require(ctx.Book, sheetName);
                 shapes = sheet.Shapes;
                 EnsureUniqueLayoutName(shapes, name, ct);
                 ct.ThrowIfCancellationRequested();
@@ -207,7 +208,7 @@ public sealed partial class DrawingCommands
             Excel.Shape? shape = null;
             try
             {
-                sheet = GetSheet(ctx.Book, sheetName);
+                sheet = WorksheetLookup.Require(ctx.Book, sheetName);
                 shapes = sheet.Shapes;
                 EnsureUniqueLayoutName(shapes, name, ct);
                 ct.ThrowIfCancellationRequested();
@@ -259,7 +260,7 @@ public sealed partial class DrawingCommands
             Excel.Shape? shape = null;
             try
             {
-                sheet = GetSheet(ctx.Book, sheetName);
+                sheet = WorksheetLookup.Require(ctx.Book, sheetName);
                 shapes = sheet.Shapes;
                 EnsureUniqueLayoutName(shapes, name, ct);
                 ct.ThrowIfCancellationRequested();
@@ -312,7 +313,7 @@ public sealed partial class DrawingCommands
             Excel.Shape? shape = null;
             try
             {
-                sheet = GetSheet(ctx.Book, sheetName);
+                sheet = WorksheetLookup.Require(ctx.Book, sheetName);
                 shapes = sheet.Shapes;
                 EnsureUniqueLayoutName(shapes, name, ct);
                 ct.ThrowIfCancellationRequested();
@@ -380,7 +381,7 @@ public sealed partial class DrawingCommands
             Excel.ControlFormat? controlFormat = null;
             try
             {
-                sheet = GetSheet(ctx.Book, sheetName);
+                sheet = WorksheetLookup.Require(ctx.Book, sheetName);
                 shapes = sheet.Shapes;
                 shape = FindShape(shapes, objectName, ct)
                     ?? throw new InvalidOperationException($"Drawing object '{objectName}' not found on sheet '{sheetName}'.");
@@ -449,7 +450,7 @@ public sealed partial class DrawingCommands
             Excel.Shape? shape = null;
             try
             {
-                sheet = GetSheet(ctx.Book, sheetName);
+                sheet = WorksheetLookup.Require(ctx.Book, sheetName);
                 shapes = sheet.Shapes;
                 shape = FindShape(shapes, objectName, ct)
                     ?? throw new InvalidOperationException($"Drawing object '{objectName}' not found on sheet '{sheetName}'.");
@@ -479,12 +480,6 @@ public sealed partial class DrawingCommands
             FilePath = filePath,
             DrawingObject = drawingObject
         };
-    }
-
-    private static Excel.Worksheet GetSheet(Excel.Workbook workbook, string sheetName)
-    {
-        return ComUtilities.FindSheet(workbook, sheetName)
-            ?? throw new InvalidOperationException($"Sheet '{sheetName}' not found.");
     }
 
     private static Excel.Shape? FindShape(Excel.Shapes shapes, string objectName, CancellationToken ct, bool requireUnique = true)

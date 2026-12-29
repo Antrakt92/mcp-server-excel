@@ -113,7 +113,7 @@ public static partial class ExcelFileTool
     /// It returns added, removed and changed part names and SHA-256 hashes.
     /// matchesAllowlist reports whether every difference was allowed. A mismatch still returns the complete diff.
     /// </remarks>
-    /// <param name="action">Discover or list workbooks, test a workbook path, inspect opening notices, or look up an operation receipt. Batch command: session.{action}.</param>
+    /// <param name="action">Discover open workbooks, test a path or inspect managed sessions, notices, process diagnostics and operation receipts. Compare saved packages or audit print areas without opening Excel. Batch command: session.{action}.</param>
     /// <param name="file_path">Required for test (full Windows path or URL) and audit-print (absolute Windows path to a saved XLSX/XLSM). Batch args key: filePath.</param>
     /// <param name="sheet_name">Worksheet for audit-print. Omit to inspect visible worksheets. Batch args key: sheetName.</param>
     /// <param name="range_address">A1 range for audit-print instead of the saved print area. Requires sheet_name. Batch args key: rangeAddress.</param>

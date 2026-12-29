@@ -1,6 +1,7 @@
 using Sbroenne.ExcelMcp.ComInterop;
 using Sbroenne.ExcelMcp.ComInterop.Session;
 using Sbroenne.ExcelMcp.Core.Models;
+using Sbroenne.ExcelMcp.Core.Utilities;
 using Excel = Microsoft.Office.Interop.Excel;
 using Office = Microsoft.Office.Core;
 
@@ -203,7 +204,7 @@ public sealed partial class DrawingCommands
             Excel.ShapeRange? selection = null;
             try
             {
-                sheet = GetSheet(ctx.Book, sheetName);
+                sheet = WorksheetLookup.Require(ctx.Book, sheetName);
                 if (sheet.ProtectDrawingObjects)
                     throw new InvalidOperationException("Worksheet drawing objects are protected. Unprotect the worksheet before changing drawing layout.");
                 shapes = sheet.Shapes;

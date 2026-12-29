@@ -1942,12 +1942,12 @@ public sealed class SessionManager : IDisposable
             {
                 try
                 {
-                    SessionDiagnostics.MeasureCloseStage("save", () => batch.Save());
+                    SessionDiagnostics.MeasureCloseStage("save", () => ExcelShutdownService.SaveWithEvidence(batch));
                     initialSaveConfirmed = true;
                 }
                 catch (Exception ex)
                 {
-                    throw new InvalidOperationException($"Failed to save session '{sessionId}' before closing: {ex.Message}", ex);
+                    throw new InvalidOperationException($"Close stopped at the initial save for session '{sessionId}'. {ex.Message}", ex);
                 }
             }
 

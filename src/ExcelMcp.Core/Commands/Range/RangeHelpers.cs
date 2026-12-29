@@ -16,6 +16,24 @@ namespace Sbroenne.ExcelMcp.Core.Commands.Range;
 /// </summary>
 public static class RangeHelpers
 {
+    // Limit manual calculation to the write itself. Data Model operations need calculation enabled.
+    internal static Excel.XlCalculation? SuspendCalculationForWrite(ExcelContext context)
+    {
+        var original = context.App.Calculation;
+        if (original == Excel.XlCalculation.xlCalculationManual)
+            return null;
+
+        context.App.Calculation = Excel.XlCalculation.xlCalculationManual;
+        return original;
+    }
+
+    internal static void RestoreCalculationAfterWrite(
+        ExcelContext context, Excel.XlCalculation? original, Exception? operationFailure)
+    {
+        if (original is { } mode && (int)mode != -1)
+            OperationCleanup.Run(() => context.App.Calculation = mode, operationFailure);
+    }
+
     internal static void RequireSingleCell(Excel.Range range, string cellAddress)
     {
         if (Convert.ToInt64((object)range.CountLarge, CultureInfo.InvariantCulture) != 1)

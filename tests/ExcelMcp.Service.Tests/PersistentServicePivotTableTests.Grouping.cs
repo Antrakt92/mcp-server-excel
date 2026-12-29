@@ -271,8 +271,13 @@ public sealed partial class PersistentServicePivotTableTests
         // After grouping, field should still be named "Sales" but contain grouped values
         var hasSalesField = listResult.Fields?.Any(f => f.Name == "Sales") == true;
         Assert.True(hasSalesField, $"Expected to find Sales field after grouping. Actual fields: {fieldNames}");
-        RequireSuccess(groupResult);
-        AssertNumericGroups("SalesByRange", ["150-249", "250-349", "450-549", "550-649", "750-850"]);
+        string[] labels = ["150-249", "250-349", "450-549", "550-649", "750-850"];
+        AssertNumericGroups("SalesByRange", labels);
+
+        var error = Assert.Throws<InvalidOperationException>(() =>
+            _pivotCommands.UngroupField(batch, "SalesByRange", "Sales"));
+        AssertNumericGroups("SalesByRange", labels);
+        Assert.Contains("group-items", error.Message);
     }
 
     /// <summary>

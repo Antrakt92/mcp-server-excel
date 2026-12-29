@@ -141,7 +141,7 @@ public sealed class QueryTableCommands : IQueryTableCommands
             Excel.QueryTable? queryTable = null;
             try
             {
-                sheet = FindSheet(ctx.Book, sheetName);
+                sheet = WorksheetLookup.Require(ctx.Book, sheetName);
                 EnsureQueryTableNameAvailable(sheet, queryTableName);
                 destination = sheet.Range[destinationAddress];
                 queryTables = sheet.QueryTables;
@@ -201,7 +201,7 @@ public sealed class QueryTableCommands : IQueryTableCommands
             Excel.QueryTable? queryTable = null;
             try
             {
-                sheet = FindSheet(ctx.Book, sheetName);
+                sheet = WorksheetLookup.Require(ctx.Book, sheetName);
                 EnsureQueryTableNameAvailable(sheet, queryTableName);
                 destination = sheet.Range[destinationAddress];
                 queryTables = sheet.QueryTables;
@@ -352,12 +352,6 @@ public sealed class QueryTableCommands : IQueryTableCommands
         });
     }
 
-    private static Excel.Worksheet FindSheet(Excel.Workbook workbook, string sheetName)
-    {
-        return ComUtilities.FindSheet(workbook, sheetName)
-            ?? throw new InvalidOperationException($"Sheet '{sheetName}' not found.");
-    }
-
     private static Excel.QueryTable FindQueryTable(
         Excel.Workbook workbook,
         string sheetName,
@@ -367,7 +361,7 @@ public sealed class QueryTableCommands : IQueryTableCommands
         Excel.QueryTables? queryTables = null;
         try
         {
-            sheet = FindSheet(workbook, sheetName);
+            sheet = WorksheetLookup.Require(workbook, sheetName);
             queryTables = sheet.QueryTables;
             for (int index = 1; index <= queryTables.Count; index++)
             {

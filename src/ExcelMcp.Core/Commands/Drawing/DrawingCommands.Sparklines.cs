@@ -1,6 +1,7 @@
 using Sbroenne.ExcelMcp.ComInterop;
 using Sbroenne.ExcelMcp.ComInterop.Session;
 using Sbroenne.ExcelMcp.Core.Models;
+using Sbroenne.ExcelMcp.Core.Utilities;
 using Excel = Microsoft.Office.Interop.Excel;
 
 namespace Sbroenne.ExcelMcp.Core.Commands.Drawing;
@@ -17,7 +18,7 @@ public sealed partial class DrawingCommands
             Excel.SparklineGroups? groups = null;
             try
             {
-                sheet = GetSheet(ctx.Book, sheetName);
+                sheet = WorksheetLookup.Require(ctx.Book, sheetName);
                 cells = sheet.Cells;
                 groups = cells.SparklineGroups;
                 var result = new SparklineListResult
@@ -56,30 +57,8 @@ public sealed partial class DrawingCommands
     /// <inheritdoc />
     public SparklineResult GetSparkline(IExcelBatch batch, string sheetName, string locationRange)
     {
-        return batch.Execute((ctx, ct) =>
-        {
-            var locationAddress = ResolveSparklineLocationAddress(locationRange, sheetName, ctx.Book);
-            Excel.Worksheet? sheet = null;
-            Excel.Range? cells = null;
-            Excel.SparklineGroups? groups = null;
-            Excel.SparklineGroup? group = null;
-            try
-            {
-                sheet = GetSheet(ctx.Book, sheetName);
-                cells = sheet.Cells;
-                groups = cells.SparklineGroups;
-                group = FindSparklineGroup(groups, locationAddress, ct)
-                    ?? throw new InvalidOperationException($"Sparkline at '{locationRange}' not found on sheet '{sheetName}'.");
-                return CreateSparklineResult(batch.WorkbookPath, ReadSparkline(group, sheetName));
-            }
-            finally
-            {
-                ComUtilities.Release(ref group);
-                ComUtilities.Release(ref groups);
-                ComUtilities.Release(ref cells);
-                ComUtilities.Release(ref sheet);
-            }
-        });
+        return WithExistingSparkline(batch, sheetName, locationRange, (group, _) =>
+            CreateSparklineResult(batch.WorkbookPath, ReadSparkline(group, sheetName)));
     }
 
     /// <inheritdoc />
@@ -102,7 +81,7 @@ public sealed partial class DrawingCommands
             Excel.SparklineGroup? group = null;
             try
             {
-                sheet = GetSheet(ctx.Book, sheetName);
+                sheet = WorksheetLookup.Require(ctx.Book, sheetName);
                 location = sheet.Range[locationAddress];
                 groups = location.SparklineGroups;
                 if (groups.Count > 0)
@@ -136,47 +115,43 @@ public sealed partial class DrawingCommands
         bool? showMarkers = null)
     {
         ValidateColors(null, null, lineColor);
-        return batch.Execute((ctx, ct) =>
+        return WithExistingSparkline(batch, sheetName, locationRange, (group, ct) =>
         {
-            var locationAddress = ResolveSparklineLocationAddress(locationRange, sheetName, ctx.Book);
-            Excel.Worksheet? sheet = null;
-            Excel.Range? cells = null;
-            Excel.SparklineGroups? groups = null;
-            Excel.SparklineGroup? group = null;
-            try
+            ct.ThrowIfCancellationRequested();
+            if (sourceRange != null)
             {
-                sheet = GetSheet(ctx.Book, sheetName);
-                cells = sheet.Cells;
-                groups = cells.SparklineGroups;
-                group = FindSparklineGroup(groups, locationAddress, ct)
-                    ?? throw new InvalidOperationException($"Sparkline at '{locationRange}' not found on sheet '{sheetName}'.");
-
-                ct.ThrowIfCancellationRequested();
-                if (sourceRange != null)
-                {
-                    group.ModifySourceData(QualifyRange(sheetName, sourceRange));
-                }
-
-                if (sparklineType.HasValue)
-                {
-                    group.Type = (Excel.XlSparkType)sparklineType.Value;
-                }
-
-                ApplySparklineFormatting(group, lineColor, showMarkers);
-                return CreateSparklineResult(batch.WorkbookPath, ReadSparkline(group, sheetName));
+                group.ModifySourceData(QualifyRange(sheetName, sourceRange));
             }
-            finally
+
+            if (sparklineType.HasValue)
             {
-                ComUtilities.Release(ref group);
-                ComUtilities.Release(ref groups);
-                ComUtilities.Release(ref cells);
-                ComUtilities.Release(ref sheet);
+                group.Type = (Excel.XlSparkType)sparklineType.Value;
             }
+
+            ApplySparklineFormatting(group, lineColor, showMarkers);
+            return CreateSparklineResult(batch.WorkbookPath, ReadSparkline(group, sheetName));
         });
     }
 
     /// <inheritdoc />
     public OperationResult DeleteSparkline(IExcelBatch batch, string sheetName, string locationRange)
+    {
+        return WithExistingSparkline(batch, sheetName, locationRange, (group, ct) =>
+        {
+            ct.ThrowIfCancellationRequested();
+            group.Delete();
+            return new OperationResult
+            {
+                Success = true,
+                FilePath = batch.WorkbookPath,
+                Action = "delete-sparkline"
+            };
+        });
+    }
+
+    private static TResult WithExistingSparkline<TResult>(
+        IExcelBatch batch, string sheetName, string locationRange,
+        Func<Excel.SparklineGroup, CancellationToken, TResult> action)
     {
         return batch.Execute((ctx, ct) =>
         {
@@ -187,19 +162,12 @@ public sealed partial class DrawingCommands
             Excel.SparklineGroup? group = null;
             try
             {
-                sheet = GetSheet(ctx.Book, sheetName);
+                sheet = WorksheetLookup.Require(ctx.Book, sheetName);
                 cells = sheet.Cells;
                 groups = cells.SparklineGroups;
                 group = FindSparklineGroup(groups, locationAddress, ct)
                     ?? throw new InvalidOperationException($"Sparkline at '{locationRange}' not found on sheet '{sheetName}'.");
-                ct.ThrowIfCancellationRequested();
-                group.Delete();
-                return new OperationResult
-                {
-                    Success = true,
-                    FilePath = batch.WorkbookPath,
-                    Action = "delete-sparkline"
-                };
+                return action(group, ct);
             }
             finally
             {

@@ -308,7 +308,19 @@ public static partial class WorkbookPackageComparison
                             token.ThrowIfCancellationRequested();
                             if (subtree.NodeType == XmlNodeType.Element)
                                 throw new InvalidDataException("A saved cache contains unexpected elements.");
-                            cached |= subtree.NodeType is XmlNodeType.Text or XmlNodeType.CDATA;
+                            if (!cached && subtree.NodeType is XmlNodeType.Text or XmlNodeType.CDATA)
+                            {
+                                int read;
+                                while ((read = subtree.ReadValueChunk(scalarBuffer, 0, scalarBuffer.Length)) > 0)
+                                {
+                                    token.ThrowIfCancellationRequested();
+                                    if (!scalarBuffer.AsSpan(0, read).IsWhiteSpace())
+                                    {
+                                        cached = true;
+                                        break;
+                                    }
+                                }
+                            }
                         }
                     }
                 }

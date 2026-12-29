@@ -18,6 +18,16 @@ public static class ExcelShutdownService
     internal static Action? BeforeQuitHookForTests { get; set; }
     internal static Action? BeforeSaveHookForTests { get; set; }
 
+    internal static void SaveWithEvidence(IExcelBatch batch)
+    {
+        if (batch is ExcelBatch owned)
+            owned.Save(default, observeSave: true);
+        else if (batch is AttachedWorkbookBatch attached)
+            attached.Save(default, observeSave: true);
+        else
+            batch.Save();
+    }
+
     internal static void CloseSavedWorkbookForReopen(Excel.Application excel, Excel.Workbook workbook)
     {
         if (!workbook.Saved)
@@ -542,7 +552,7 @@ public static class ExcelShutdownService
                 EnsureSaveOnCloseAvailable(workbook, fileName);
                 if (!workbook.Saved)
                 {
-                    SaveWorkbookWithTimeout(workbook, fileName, logger);
+                    SaveWorkbookWithTimeout(workbook, fileName, logger, default, observeSave: true);
                     EnsureSaveOnCloseAvailable(workbook, fileName);
                 }
             }
