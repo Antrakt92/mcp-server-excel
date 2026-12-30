@@ -21,6 +21,15 @@ def sample():
 
 
 class GateTests(unittest.TestCase):
+    def test_calculation_requires_both_states_and_verified_cleanup(self):
+        case = dict(sample(), entry_point="mcp", sha256="test", success=True, baseline_passed=True,
+                    changed_passed=True, selective_passed=True, roundtrip_passed=True, audit_hash_unchanged=True, disposable_fixtures_removed=True)
+        gate.require_calculation(case, "test")
+        for key in ("baseline_passed", "changed_passed", "selective_passed", "roundtrip_passed", "audit_hash_unchanged",
+                    "disposable_fixtures_removed", "native_exit_confirmed", "sha256"):
+            with self.subTest(key=key), self.assertRaises(SmokeError):
+                gate.require_calculation(dict(case, **{key: False}), "test")
+
     def test_constants_with_correct_results_are_not_stored_formulas(self):
         host = Mock()
         host.call.return_value = dict(rowCount=1, columnCount=10, values=[[21 + i for i in range(10)]],
@@ -195,6 +204,43 @@ class GateTests(unittest.TestCase):
                 receipt = json.loads((root / "packages" / gate.RECEIPT).read_bytes())
                 self.assertEqual(gate.digest(evidence / "release-notes.md"),
                                  receipt["releaseGate"]["changelog"]["notesSHA256"])
+
+    def test_isolated_navigation_requires_ownership_before_frame_and_packaged_tests(self):
+        with tempfile.TemporaryDirectory() as work:
+            identity = dict(processId=123, startedAtUtcFileTime="456")
+            ready = dict(privateDesktopVerified=True, excelIdentityVerified=True)
+            result = dict(scenario="navigation", excel=identity, workerReadiness=ready, inputDesktopUnchanged=True,
+                          passed=True, workerExitCode=0, excelExitCode=0, primaryFailure=None, cleanupFailures=[],
+                          worker=dict(nativeObservationPassed=True, primaryFailure=None, cleanupFailures=[]))
+            for index, override in enumerate([
+                dict(workerReadiness=dict(ready, privateDesktopVerified=False)),
+                dict(workerReadiness=dict(ready, excelIdentityVerified=False)),
+                dict(excel=dict(identity, startedAtUtcFileTime="457")), dict(excel=dict(identity, processId=124)),
+                dict(inputDesktopUnchanged=False), dict(excelExitCode=False), dict(workerExitCode=1),
+                dict(worker=dict(result["worker"], cleanupFailures=["quit_excel"])), dict(workerReadiness={}),
+                dict(cleanupFailures=["cleanup"]), dict(passed=False), {},
+            ]):
+                with self.subTest(override=override), patch.object(gate.subprocess, "run") as run:
+                    evidence = Path(work) / str(index)
+                    evidence.mkdir()
+                    directory = evidence / "navigation"
+
+                    def simulate(args, **kwargs):
+                        self.assertTrue(kwargs["check"])
+                        if "navigation" in args:
+                            directory.mkdir()
+                            (directory / "identity.json").write_text(json.dumps(identity))
+                            (directory / "result.json").write_text(json.dumps(dict(result, **override)))
+
+                    run.side_effect = simulate
+                    if override:
+                        with patch.object(gate, "navigation_excel"), self.assertRaises(SmokeError):
+                            gate.verify({}, {}, None, None, evidence)
+                        self.assertEqual(run.call_count, 1)
+                    else:
+                        gate.isolated_navigation(evidence, Path("EXCEL.EXE"))
+                        self.assertEqual(run.call_count, 2)
+                        self.assertIn(gate.SCRIPTS / "native/verify_navigation_frame.py", run.call_args.args[0])
 
     def test_performance_requires_full_positive_timings_and_uses_absolute_slack(self):
         old = dict.fromkeys(gate.METRICS, 1.0)

@@ -106,6 +106,9 @@ public static partial class WorkbookPackageComparison
 
     private readonly record struct PrintRectangle(int Left, int Top, int Right, int Bottom)
     {
+        internal bool Intersects(PrintRectangle other) =>
+            Left <= other.Right && Right >= other.Left && Top <= other.Bottom && Bottom >= other.Top;
+
         internal bool Contains(int column, int row) => column >= Left && column <= Right && row >= Top && row <= Bottom;
     }
 
@@ -155,6 +158,79 @@ public static partial class WorkbookPackageComparison
         return [];
     }
 
+    // Shared masters can follow their members. The reader already verifies unique ordered
+    // addresses, so counts and bounds suffice even for a whole-sheet ref or a summary scan.
+    private sealed class PrintSharedGroup
+    {
+        private PrintRectangle _bounds;
+        private PrintRectangle _range;
+        private int _members;
+        private int _declarations;
+        private bool _hasMasterFormula;
+        private bool _rangeInScope;
+        private int _membersInScope;
+        private int _followersInScope;
+        internal bool Broken { get; private set; }
+        private bool? _direct;
+
+        internal void Add(int column, int row, bool inScope, bool hasFormula, string? range, bool? direct, bool broken, PrintRectangle[] areas)
+        {
+            if (inScope)
+                _membersInScope++;
+            _bounds = _members++ == 0 ? new PrintRectangle(column, row, column, row) :
+                new PrintRectangle(Math.Min(_bounds.Left, column), Math.Min(_bounds.Top, row),
+                    Math.Max(_bounds.Right, column), Math.Max(_bounds.Bottom, row));
+            // Followers may carry ignored formula text. Only the master supplies a ref.
+            if (range is null)
+            {
+                if (inScope)
+                    _followersInScope++;
+                return;
+            }
+            _declarations++;
+            _hasMasterFormula = hasFormula;
+            if (TryRectangle(range, out var extent))
+            {
+                _rangeInScope |= areas.Any(extent.Intersects);
+                if (hasFormula && extent.Contains(column, row))
+                {
+                    _range = extent;
+                    _direct = direct;
+                    Broken = broken;
+                }
+            }
+        }
+
+        internal bool? DirectAt(int column, int row) =>
+            _declarations == 1 && _range.Contains(column, row) ? _direct : null;
+
+        internal void Report(WorkbookPrintSheetAudit report)
+        {
+            if (_membersInScope == 0 && !_rangeInScope)
+                return;
+            report.SharedFormulaGroups++;
+            string? issue = _declarations switch
+            {
+                > 1 => "sharedFormulaDuplicateMaster",
+                _ when !_hasMasterFormula => "sharedFormulaMissingMaster",
+                _ when _range == default => "sharedFormulaInvalidRange",
+                _ when !_range.Contains(_bounds.Left, _bounds.Top) ||
+                    !_range.Contains(_bounds.Right, _bounds.Bottom) => "sharedFormulaOutsideRange",
+                _ => null
+            };
+            if (issue is not null)
+                Broken = false;
+            if (Broken)
+                report.BrokenReferenceCells += _followersInScope;
+            if (issue is not null || _membersInScope > 0 && _direct is null)
+                report.MarkIncomplete("unresolvedReference");
+            if (issue is not null)
+                report.MarkIncomplete(issue);
+            else if (_members < (long)(_range.Right - _range.Left + 1) * (_range.Bottom - _range.Top + 1))
+                report.SparseSharedFormulaGroups++;
+        }
+    }
+
     private static void InspectWorksheet(XmlReader reader, PrintRectangle[] areas, WorkbookPrintSheetAudit report,
         int remaining, bool summaryOnly, CancellationToken token)
     {
@@ -180,13 +256,10 @@ public static partial class WorkbookPackageComparison
         // Keep confirmed details even if a later record stops the scan. Shared
         // references remain unknown until the complete set of masters is available.
         report.Cells = cells;
-        var masters = new Dictionary<uint, (PrintRectangle Area, bool? Direct)>();
+        var groups = new Dictionary<uint, PrintSharedGroup>();
         var shared = new List<(int Index, uint Group, int Column, int Row)>();
         bool inSheetData = false, inColumns = false, foundData = false, hiddenRow = false, uncertainRow = false;
         int row = 0, lastColumn = 0, lastColumnDefinition = 0;
-        // A shared master can follow its members. One bounding box per group keeps
-        // validation independent of the detail budget, including in summary mode.
-        var extents = new Dictionary<uint, PrintRectangle>();
         while (reader.Read())
         {
             token.ThrowIfCancellationRequested();
@@ -330,19 +403,28 @@ public static partial class WorkbookPackageComparison
             bool? direct = null;
             if (kind is "normal" or "shared" or "array" && !string.IsNullOrEmpty(formula))
                 direct = DirectReference(formula, report.SheetName);
+            bool broken = formula is not null && ContainsBrokenReference(formula);
             uint groupId = 0;
             bool grouped = kind == "shared" && uint.TryParse(group, NumberStyles.None, CultureInfo.InvariantCulture, out groupId);
-            if (grouped && !string.IsNullOrEmpty(formula))
+            bool inScope = areas.Any(area => area.Contains(column, row));
+            if (grouped)
             {
-                if (masters.Count >= 65_536)
-                    throw new InvalidDataException("Shared formula group limit exceeded.");
-                if (!TryRectangle(sharedRange ?? "", out var extent) || !extent.Contains(column, row) ||
-                    !masters.TryAdd(groupId, (extent, direct)))
+                if (!groups.TryGetValue(groupId, out var state))
                 {
-                    masters[groupId] = (default, null);
+                    if (groups.Count < 65_536)
+                        groups.Add(groupId, state = new PrintSharedGroup());
+                    else
+                        report.MarkIncomplete("sharedGroupLimit");
                 }
+                state?.Add(column, row, inScope, !string.IsNullOrWhiteSpace(formula), sharedRange, direct, broken, areas);
             }
-            if (!areas.Any(area => area.Contains(column, row)))
+            else if (kind == "shared" && (inScope ||
+                sharedRange is not null && TryRectangle(sharedRange, out var extent) && areas.Any(extent.Intersects)))
+            {
+                report.MarkIncomplete("unresolvedReference");
+                report.MarkIncomplete("sharedFormulaInvalidIndex");
+            }
+            if (!inScope)
             {
                 if (error)
                     report.OutsideErrors++;
@@ -371,17 +453,11 @@ public static partial class WorkbookPackageComparison
                 if (!cached)
                     report.MarkIncomplete("missingErrorCache");
             }
-            if (grouped)
-            {
-                if (extents.TryGetValue(groupId, out var box))
-                    extents[groupId] = new PrintRectangle(Math.Min(box.Left, column), Math.Min(box.Top, row),
-                        Math.Max(box.Right, column), Math.Max(box.Bottom, row));
-                else if (extents.Count < 65_536)
-                    extents.Add(groupId, new PrintRectangle(column, row, column, row));
-                else
-                    report.MarkIncomplete("sharedGroupLimit");
-            }
-            else if (kind == "shared" || kind is not null && direct is null)
+            // Preserve a literal on a master even if the group cannot be resolved.
+            bool literalBroken = broken && (kind != "shared" || sharedRange is not null);
+            if (literalBroken)
+                report.BrokenReferenceCells++;
+            if (kind is not null and not "shared" && direct is null)
                 report.MarkIncomplete("unresolvedReference");
             if (summaryOnly)
                 continue;
@@ -400,8 +476,9 @@ public static partial class WorkbookPackageComparison
                 _ => "unknown"
             };
             cells.Add(new WorkbookPrintCell(address, formulaKind, error ? "error" : cached ? "present" : "missing",
-                grouped ? null : direct, hiddenRow, hiddenColumns[column])
+                kind == "shared" ? null : direct, hiddenRow, hiddenColumns[column])
             {
+                HasBrokenReferenceToken = literalBroken,
                 VisibilityKnown = visibilityKnown
             });
         }
@@ -418,18 +495,21 @@ public static partial class WorkbookPackageComparison
                 }
             }
         }
-        foreach (var (group, box) in extents)
+        foreach (var group in groups.Values)
         {
             token.ThrowIfCancellationRequested();
-            if (!masters.TryGetValue(group, out var master) || master.Direct is null ||
-                !master.Area.Contains(box.Left, box.Top) || !master.Area.Contains(box.Right, box.Bottom))
-                report.MarkIncomplete("unresolvedReference");
+            group.Report(report);
         }
+        if (report.BrokenReferenceCells > 0)
+            report.MarkIncomplete("brokenReferenceToken");
         foreach (var member in shared)
         {
-            bool? direct = masters.TryGetValue(member.Group, out var master) &&
-                master.Area.Contains(member.Column, member.Row) ? master.Direct : null;
-            cells[member.Index] = cells[member.Index] with { DirectSheetReference = direct };
+            var group = groups.GetValueOrDefault(member.Group);
+            cells[member.Index] = cells[member.Index] with
+            {
+                DirectSheetReference = group?.DirectAt(member.Column, member.Row),
+                HasBrokenReferenceToken = cells[member.Index].HasBrokenReferenceToken || group?.Broken == true
+            };
         }
         if (!foundData)
             report.MarkIncomplete("missingSheetData", scanIncomplete: true);
@@ -523,8 +603,39 @@ public static partial class WorkbookPackageComparison
         return text.ToString();
     }
 
+    private static bool ContainsBrokenReference(string formula)
+    {
+        if (!formula.Contains("#REF!", StringComparison.OrdinalIgnoreCase))
+            return false;
+        int brackets = 0;
+        for (int i = 0; i < formula.Length; i++)
+        {
+            char c = formula[i];
+            if (brackets > 0)
+            {
+                if (c == '\'')
+                    i++;
+                else if (c == '[')
+                    brackets++;
+                else if (c == ']')
+                    brackets--;
+            }
+            else if (c == '[')
+                brackets++;
+            else if (c is '"' or '\'')
+            {
+                i = formula.IndexOf(c, i + 1);
+                if (i < 0)
+                    return false;
+            }
+            else if (c == '#' && formula.AsSpan(i).StartsWith("#REF!", StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+        return false;
+    }
+
     // Only classify explicit sheet-qualified A1 references. Ignore string literals, including escaped quotes.
-    private static bool? DirectReference(string formula, string currentSheet)
+    internal static bool? DirectReference(string formula, string currentSheet, Action<string, string>? onReference = null)
     {
         bool? result = false;
         for (int i = 0; i < formula.Length; i++)
@@ -593,7 +704,13 @@ public static partial class WorkbookPackageComparison
                 !RangeHelpers.TryParseCellReference(formula[(i + 1)..endCell], out _, out _))
                 result = null;
             else if (!target.Equals(currentSheet, StringComparison.OrdinalIgnoreCase))
-                return true;
+            {
+                if (onReference is null)
+                    return true;
+                onReference(target, formula[(i + 1)..endCell]);
+                if (result.HasValue)
+                    result = true;
+            }
         }
         return result;
     }

@@ -30,8 +30,10 @@ public partial class WorkbookCommands
         int maxPreviewColumns = 6,
         int maxCellCharacters = 160,
         int maxPreviewCharacters = 4096,
-        bool includeInventory = false)
+        bool includeInventory = false,
+        bool includeApplication = false)
     {
+        includeInventory |= includeApplication;
         ValidateInspectArguments(sheetName, rangeAddress, includeSheets, includeTables,
             includeDefinedNames, includePreview, includeInventory, maxItems, maxPreviewRows, maxPreviewColumns,
             maxCellCharacters, maxPreviewCharacters);
@@ -71,6 +73,12 @@ public partial class WorkbookCommands
                     int scopeCount = filterWorksheet is null ? worksheetTotal : 1;
                     if (includeInventory)
                         result.Inventory = ReadInventory(ctx.Book, worksheetTotal, selectedSheetName);
+                    if (includeApplication)
+                    {
+                        result.ApplicationMap = ReadApplication(ctx.Book, maxItems, ct);
+                        if (scopeCount > maxItems)
+                            result.ApplicationMap.Limitations.Add("worksheetLimit");
+                    }
                     int scanCount = result.Sheets is null && result.Tables is null
                         ? Math.Min(maxItems, scopeCount) : scopeCount;
                     for (int index = 1; index <= scanCount; index++)
@@ -84,7 +92,7 @@ public partial class WorkbookCommands
                             filterWorksheet = null;
                             var inventory = index <= maxItems ? result.Inventory : null;
                             if (inventory is not null)
-                                CountWorksheetObjects(worksheet, inventory);
+                                CountWorksheetObjects(worksheet, inventory, result.ApplicationMap, maxItems, ct);
 
                             if (result.Sheets is not null)
                             {
@@ -249,6 +257,8 @@ public partial class WorkbookCommands
                             : previewRange.Formula;
                         var previewFormulas = ExcelValueNormalizer.Normalize(formulaValues);
                         NormalizePreviewErrors(previewValues, previewFormulas, previewRange);
+                        if (result.ApplicationMap is not null)
+                            ReadPreviewReferences(result.ApplicationMap, worksheet.Name, previewRange, previewFormulas, maxItems, ct);
 
                         int remainingCharacters = maxPreviewCharacters;
                         int returnedCharacters = 0;
@@ -326,7 +336,8 @@ public partial class WorkbookCommands
         }
     }
 
-    private static void CountWorksheetObjects(Excel.Worksheet sheet, WorkbookOverviewInventory inventory)
+    private static void CountWorksheetObjects(Excel.Worksheet sheet, WorkbookOverviewInventory inventory,
+        WorkbookApplicationMap? map, int maxItems, CancellationToken token)
     {
         Excel.Shapes? shapes = null;
         Excel.ChartObjects? charts = null;
@@ -334,7 +345,10 @@ public partial class WorkbookCommands
         {
             shapes = sheet.Shapes;
             charts = (Excel.ChartObjects)sheet.ChartObjects();
-            inventory.ShapeCount += shapes.Count;
+            int shapeCount = shapes.Count;
+            inventory.ShapeCount += shapeCount;
+            if (map is not null)
+                ReadApplicationSheet(sheet, shapes, shapeCount, map, maxItems, token);
             inventory.EmbeddedChartCount += charts.Count;
             inventory.InspectedWorksheetCount++;
         }

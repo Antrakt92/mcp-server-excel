@@ -133,7 +133,7 @@ public sealed partial class PersistentServiceSheetTests
 
             var error = Assert.Throws<InvalidOperationException>(() => _sheetCommands.Delete(batch, target));
 
-            Assert.Contains("sheet.delete failed", error.Message, StringComparison.Ordinal);
+            Assert.Contains("sheet.delete failed [Permissions/OperationFailureException]", error.Message, StringComparison.Ordinal);
             Assert.Equal(names, ReadCurrentSheetNames());
             Assert.Equal(visibility, RequireSuccess(_sheetCommands.GetVisibility(batch, target)).Visibility);
             Assert.Equal(targetContents, CaptureSheet(target));
@@ -142,6 +142,41 @@ public sealed partial class PersistentServiceSheetTests
             Assert.Equal(nativeBefore, _fixture.ExecuteRawVerification((ctx, _) =>
                 (ctx.Book.ProtectStructure, ctx.Book.ProtectWindows, ctx.App.DisplayAlerts)));
         }, () => RequireSuccess(workbook.SetProtection(batch, original)));
+    }
+
+    [Fact]
+    public void Lifecycle_ProtectedStructure_RejectsChangesAndAllowsUnchangedNameAndPosition()
+    {
+        var batch = _fixture.BatchToken;
+        var target = CreateSeededSheet("Protected");
+        var names = ReadCurrentSheetNames();
+        var contents = CaptureSheet(target);
+        var workbook = _fixture.CreateCommands<IWorkbookCommands>();
+        Assert.False(_fixture.ExecuteRawVerification((ctx, _) => ctx.Book.ProtectStructure));
+
+        PersistentServiceCleanupFailures.Run(() =>
+        {
+            RequireSuccess(workbook.SetProtection(batch, true));
+            RequireSuccess(_sheetCommands.Rename(batch, target, target));
+            RequireSuccess(_sheetCommands.Move(batch, names[^1]));
+            RequireSuccess(_sheetCommands.Move(batch, names[0], beforeSheet: names[1]));
+            RequireSuccess(_sheetCommands.Move(batch, names[1], afterSheet: names[0]));
+
+            Reject("rename", () => _sheetCommands.Rename(batch, target, target.ToUpperInvariant()));
+            Reject("move", () => _sheetCommands.Move(batch, names[0]));
+            Reject("move", () => _sheetCommands.Move(batch, names[1], beforeSheet: names[0]));
+            Reject("copy", () => _sheetCommands.Copy(batch, target, "ProtectedCopy"));
+            Assert.Equal(names, ReadCurrentSheetNames());
+            Assert.Equal(contents, CaptureSheet(target));
+            Assert.True(_fixture.ExecuteRawVerification((ctx, _) => ctx.Book.ProtectStructure));
+        }, () => RequireSuccess(workbook.SetProtection(batch, false)));
+
+        static void Reject(string action, Action change)
+        {
+            var error = Assert.Throws<InvalidOperationException>(change);
+            Assert.Contains($"sheet.{action} failed [Permissions/OperationFailureException]", error.Message, StringComparison.Ordinal);
+            Assert.Contains("structure is protected", error.Message, StringComparison.OrdinalIgnoreCase);
+        }
     }
 
     [Fact]

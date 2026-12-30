@@ -181,7 +181,9 @@ public sealed class ProgramTestTransportLifecycleTests(ITestOutputHelper output)
             var shared = Path.Join(directory.FullName, "shared.xlsx");
             CreateComparisonPackage(cells, cellBook, Sheet(0));
             CreateComparisonPackage(hidden, cellBook, Sheet(1));
-            CreateComparisonPackage(shared, cellBook, Sheet(1, """
+            var validShared = Path.Join(directory.FullName, "valid-shared.xlsx");
+            CreateComparisonPackage(shared, cellBook, Sheet(1, """<c r="C2"><f t="shared" si="1"/></c>"""));
+            CreateComparisonPackage(validShared, cellBook, Sheet(1, """
                 <c r="B2"><f t="shared" si="1" ref="B2:C2">PrivateFormula(A2)</f><v>987654321</v></c>
                 <c r="C2"><f t="shared" si="1"/></c>
                 """));
@@ -229,6 +231,23 @@ public sealed class ProgramTestTransportLifecycleTests(ITestOutputHelper output)
             Assert.Equal(1, cellChanges.GetProperty("comparedSheets").GetInt32());
             Assert.Equal(1, cellChanges.GetProperty("rowVisibilityChanges").GetInt32());
             Assert.Equal(0, cellChanges.GetProperty("constants").GetInt32());
+
+            cellArguments["change_offset"] = 1;
+            cellArguments["change_limit"] = 1;
+            var tail = ReadComparison(await host.Client.CallToolAsync("file_read", cellArguments,
+                cancellationToken: cancellation.Token));
+            Assert.Empty(tail.GetProperty("changes").EnumerateArray());
+            Assert.Equal(1, tail.GetProperty("totalChanges").GetInt32());
+            Assert.False(tail.GetProperty("matchesAllowlist").GetBoolean());
+            Assert.Equal(1, tail.GetProperty("cellChanges").GetProperty("rowVisibilityChanges").GetInt32());
+            cellArguments.Remove("change_offset");
+            cellArguments.Remove("change_limit");
+
+            cellArguments["after_path"] = validShared;
+            var resolved = ReadComparison(await host.Client.CallToolAsync("file_read", cellArguments,
+                cancellationToken: cancellation.Token)).GetProperty("cellChanges");
+            Assert.True(resolved.GetProperty("complete").GetBoolean());
+            Assert.Equal(2, resolved.GetProperty("formulas").GetInt32());
 
             cellArguments["after_path"] = shared;
             cellArguments["allowed_parts"] = new[] { sheetPart };

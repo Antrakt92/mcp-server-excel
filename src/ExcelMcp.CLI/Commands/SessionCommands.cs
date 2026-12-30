@@ -230,13 +230,27 @@ internal sealed class SessionCloseCommand : AsyncCommand<SessionCloseCommand.Set
     }
 }
 
-internal sealed class SessionListCommand : AsyncCommand
+internal sealed class SessionListCommand : AsyncCommand<SessionListCommand.Settings>
 {
-    public override async Task<int> ExecuteAsync(CommandContext context, CancellationToken cancellationToken)
+    internal sealed class Settings : CommandSettings
     {
+        [CommandOption("--wait-ready-seconds <SECONDS>")]
+        [Description("Wait up to 0–5 seconds for unknown idle readiness to resolve (default 0). Check canClose in the returned snapshot.")]
+        public int WaitReadySeconds { get; init; }
+    }
+
+    public override async Task<int> ExecuteAsync(CommandContext context, Settings settings, CancellationToken cancellationToken)
+    {
+        if (settings.WaitReadySeconds is < 0 or > 5)
+            return CliErrorOutput.WriteError("--wait-ready-seconds must be a whole number from 0 through 5.");
         var pipeName = DaemonAutoStart.GetPipeName();
         var daemonConnection = CliCommandRuntime.Current.DaemonConnection;
-        var request = new ServiceRequest { Command = "session.list" };
+        var request = new ServiceRequest
+        {
+            Command = "session.list",
+            Args = settings.WaitReadySeconds == 0 ? null
+                : JsonSerializer.Serialize(new { waitReadySeconds = settings.WaitReadySeconds }, ServiceProtocol.JsonOptions)
+        };
         var response = await CliTelemetry.TrackCommandAsync(
             request,
             () => daemonConnection.SendControlRequestAsync(
@@ -471,7 +485,9 @@ internal sealed class SessionComparePackagesCommand : AsyncCommand<SessionCompar
                 allowedParts = settings.AllowedParts,
                 includeStructure = settings.IncludeStructure,
                 includeVbaProject = settings.IncludeVbaProject,
-                includeCellChanges = settings.IncludeCellChanges
+                includeCellChanges = settings.IncludeCellChanges,
+                changeOffset = settings.ChangeOffset,
+                changeLimit = settings.ChangeLimit
             }, ServiceProtocol.JsonOptions)
         };
         using var client = await CliCommandRuntime.Current.ClientFactory.ConnectAsync(cancellationToken);
@@ -494,7 +510,7 @@ internal sealed class SessionComparePackagesCommand : AsyncCommand<SessionCompar
         public string[] AllowedParts { get; init; } = [];
 
         [CommandOption("--include-structure")]
-        [Description("Include saved sheet identities, relationship owners, local name scopes and parent-style candidates. Does not change allowlist decisions.")]
+        [Description("Include saved sheet identities, relationship owners, local name scopes, parent-style candidates and ActiveX/media payload counts. Does not change allowlist decisions.")]
         public bool IncludeStructure { get; init; }
 
         [CommandOption("--include-vba-project")]
@@ -504,6 +520,14 @@ internal sealed class SessionComparePackagesCommand : AsyncCommand<SessionCompar
         [CommandOption("--include-cell-changes")]
         [Description("Count saved cell and row visibility changes with sample addresses, excluding values and formula text. If cellChanges.complete is false, ignore change counts and check reasonCode, side, part, comparedSheets and matchedSheets.")]
         public bool IncludeCellChanges { get; init; }
+
+        [CommandOption("--change-offset <OFFSET>")]
+        [Description("Zero-based part offset. Use nextChangeOffset with the same unchanged input files.")]
+        public int ChangeOffset { get; init; }
+
+        [CommandOption("--change-limit <COUNT>")]
+        [Description("Part changes per page (1 to 1024, default 1024). Totals and allowlist cover every page.")]
+        public int ChangeLimit { get; init; } = 1024;
     }
 }
 

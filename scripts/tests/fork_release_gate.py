@@ -3,6 +3,7 @@
 import argparse
 from datetime import datetime, timezone
 import hashlib
+import importlib.util
 import json
 from pathlib import Path
 import re
@@ -154,6 +155,14 @@ def require_clean_exit(case):
                     for p in processes), "Missing or abnormal native exit.")
 
 
+def require_calculation(case, expected_hash):
+    require(case.get("entry_point") == "mcp" and case.get("sha256") == expected_hash
+            and all(case.get(key) is True for key in ("success", "baseline_passed", "changed_passed", "selective_passed",
+                    "roundtrip_passed", "audit_hash_unchanged", "disposable_fixtures_removed")),
+            "Incomplete calculation evidence.")
+    require_clean_exit(case)
+
+
 def compare_timings(baseline, candidate):
     require(set(baseline) == set(candidate) == METRICS, "An expected timing is missing.")
     for key in METRICS:
@@ -179,7 +188,48 @@ def performance(evidence, exe):
     return evidence["medianSeconds"]
 
 
-def verify(packages, build, baseline, previous_tag, evidence):
+def navigation_excel(excel):
+    require(sys.platform == "win32" and importlib.util.find_spec("win32gui") is not None,
+            "Use the Windows test Python environment with pywin32 for isolated Excel navigation.")
+    if excel is None:
+        import winreg
+        key = r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\excel.exe"
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, key) as handle:
+            excel = Path(winreg.QueryValueEx(handle, None)[0])
+    require(excel.is_absolute() and excel.is_file() and excel.resolve().name.casefold() == "excel.exe",
+            "Supply --excel with the absolute path to the installed EXCEL.EXE.")
+    return excel.resolve(strict=True)
+
+
+def isolated_navigation(evidence, excel):
+    directory = evidence / "navigation"
+    native = SCRIPTS / "native"
+    print("Running isolated Excel navigation", flush=True)
+    with (evidence / "navigation.log").open("x", encoding="utf-8") as log:
+        subprocess.run([sys.executable, "-B", native / "isolated_excel_ui.py", "--excel", excel,
+                        "--scenario", "navigation", "--directory", directory],
+                       cwd=ROOT, check=True, stdout=log, stderr=subprocess.STDOUT)
+        result = read(directory / "result.json")
+        identity = read(directory / "identity.json")
+        ready = result.get("workerReadiness", {})
+        worker = result["worker"]
+        require(result["scenario"] == "navigation" and result["passed"] is True
+                and ready.get("privateDesktopVerified") is True and ready.get("excelIdentityVerified") is True
+                and result["inputDesktopUnchanged"] is True and identity == result["excel"]
+                and type(identity["processId"]) is int and identity["processId"] > 0
+                and isinstance(identity["startedAtUtcFileTime"], str)
+                and re.fullmatch(r"[1-9][0-9]*", identity["startedAtUtcFileTime"])
+                and worker["nativeObservationPassed"] is True
+                and all(part["primaryFailure"] is None and part["cleanupFailures"] == [] for part in (result, worker))
+                and all(type(result[key]) is int and result[key] == 0 for key in ("workerExitCode", "excelExitCode")),
+                "Incomplete isolated navigation, process identity or exit evidence.")
+        subprocess.run([sys.executable, "-B", native / "verify_navigation_frame.py", "--directory", directory],
+                       cwd=ROOT, check=True, stdout=log, stderr=subprocess.STDOUT)
+
+
+def verify(packages, build, baseline, previous_tag, evidence, excel=None):
+    isolated_navigation(evidence, navigation_excel(excel))
+
     def run(script, name, *args):
         path = evidence / (name + ".json")
         print(f"Running {name}", flush=True)
@@ -194,6 +244,7 @@ def verify(packages, build, baseline, previous_tag, evidence):
             and protocol["controllerContinuity"] == "verified" and len(protocol["cases"]) == 3
             and all(case["passed"] and case["cleanup"]["exit_confirmed"] and not case["cleanup"]["forced_termination"]
                     for case in protocol["cases"]), "Incomplete protocol or controller evidence.")
+    require_calculation(run("fork_calculation_smoke.py", "calculation", "--exe", mcp), digest(mcp))
     smoke = run("fork_packaged_excel_smoke.py", "native", "--mcp-exe", mcp, "--cli-exe", packages["cli"])
     require(smoke["success"] and smoke["binary_hashes_unchanged"] and smoke["disposable_fixtures_removed"]
             and sorted(case["entry_point"] for case in smoke["cases"]) == ["cli", "mcp"], "Incomplete native smoke.")
@@ -205,7 +256,7 @@ def verify(packages, build, baseline, previous_tag, evidence):
             "passed", "roundtrip_passed", "guarded_vba_and_typed_invoke", "form_button_shortcut_passed",
             "chart_controls_passed", "audit_hash_unchanged")), f"Incomplete {role} acceptance.")
         if role == "mcp":
-            require(case.get("lost_reply_and_controller_isolation") is True
+            require(case.get("application_map_passed") is True and case.get("lost_reply_and_controller_isolation") is True
                     and case["tool_count"] == protocol["cases"][0]["toolCount"], "MCP continuity not proven.")
         (pkg,) = [p for p in build["packages"] if p["executable"] == packages[role].name]
         (binary,) = smoke["provenance"]["binaries"][role]
@@ -220,7 +271,8 @@ def verify(packages, build, baseline, previous_tag, evidence):
                                       cases=[dict(case=c["case"], passed=True, exitConfirmed=True)
                                              for c in protocol["cases"]]),
                 packagedDesktopExcel=dict(success=True, fixturesRemoved=True, cases=checked),
-                releaseGate=dict(passed=True, controllerIsolation=True, duplicateRejected=True,
+                releaseGate=dict(passed=True, controllerIsolation=True, duplicateRejected=True, isolatedNavigation=True,
+                                 calculationRoundtrip=True, applicationMap=True,
                                  previousTag=previous_tag, previousMcpSHA256=digest(baseline),
                                  samplesPerVersion=3, previousMedianSeconds=old, candidateMedianSeconds=new))
 
@@ -232,6 +284,7 @@ def main():
     mode.add_argument("--prepare-review", type=Path, help="Create a private changelog checklist and exit")
     mode.add_argument("--review", type=Path, help="Completed changelog checklist")
     parser.add_argument("--evidence", type=Path)
+    parser.add_argument("--excel", type=Path, help="Installed EXCEL.EXE for private desktop checks (default: HKLM App Paths)")
     args = parser.parse_args()
     if bool(args.review) != bool(args.evidence):
         parser.error("--review and --evidence must be used together")
@@ -257,7 +310,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="excelmcp-acceptance-") as work:
         packages = candidate(folder, build, hashes, Path(work))
         previous_tag, baseline = previous(Path(work), release)
-        results = verify(packages, build, baseline, previous_tag, evidence)
+        results = verify(packages, build, baseline, previous_tag, evidence, args.excel)
     check_source(build)
     latest, latest_base = previous_release(version)
     require((latest["id"], latest["tag_name"], latest_base) == (release["id"], previous_tag, base),

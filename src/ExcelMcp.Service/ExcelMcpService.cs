@@ -493,7 +493,9 @@ public sealed class ExcelMcpService : IDisposable
         ["beforePath"] = "absolute path to the original saved XLSX/XLSM",
         ["afterPath"] = "absolute path to the resulting saved XLSX/XLSM",
         ["allowedParts"] = "array of exact package part names allowed to change",
-        ["includeStructure"] = "include bounded saved-package structural diagnostics",
+        ["includeStructure"] = "include bounded structural diagnostics and ActiveX/media payload counts",
+        ["changeOffset"] = "zero-based offset in the ordered part changes (default 0)",
+        ["changeLimit"] = "part changes per page, 1 to 1024 (default 1024). Allowlist and totals cover all pages",
         ["includeCellChanges"] = "count saved cell and row visibility changes without values or formula text, with coverage and reasonCode for incomplete scans",
         ["includeVbaProject"] = "compare saved VBA project data and classify source differences without exposing contents",
         ["filePath"] = "absolute path to the workbook",
@@ -503,6 +505,7 @@ public sealed class ExcelMcpService : IDisposable
         ["show"] = "true to show the Excel window",
         ["readOnly"] = "true for a persistent audit session that rejects workbook mutations and saving",
         ["timeoutSeconds"] = "whole seconds from 10 through 3600 (default 120)",
+        ["waitReadySeconds"] = "whole seconds from 0 through 5 to wait for unknown idle readiness (default 0)",
         ["save"] = "true to save the workbook before closing",
         ["workbookId"] = "an open-workbook identifier returned by session discover",
         ["approved"] = "true only after explicit approval of this action on the selected workbook",
@@ -521,13 +524,14 @@ public sealed class ExcelMcpService : IDisposable
             "create" => ["filePath", "show", "timeoutSeconds"],
             "open" => ["filePath", "show", "timeoutSeconds", "readOnly"],
             "close" => ["save"],
+            "list" => ["waitReadySeconds"],
             "test" => ["filePath", "timeoutSeconds"],
             "attach" => ["workbookId"],
             "enable-editing" or "enable-connections" => ["approved", "allowRememberedTrust"],
             "enable-macros" => ["approved", "allowReopen"],
             "operation-result" => ["operationId", "originalControllerId"],
             "process-diagnostics" => ["includeCrashEvent", "includeWindows"],
-            "compare-packages" => ["beforePath", "afterPath", "allowedParts", "includeStructure", "includeVbaProject", "includeCellChanges"],
+            "compare-packages" => ["beforePath", "afterPath", "allowedParts", "includeStructure", "includeVbaProject", "includeCellChanges", "changeOffset", "changeLimit"],
             "audit-print" => ["filePath", "sheetName", "rangeAddress", "summaryOnly"],
             _ => []
         };
@@ -542,6 +546,8 @@ public sealed class ExcelMcpService : IDisposable
             throw new ArgumentException(
                 $"Unknown parameter(s) for session.{action}: {string.Join(", ", unknownParameters)}. Valid parameters: {validParameters}.");
         }
+        if (action == "list")
+            SessionListWait.ParseSeconds(argsJson);
         if (action is "enable-editing" or "enable-connections" or "enable-macros" or "process-diagnostics")
         {
             using var args = JsonDocument.Parse(argsJson ?? "{}");

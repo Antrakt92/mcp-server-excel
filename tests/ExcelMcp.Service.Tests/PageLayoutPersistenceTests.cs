@@ -11,7 +11,7 @@ namespace Sbroenne.ExcelMcp.Service.Tests;
 [Trait("Layer", "Service")]
 [Trait("Feature", "PageLayout")]
 [Trait("RequiresExcel", "true")]
-public sealed class PageLayoutPersistenceTests
+public sealed partial class PageLayoutPersistenceTests
 {
     [Fact]
     public async Task SaveReopen_PreservesReportLayoutAndExportsExactlyTwoPdfPages()

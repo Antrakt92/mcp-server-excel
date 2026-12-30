@@ -24,6 +24,10 @@ public sealed class WorkbookOverviewResult : ResultBase
     /// <summary>Workbook counts and bounded worksheet totals, when requested.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public WorkbookOverviewInventory? Inventory { get; set; }
+
+    /// <summary>Optional live workbook application metadata.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public WorkbookApplicationMap? ApplicationMap { get; set; }
 }
 
 /// <summary>Workbook counts are unfiltered. Object counts cover only the inspected worksheets.</summary>

@@ -3,6 +3,10 @@ namespace Sbroenne.ExcelMcp.Core.Models;
 /// <summary>Bounded saved worksheet diagnostics. No calculation, cell content or formula text.</summary>
 public sealed class WorkbookPrintAuditResult : ResultBase
 {
+    /// <summary>Only saved cache metadata is inspected. No recalculation or freshness check.</summary>
+    public string CacheEvidence { get; } = "savedOnly";
+    /// <summary>Saved results cannot establish whether user-defined functions ran or are available.</summary>
+    public string UdfVerification { get; } = "notPerformed";
     /// <summary>Whether every requested worksheet, area and formula was resolved and reported.</summary>
     public required bool Complete { get; init; }
     /// <summary>True when cell coverage and visibility were fully determined on every selected sheet.</summary>
@@ -52,6 +56,13 @@ public sealed class WorkbookPrintSheetAudit
     public int HiddenColumns { get; internal set; }
     /// <summary>Number of cells carrying a formula element in scope.</summary>
     public int FormulaCount { get; internal set; }
+    /// <summary>Cells with a saved #REF! token outside literals, independent of the cached result.</summary>
+    public int BrokenReferenceCells { get; internal set; }
+    /// <summary>Distinct shared indexes with a member or declared range intersecting the selection.</summary>
+    public int SharedFormulaGroups { get; internal set; }
+    /// <summary>Structurally resolved groups with fewer shared members than cells in their full rectangle.
+    /// Standalone formulas can override individual cells, so sparsity alone is informational.</summary>
+    public int SparseSharedFormulaGroups { get; internal set; }
     /// <summary>Formula cells in scope without a saved result.</summary>
     public int MissingCaches { get; internal set; }
     /// <summary>Visible cells with a saved error in scope.</summary>
@@ -76,6 +87,9 @@ public sealed record WorkbookPrintCell(
     bool HiddenRow,
     bool HiddenColumn)
 {
+    /// <summary>True when the saved formula contains a broken reference token.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool HasBrokenReferenceToken { get; init; }
     /// <summary>False when neither a hidden nor a visible cell can be confirmed from saved markup.</summary>
     public bool VisibilityKnown { get; init; } = true;
 }

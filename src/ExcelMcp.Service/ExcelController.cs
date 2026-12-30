@@ -227,7 +227,8 @@ internal sealed partial class ExcelController : IDisposable
         string afterPath = FilePathValidation.NormalizeAbsoluteWindowsPath(options.AfterPath ?? "");
         var comparison = WorkbookPackageComparison.Compare(
             beforePath, afterPath, options.AllowedParts, request.CallerCancellation,
-            options.IncludeStructure, options.IncludeVbaProject, options.IncludeCellChanges);
+            options.IncludeStructure, options.IncludeVbaProject, options.IncludeCellChanges,
+            options.ChangeOffset, options.ChangeLimit);
         return JsonSerializer.Serialize(comparison, ServiceProtocol.JsonOptions);
     }
 
@@ -247,6 +248,8 @@ internal sealed partial class ExcelController : IDisposable
         public bool IncludeStructure { get; init; }
         public bool IncludeVbaProject { get; init; }
         public bool IncludeCellChanges { get; init; }
+        public int ChangeOffset { get; init; }
+        public int ChangeLimit { get; init; } = 1024;
     }
 
     internal static bool SelectsWorkbookWithoutSession(string command) =>
@@ -292,7 +295,7 @@ internal sealed partial class ExcelController : IDisposable
                     }, ServiceProtocol.JsonOptions)
                 };
             if (request.Command == "session.list")
-                return SessionList();
+                return await SessionListWait.ReadAsync(SessionList, SessionListWait.ParseSeconds(request.Args), request.CallerCancellation);
             if (request.Command == ProcessDiagnosticsCommand)
                 return await ReadProcessDiagnosticsAsync(request);
             if (request.Command == OperationReceipts.LookupCommand)

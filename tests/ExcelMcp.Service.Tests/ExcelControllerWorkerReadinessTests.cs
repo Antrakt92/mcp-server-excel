@@ -11,6 +11,46 @@ namespace Sbroenne.ExcelMcp.Service.Tests;
 
 public sealed partial class ExcelControllerTests
 {
+    [Theory]
+    [InlineData("-1")]
+    [InlineData("6")]
+    [InlineData("0.5")]
+    [InlineData("null")]
+    public async Task Controller_ListRejectsInvalidWait(string value)
+    {
+        using var controller = new ExcelController(launcher: Launcher);
+        var response = await controller.ProcessAsync(new ServiceRequest
+        {
+            Command = "session.list",
+            Args = $$"""{"waitReadySeconds":{{value}}}"""
+        });
+        Assert.False(response.Success);
+        Assert.Equal("InvalidInput", response.ErrorCategory);
+        Assert.Contains("0 through 5", response.ErrorMessage);
+    }
+
+    [Fact]
+    public async Task ListWait_OnlyPollsUnknownIdleSnapshotsAndPreservesTheLatestResult()
+    {
+        var unknown = new ServiceResponse { Success = true, Result = """{"sessions":[{"canClose":false,"operationPending":false,"excelState":"unknown"}]}""" };
+        var ready = new ServiceResponse { Success = true, Result = """{"sessions":[{"canClose":true,"operationPending":false,"excelState":"ready"}]}""" };
+        var pending = new ServiceResponse { Success = true, Result = """{"sessions":[{"canClose":false,"operationPending":true,"excelState":"unknown"}]}""" };
+        var error = new ServiceResponse { Success = false, ErrorCategory = "ServiceUnavailable" };
+        var stale = new ServiceResponse { Success = true, Result = """{"sessions":[{"canClose":false,"operationPending":false,"excelState":"unknown","statusSnapshot":"lastKnown"}]}""" };
+        var snapshots = new Queue<ServiceResponse>([unknown, unknown, ready, pending, stale, unknown, error]);
+        Assert.Same(unknown, await SessionListWait.ReadAsync(snapshots.Dequeue, 0, CancellationToken.None));
+        Assert.Same(ready, await SessionListWait.ReadAsync(snapshots.Dequeue, 5, CancellationToken.None));
+        Assert.Same(pending, await SessionListWait.ReadAsync(snapshots.Dequeue, 5, CancellationToken.None));
+        Assert.Same(stale, await SessionListWait.ReadAsync(snapshots.Dequeue, 5, CancellationToken.None));
+        Assert.Same(error, await SessionListWait.ReadAsync(snapshots.Dequeue, 5, CancellationToken.None));
+        Assert.Empty(snapshots);
+        Assert.Same(unknown, await SessionListWait.ReadAsync(() => unknown, 1, CancellationToken.None));
+        using var cancellation = new CancellationTokenSource();
+        var waiting = SessionListWait.ReadAsync(() => unknown, 5, cancellation.Token);
+        cancellation.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => waiting);
+    }
+
     [Theory(Timeout = 15000)]
     [InlineData(false, false, true, null)]
     [InlineData(false, false, false, null)]

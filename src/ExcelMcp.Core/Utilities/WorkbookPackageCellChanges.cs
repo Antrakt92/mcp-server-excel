@@ -73,10 +73,13 @@ public static partial class WorkbookPackageComparison
                 }
                 else
                 {
-                    CompareSheet(name, left.Read(a), right.Read(b), result, token);
+                    CompareSheet(name, left.Read(a, name, result.BrokenReferenceSamplesBefore),
+                        right.Read(b, name, result.BrokenReferenceSamplesAfter), result, token);
                     result.ComparedSheets++;
                 }
             }
+            result.BrokenReferenceFormulasBefore = left.BrokenReferenceFormulas;
+            result.BrokenReferenceFormulasAfter = right.BrokenReferenceFormulas;
             return result;
         }
         // Coverage survives, but change counts and samples are valid only after the full scan.
@@ -84,7 +87,7 @@ public static partial class WorkbookPackageComparison
         catch (XmlException error) { return context.Failure(error, token, result); }
     }
 
-    private sealed record SavedCell(string? Formula, string? Value, string Style);
+    private sealed record SavedCell(string? Formula, string? Value, string Style, SharedCellFormula? Group);
     private sealed class CellSheet(string defaultStyle)
     {
         internal readonly Dictionary<int, bool?> Rows = [];
@@ -127,7 +130,7 @@ public static partial class WorkbookPackageComparison
             token.ThrowIfCancellationRequested();
             var a = left.Cells.GetValueOrDefault(address);
             var b = right.Cells.GetValueOrDefault(address);
-            if (a?.Formula != b?.Formula)
+            if (!SameFormula(a, b, address))
             {
                 result.Formulas++;
                 result.Sample("formula", name, address);
@@ -150,7 +153,7 @@ public static partial class WorkbookPackageComparison
         }
     }
 
-    private sealed class CellBook
+    private sealed partial class CellBook
     {
         private readonly FileStream _file;
         private readonly PackageInventory _inventory;
@@ -161,8 +164,13 @@ public static partial class WorkbookPackageComparison
         private readonly string? _relationshipsPart;
         private readonly WorkbookPackageRelationship[] _relationships;
         private string[] _styles = [""];
-        private int _remainingRecords = 500_000;
+        // Only one worksheet per side is retained alongside the shared string table.
+        private const int MaxResidentRecords = 500_000;
+        private const int MaxBookRecords = 1_000_000;
+        private int _remainingRecords = MaxBookRecords;
+        private int _remainingResidentRecords = MaxResidentRecords;
         private long _remainingBytes = 64 * 1024 * 1024;
+        internal int BrokenReferenceFormulas { get; private set; }
         internal Dictionary<string, string> Sheets { get; }
 
         internal CellBook(FileStream file, PackageInventory inventory, CancellationToken token, CellReadContext context)
@@ -252,10 +260,15 @@ public static partial class WorkbookPackageComparison
             }
         }
 
+        private void CountRecord()
+        {
+            if (--_remainingRecords < 0 || --_remainingResidentRecords < 0)
+                throw _context.Invalid("recordLimit");
+        }
+
         private XElement Record(XmlReader reader)
         {
-            if (--_remainingRecords < 0)
-                throw _context.Invalid("recordLimit");
+            CountRecord();
             using var subtree = reader.ReadSubtree();
             var record = XElement.Load(subtree, LoadOptions.PreserveWhitespace);
             if (record.Descendants().Any(e => e.Name.LocalName == "AlternateContent" ||
@@ -264,11 +277,14 @@ public static partial class WorkbookPackageComparison
             return record;
         }
 
-        internal CellSheet Read(string part)
+        internal CellSheet Read(string part, string sheetName, List<WorkbookBrokenReferenceLocation> brokenReferences)
         {
             _context.Side = _side;
             _context.Enter("unsupportedWorksheet", part);
             var sheet = new CellSheet(_styles[0]);
+            _remainingResidentRecords = MaxResidentRecords - _strings.Count;
+            var arrays = new List<ArrayCellFormula>();
+            var groups = new Dictionary<uint, SharedCellFormula>();
             bool found = false, inData = false, foundFormat = false;
             int row = 0;
             Scan(part, "worksheet", (reader, ns) =>
@@ -298,8 +314,7 @@ public static partial class WorkbookPackageComparison
                     {
                         if (opening)
                         {
-                            if (--_remainingRecords < 0)
-                                throw _context.Invalid("recordLimit");
+                            CountRecord();
                             _context.Enter("invalidRow", part);
                             row = Index(reader, "r", 1048576);
                             bool? hidden = reader.GetAttribute("hidden") is null ? null : Flag(reader, "hidden");
@@ -312,10 +327,20 @@ public static partial class WorkbookPackageComparison
                     {
                         string address = reader.GetAttribute("r") ?? "";
                         if (address.Length is 0 or > 10 || address.Any(c => !char.IsAsciiLetterUpper(c) && !char.IsAsciiDigit(c)) ||
-                            !RangeHelpers.TryParseCellReference(address, out _, out int cellRow) || cellRow != row ||
+                            !RangeHelpers.TryParseCellReference(address, out int column, out int cellRow) || cellRow != row ||
                             address.AsSpan().TrimStart("ABCDEFGHIJKLMNOPQRSTUVWXYZ").StartsWith("0", StringComparison.Ordinal))
                             throw _context.Invalid("invalidCellAddress");
-                        if (!sheet.Cells.TryAdd(address, Parse(Record(reader), ns)))
+                        var cell = Record(reader);
+                        // Inspect physical formula text once, before expanding arrays or resolving shared members.
+                        if (cell.Element(ns + "f") is { } formula &&
+                            ((string?)formula.Attribute("t") != "shared" || formula.Attribute("ref") is not null) &&
+                            ContainsBrokenReference(formula.Value))
+                        {
+                            BrokenReferenceFormulas++;
+                            if (brokenReferences.Count < 128)
+                                brokenReferences.Add(new(sheetName, address));
+                        }
+                        if (!sheet.Cells.TryAdd(address, Parse(cell, ns, groups, column, row, arrays)))
                             throw _context.Invalid("duplicateCell");
                     }
                     else
@@ -324,6 +349,13 @@ public static partial class WorkbookPackageComparison
             });
             if (!found)
                 throw new InvalidDataException();
+            foreach (var group in groups.Values)
+            {
+                _token.ThrowIfCancellationRequested();
+                if (!group.Valid)
+                    throw _context.Invalid("sharedFormula");
+            }
+            ApplyArrays(sheet, arrays);
             return sheet;
         }
 
@@ -341,18 +373,29 @@ public static partial class WorkbookPackageComparison
             int.TryParse(raw, NumberStyles.None, CultureInfo.InvariantCulture, out int index) && index < values.Count
                 ? values[index] : throw _context.Invalid(reason);
 
-        private SavedCell Parse(XElement cell, XNamespace ns)
+        private SavedCell Parse(XElement cell, XNamespace ns, Dictionary<uint, SharedCellFormula> groups, int column, int row,
+            List<ArrayCellFormula> arrays)
         {
             var f = cell.Element(ns + "f");
-            if ((string?)f?.Attribute("t") is { } kind and not "normal")
+            SharedCellFormula? group = null;
+            if ((string?)f?.Attribute("t") == "shared")
+            {
+                if (!uint.TryParse((string?)f.Attribute("si"), NumberStyles.None, CultureInfo.InvariantCulture, out uint id))
+                    throw _context.Invalid("sharedFormula");
+                if (!groups.TryGetValue(id, out group))
+                    groups.Add(id, group = new SharedCellFormula());
+                if (!group.Add(column, row, (string?)f.Attribute("ref"), f.Value))
+                    throw _context.Invalid("sharedFormula");
+            }
+            else if ((string?)f?.Attribute("t") == "array")
+                arrays.Add(ReadArray(f, column, row));
+            else if ((string?)f?.Attribute("t") is { } kind and not "normal")
                 throw _context.Invalid(kind switch
                 {
-                    "shared" => "sharedFormula",
-                    "array" => "arrayFormula",
                     "dataTable" => "dataTableFormula",
                     _ => "unsupportedFormula"
                 });
-            if (f?.Value.Length == 0 || cell.Elements(ns + "f").Skip(1).Any() ||
+            if ((group is null && f?.Value.Length == 0) || cell.Elements(ns + "f").Skip(1).Any() ||
                 cell.Elements(ns + "v").Skip(1).Any() || cell.Elements(ns + "is").Skip(1).Any())
                 throw _context.Invalid("invalidCell");
             string? raw = cell.Element(ns + "v")?.Value;
@@ -367,7 +410,7 @@ public static partial class WorkbookPackageComparison
                 "str" or "n" or "b" or "d" or "e" => raw is null ? null : type + ":" + raw,
                 _ => throw _context.Invalid("unsupportedCellType")
             };
-            return new SavedCell(f?.Value, value, Lookup(_styles, (string?)cell.Attribute("s") ?? "0", "invalidStyleIndex"));
+            return new SavedCell(f?.Value, value, Lookup(_styles, (string?)cell.Attribute("s") ?? "0", "invalidStyleIndex"), group);
         }
     }
 }

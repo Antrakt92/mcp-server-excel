@@ -179,8 +179,22 @@ mismatch. The report contains part names and hashes. For a scope such as
 VBA project bytes, allow only the exact VBA part name and check that it
 appears as changed. File comparison alone cannot establish VBA compatibility,
 Excel calculation results, or rendering. The comparator caps each ZIP at
-256 MiB and 8,192 parts, and reports up to 1,024 changed parts. It rejects
-split, encrypted, or ZIP64 archives and returns an error if a limit is exceeded.
+256 MiB and 8,192 parts. Split, encrypted and ZIP64 archives are rejected.
+
+For large reports, request 1 to 1,024 entries per page with MCP
+`change_limit` (CLI `--change-limit`, batch `changeLimit`). The default is
+1,024. Start at offset zero. While `nextChangeOffset` is present, pass it as
+`change_offset` (CLI `--change-offset`, batch `changeOffset`). Each request
+reopens both files. Use the same unchanged inputs and options throughout.
+Before combining pages, require the same nonempty `comparisonFingerprint`
+on every page. Discard the pages and restart on a mismatch. This fingerprint
+covers the ordered uncompressed part names and content hashes on both sides
+and the exact allowlist. It ignores ZIP compression and optional report settings.
+The caller performs this check. The server does not retain a snapshot.
+The exact part names are ordered ordinally. `changesTruncated` means the
+current page alone omits differences, including earlier pages. Always check
+`totalChanges`, `unexpectedChanges` and `matchesAllowlist` across the whole
+comparison. Even an empty page can accompany a failed allowlist check.
 
 To locate changes after an Excel save, set MCP `include_cell_changes` to
 `true`, pass CLI `--include-cell-changes`, or use batch `includeCellChanges`.
@@ -195,6 +209,29 @@ Styles compare direct cell formats, excluding conditional formatting, theme
 rendering and rich text runs. Cache differences count only where both cells
 contain formulas.
 
+Shared formulas are compared at their member addresses. Group numbers can
+change without changing a formula. Ordinary relative A1 references are compared
+as offsets, preserving absolute references and quoted text. Sparse groups can
+contain overrides. For ambiguous syntax the comparison requires the same
+source and origin, so moving a master can report a conservative difference.
+
+On a complete comparison, `brokenReferenceFormulasBefore` and
+`brokenReferenceFormulasAfter` count stored cell formulas containing a
+`#REF!` token on matched worksheets, including hidden sheets and cells
+outside the print area. A shared or array master counts once. Quoted text
+and cached errors do not count. These totals describe each file independently.
+The independent `brokenReferenceSamplesBefore` and `brokenReferenceSamplesAfter`
+lists return up to 128 worksheet names and addresses per input, without formulas.
+Check `brokenReferenceSamplesBeforeTruncated` and `brokenReferenceSamplesAfterTruncated`.
+Equal counts can refer to different addresses. Inspect the formula differences
+and use Excel to confirm the effect on calculations.
+
+For array formulas, the top-left formula and its rectangle apply to every
+member address. A changed formula or extent can therefore count multiple
+addresses. A changed result within the same array counts as a cache change.
+Missing member cells have no saved cache. This comparison does not recalculate
+the array. Overlapping arrays or a second formula inside an array stop the scan.
+
 **Check `cellChanges.complete` first.** On an incomplete scan, `unsupported` is
 true. The report discards partial change counts and samples. Zeroes in that
 case cannot establish that the sheets match. `matchedSheets` counts common
@@ -205,16 +242,17 @@ and the totals are still valid.
 
 For example, `reasonCode: sharedFormula`, `side: after`,
 `part: xl/worksheets/sheet2.xml`, `comparedSheets: 1` and `matchedSheets: 3`
-mean that the scanner encountered a shared formula in the second input after
+mean that the scanner could not resolve a shared formula group in the second input after
 one successful pair. The formula itself may be unchanged. The diagnostic uses
 a ZIP part name when available and excludes XML text and parser messages.
 
 | Example reason codes | What to check |
 | --- | --- |
-| `sharedFormula`, `arrayFormula`, `dataTableFormula`, `unsupportedFormula` | Formula representations outside the supported normal form |
+| `sharedFormula`, `arrayFormula`, `dataTableFormula`, `unsupportedFormula` | Invalid shared or array groups, or unsupported formula representations |
 | `invalidCellAddress`, `invalidRow`, `duplicateCell`, `invalidStyleIndex`, `invalidSharedStringIndex` | Saved record addresses, flags and lookup tables |
 | `xmlReadFailure`, `alternateContent`, `unsupportedLayout`, `unsupportedRelationship`, `unsupportedWorksheet` | XML reader limits, invalid XML, relationships or unsupported markup in the indicated part |
-| `metadataLimit`, `xmlByteLimit`, `recordLimit` | Metadata limits, 64 MiB of expanded worksheet and shared string XML, or 500,000 combined rows, cells and shared strings per input |
+| `metadataLimit`, `xmlByteLimit`, `recordLimit` | Metadata limits, 64 MiB of expanded worksheet and shared string XML, or 1,000,000 combined rows, cells and shared strings per input. Each sheet together with the shared string table is limited to 500,000 records. Missing array members count as cells. |
+| `arrayFormulaLimit` | More than 500,000 array member addresses on one sheet or 1,000,000 in one input |
 
 `rowVisibilityChanges` counts changes to saved row `hidden` flags. A
 `rowVisibility` sample gives the row number. On ordinary sheets, an omitted
@@ -228,7 +266,14 @@ establish who edited a workbook or how. `matchesAllowlist` still checks every
 changed part, even if the cell scan stops early or reports no differences.
 
 Set MCP `include_structure` to `true`, or add CLI `--include-structure`, for
-structural diagnostics. Batch arguments use `includeStructure`. The optional
+structural diagnostics. Batch arguments use `includeStructure`.
+The accompanying `assetPayloads` counts ActiveX binaries and media separately.
+Matching uses uncompressed bytes with duplicate counts, regardless of filename.
+For example, renumbering two identical images keeps both matches. A replacement
+counts as one removed payload and one added payload. These counts include
+unreferenced files and cannot establish correct placement or control behavior.
+
+The optional
 `structure` contains before/after manifests with saved tab positions, sheet
 names, `sheetId`, relationship IDs, part names, sheet types and `CodeName`.
 Defined names include their zero-based `localSheetId` and resolved sheet scope.
@@ -348,6 +393,39 @@ counts and omitted-item counts. `sheet_name` narrows worksheet and table
 metadata; the named-range section remains workbook-wide. Hidden worksheets are
 reported, not skipped. The operation reads through Excel and does not change the
 workbook or its view.
+
+### Map an Excel application
+
+Start with `workbook_read` and a live session. Use `workbook inspect --include-application true`
+in the CLI or `includeApplication` in a batch.
+
+```json
+{"action":"inspect","workbook_session_id":"<session>","include_application":true,"include_defined_names":false,"include_tables":false,"max_items":100}
+```
+
+This includes inventory counts, workbook structure protection, worksheet code names
+and protection, top-level shapes and simple OnAction targets. A macro name alone
+does not identify the owning workbook or prove that a click works. Group members,
+form designer controls and macro arguments are not enumerated. ActiveX controls
+report an unknown binding and `activeXEventsNotInspected` because their events
+use sheet code. Form Control drop-downs report `dropDownActionsNotInspected`
+and an unknown binding, including user-created lists. The VBA section
+lists accessible components (including forms) and single-line procedure declarations.
+An event-like name is not proof of registration. Check `applicationMap.vbaStatus`
+and `applicationMap.limitations` before using empty lists. Locked or inaccessible
+projects are never unlocked. No VBA source is returned by the map.
+
+Each collection is bounded by `max_items` (default 50, maximum 100). Shape and
+procedure limits apply across the selected scope. The VBA scan reads at most
+20,000 lines. Select one sheet to narrow shape results. VBA is workbook-wide.
+Use `vba_read.list` for full accessible module details. Disable defined names
+to avoid their expressions and leave preview off to avoid returning cell content.
+
+With `include_preview`, `sheet_name` and a range, `previewReferences` reports
+explicit cross-sheet A1 anchors found in preview formulas. It does not expand ranges,
+resolve names, follow indirect references or generate a complete dependency graph.
+The source address belongs to the preview sheet. Use `range_read.trace-precedents`
+for Excel's same-sheet trace.
 
 Cell previews are optional. Set `include_preview=true` and provide `sheet_name`;
 optionally set `range_address` to limit the source range. Without it, the
@@ -670,15 +748,46 @@ stored result. A stored result can be stale. This command never recalculates
 or returns formula text or cell values. `directSheetReference` describes
 sheet-qualified A1 references, including those from shared formula definitions.
 It does not trace indirect dependencies. A null result means unknown.
+A `brokenReferenceToken` reason means the scanner found a literal `#REF!`
+in a formula outside quoted text or structured selectors. Check the sheet's
+`brokenReferenceCells` count and the `hasBrokenReferenceToken` flag in cell
+details. A formula can contain a broken reference in an unused branch even
+when its saved result shows no error. Shared members inherit their master's
+token flag when their group is valid.
+
 Detail stops at 1,024 cells across the report. When `truncated` is true the
 counts still cover the scope.
+
+### Check a saved report before exporting
+
+`cacheEvidence: "savedOnly"` means the audit inspected the results stored in
+the file. Even a complete scan with zero errors cannot establish freshness.
+`udfVerification: "notPerformed"` means the audit never runs user-defined
+functions. If required functions are unavailable, leave recalculation unverified.
+
+For each worksheet, `sharedFormulaGroups` counts shared formula groups touching
+the selected scope. Inspect the reason codes for missing or duplicate masters,
+invalid ranges and members outside their declared rectangle. A positive
+`sparseSharedFormulaGroups` count alone can reflect legitimate overrides.
+Inspect those cells before changing the group in Excel.
+
+For example, after a tank reading changes, recalculate the affected ranges
+in dependency order from volumes through allocations to totals and recipient
+sheets. Check the results against an independent calculation. Restore the
+original calculation settings, save the requested changes and, if a baseline is
+available, compare the saved packages before reopening for PDF export.
 
 ### Verify PDF pagination in Excel
 
 Open a dedicated hidden session with `file` action `open` and `read_only: true`.
 Keep macros disabled. Use `workbook` action `export-print-areas` with
 `workbook_session_id`, `sheet_name`, `target_path` and optional `area_indices`.
-Close with `save: false` even if export fails.
+For one PDF in a specific sheet order, replace `sheet_name` and `area_indices`
+with `sheet_names`, a string containing a JSON array such as
+`["Summary", "Receiver B", "Receiver A"]`. Supply 1 to 32 unique
+visible sheets with configured print areas. Excel renders each sheet separately,
+so printed page numbers can restart. Check the ordered `sheets` results and the
+total `pageCount`. Close with `save: false` even if export fails.
 
 ```powershell
 excelcli session open C:\Reports\Book.xlsm --read-only
@@ -687,7 +796,7 @@ excelcli workbook export-print-areas --session <id> --sheet-name Summary --area-
 excelcli session close --session <id>
 ```
 
-Use a new PDF path in an existing directory. Select unique, one-based areas
+Use a new PDF path in an existing directory. In single-sheet mode select unique, one-based areas
 on one visible worksheet. Omit the indices to print all configured areas on
 that sheet. Excel prints in area order and can repeat print titles. Compare
 `pageCount` from the generated PDF with the expected number of pages, which

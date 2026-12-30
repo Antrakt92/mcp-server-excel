@@ -5,6 +5,10 @@ namespace Sbroenne.ExcelMcp.Core.Models;
 /// <summary>Complete comparison of two saved workbook packages.</summary>
 public sealed class WorkbookPackageComparisonResult : ResultBase
 {
+    /// <summary>Lowercase SHA-256 of both part inventories and the exact allowlist. Only combine pages with the same nonempty fingerprint.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ComparisonFingerprint { get; init; }
+
     /// <summary>Number of package entries in the first workbook.</summary>
     public required int BeforePartCount { get; init; }
 
@@ -14,7 +18,27 @@ public sealed class WorkbookPackageComparisonResult : ResultBase
     /// <summary>Whether every added, removed, or changed entry was explicitly allowed.</summary>
     public required bool MatchesAllowlist { get; init; }
 
-    /// <summary>Added, removed, and changed entries, ordered by their exact names.</summary>
+    /// <summary>Number of differing parts across every page.</summary>
+    public int TotalChanges { get; init; }
+
+    /// <summary>Differences outside the allowlist across every page.</summary>
+    public int UnexpectedChanges { get; init; }
+
+    /// <summary>Zero-based starting offset requested for this page.</summary>
+    public int ChangeOffset { get; init; }
+
+    /// <summary>Offset for the next page, absent when there are no more entries.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? NextChangeOffset => ChangeOffset < TotalChanges - Changes.Count ? ChangeOffset + Changes.Count : null;
+
+    /// <summary>True when this page alone does not contain every difference.</summary>
+    public bool ChangesTruncated => Changes.Count < TotalChanges;
+
+    /// <summary>Optional package-wide payload counts by conventional path, independent of names, relationships and the allowlist.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public WorkbookPackageAssetPayloads? AssetPayloads { get; init; }
+
+    /// <summary>Current page of added, removed, and changed entries, ordered by their exact names.</summary>
     public required IReadOnlyList<WorkbookPackagePartChange> Changes { get; init; }
 
     /// <summary>Optional saved-package structural diagnostics. These do not change allowlist decisions.</summary>

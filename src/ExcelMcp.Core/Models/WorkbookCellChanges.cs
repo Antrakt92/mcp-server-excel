@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace Sbroenne.ExcelMcp.Core.Models;
 
 /// <summary>Counts for saved cell records on worksheets matched by exact name.</summary>
@@ -19,6 +21,20 @@ public sealed class WorkbookCellChanges
     public int? MatchedSheets { get; internal set; }
     /// <summary>Fully compared worksheet pairs. Partial change counts are discarded on failure.</summary>
     public int ComparedSheets { get; internal set; }
+    /// <summary>Stored cell formulas with a #REF! token on matched worksheets in the original file.</summary>
+    [JsonInclude]
+    public int BrokenReferenceFormulasBefore { get; internal set; }
+    /// <summary>Stored cell formulas with a #REF! token on matched worksheets in the second file.</summary>
+    [JsonInclude]
+    public int BrokenReferenceFormulasAfter { get; internal set; }
+    /// <summary>Up to 128 original formula locations, including unchanged formulas on hidden worksheets.</summary>
+    public List<WorkbookBrokenReferenceLocation> BrokenReferenceSamplesBefore { get; init; } = [];
+    /// <summary>Up to 128 second-file formula locations, independent of the original sample.</summary>
+    public List<WorkbookBrokenReferenceLocation> BrokenReferenceSamplesAfter { get; init; } = [];
+    /// <summary>More original formulas were counted than sampled.</summary>
+    public bool BrokenReferenceSamplesBeforeTruncated => BrokenReferenceFormulasBefore > BrokenReferenceSamplesBefore.Count;
+    /// <summary>More second-file formulas were counted than sampled.</summary>
+    public bool BrokenReferenceSamplesAfterTruncated => BrokenReferenceFormulasAfter > BrokenReferenceSamplesAfter.Count;
     /// <summary>Changed non-formula values, including additions and removals.</summary>
     public int Constants { get; internal set; }
     /// <summary>Changed, added or removed formula definitions.</summary>
@@ -53,3 +69,6 @@ public sealed class WorkbookCellChanges
 
 /// <summary>A worksheet, optional row or cell address, and change category.</summary>
 public sealed record WorkbookCellChangeSample(string Kind, string SheetName, string? Address);
+
+/// <summary>Location of a stored formula containing a #REF! token. Its expression and cache are omitted.</summary>
+public sealed record WorkbookBrokenReferenceLocation(string SheetName, string Address);

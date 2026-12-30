@@ -166,6 +166,13 @@ asks the owning worker to run its usual safeguards. For `closeReadiness: "blocke
 wait for pending work or resolve the reported blocker before requesting close.
 Do not cancel a query or discard edits merely to make closing possible.
 
+After a save or export, an idle session can briefly report `excelState: "unknown"`
+and `canClose: false`. Use `excelcli session list --wait-ready-seconds 3` or MCP
+`file_read` action `list` with `wait_ready_seconds: 3` (batch `waitReadySeconds`).
+The controller checks published snapshots for up to the requested number of
+whole seconds (0–5, default 0). It never repeats a command. Check the returned
+session's `canClose` and `operationPending` even after waiting.
+
 MCP `file_read` action `list` and `excelcli session list` expose `excelState`,
 `operationPending`, and, when closing is blocked, `blockingReason`. `excelState: "dialogOpen"`
 means a visible, enabled window is owned by a disabled Excel main window,

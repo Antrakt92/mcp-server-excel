@@ -818,6 +818,15 @@ def mcp_case(host, path, identities):
     require(audit.get("auditOnly") is True, "Packaged MCP did not open an audit session.")
     info = host.call("workbook_read", {"action": "get-info", "workbook_session_id": identifier})
     require(info.get("readOnly") is True, "Native MCP workbook was not read-only.")
+    overview = host.call("workbook_read", dict(action="inspect", workbook_session_id=identifier,
+                         include_application=True, include_defined_names=False))
+    app = overview["applicationMap"]
+    require(app["vbaStatus"] == "accessible"
+            and any(c["name"] == "PackagedForm" and c["kind"] == "Form" for c in app["components"])
+            and any(p["name"] == "PackagedShortcut" for p in app["procedures"])
+            and any(s["name"] == "SheetButton" and s.get("macroName") == "PackagedShortcut" for s in app["shapes"]),
+            "Incomplete application map after reopening.")
+    host.report["application_map_passed"] = True
     common = {"workbook_session_id": identifier, "sheet_name": "Sheet1"}
     page_args = dict(common, action="get-values-page", range_address="A1:C3", page_rows=3, page_columns=3)
     verify_page(host.call("range_read", page_args))

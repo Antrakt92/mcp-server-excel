@@ -70,6 +70,32 @@ public sealed class WorkbookPackageComparisonTests : IDisposable
     }
 
     [Fact]
+    public void Compare_FingerprintBindsBothFullInventoriesAndExactAllowlistAcrossPages()
+    {
+        string Create(string changed, string common, bool reverse = false) => reverse
+            ? Workbook(".xlsx", ("common", common), ("z", changed), ("a", changed))
+            : Workbook(".xlsx", ("a", changed), ("z", changed), ("common", common));
+        string Fingerprint(string before, string after, string[] allowed, int offset = 0, int limit = 1)
+        {
+            var result = WorkbookPackageComparison.Compare(before, after, allowed, default,
+                changeOffset: offset, changeLimit: limit);
+            return JsonSerializer.SerializeToElement(result, ServiceProtocol.JsonOptions)
+                .GetProperty("comparisonFingerprint").GetString()!;
+        }
+
+        string left = Create("old", "same"), right = Create("new", "same");
+        string[] allowed = ["a", "z"];
+        string first = Fingerprint(left, right, allowed);
+        Assert.Matches("^[0-9a-f]{64}$", first);
+        Assert.Equal(first, Fingerprint(Create("old", "same", true), right, ["z", "a"], 1, 2));
+        Assert.NotEqual(first, Fingerprint(right, left, allowed));
+        Assert.NotEqual(first, Fingerprint(left, right, ["a", "z", "unused"]));
+        Assert.NotEqual(first, Fingerprint(left, right, ["a", "Z"]));
+        Assert.NotEqual(first, Fingerprint(Create("old", "other"), Create("new", "other"), allowed));
+        Assert.NotEqual(first, Fingerprint(left, Workbook(".xlsx", ("a", "new"), ("z", "other"), ("common", "same")), allowed));
+    }
+
+    [Fact]
     public void Compare_TransportRoundTripKeepsExplicitNullHashesForAbsentParts()
     {
         var before = Workbook(".xlsx", ("xl/removed.bin", "old"));
@@ -85,6 +111,7 @@ public sealed class WorkbookPackageComparisonTests : IDisposable
         var readback = Assert.IsType<WorkbookPackageComparisonResult>(
             JsonSerializer.Deserialize<WorkbookPackageComparisonResult>(json, ServiceProtocol.JsonOptions));
         Assert.True(readback.Success);
+        Assert.Equal(result.ComparisonFingerprint, readback.ComparisonFingerprint);
         Assert.False(readback.MatchesAllowlist);
         Assert.Equal(Hash("new"), readback.Changes[0].AfterSha256);
         Assert.Equal(Hash("old"), readback.Changes[1].BeforeSha256);
@@ -436,7 +463,7 @@ public sealed class WorkbookPackageComparisonTests : IDisposable
     }
 
     [Fact]
-    public void Compare_RejectsMoreChangesThanCanBeReportedAndObservesCancellation()
+    public void Compare_PagesLargeDifferencesWithoutWeakeningPolicyAndObservesCancellation()
     {
         var before = Workbook(".xlsx");
         var after = Workbook(".xlsx", Enumerable.Range(0, 1025)
@@ -444,8 +471,33 @@ public sealed class WorkbookPackageComparisonTests : IDisposable
         using var cancellation = new CancellationTokenSource();
         cancellation.Cancel();
 
-        Assert.Contains("too many changes", Assert.Throws<InvalidDataException>(() =>
-            WorkbookPackageComparison.Compare(before, after, null, default)).Message, StringComparison.OrdinalIgnoreCase);
+        var first = WorkbookPackageComparison.Compare(before, after, null, default);
+        Assert.Equal(1025, first.TotalChanges);
+        Assert.Equal(1025, first.UnexpectedChanges);
+        Assert.Equal(1024, first.Changes.Count);
+        Assert.True(first.ChangesTruncated);
+        Assert.Equal(1024, first.NextChangeOffset);
+        var allowed = first.Changes.Select(x => x.PartName).ToArray();
+        var page = WorkbookPackageComparison.Compare(before, after, allowed, default, changeLimit: 2);
+        Assert.All(page.Changes, change => Assert.True(change.Allowed));
+        Assert.False(page.MatchesAllowlist);
+        Assert.Equal(1, page.UnexpectedChanges);
+        Assert.Equal(2, page.NextChangeOffset);
+        var last = WorkbookPackageComparison.Compare(before, after, allowed, default, changeOffset: 1024);
+        Assert.False(Assert.Single(last.Changes).Allowed);
+        Assert.Null(last.NextChangeOffset);
+        Assert.Equal(Enumerable.Range(0, 1025).Select(i => $"xl/extra{i}.bin").Order(StringComparer.Ordinal),
+            allowed.Append(last.Changes[0].PartName));
+        var empty = WorkbookPackageComparison.Compare(before, after, null, default, changeOffset: int.MaxValue);
+        Assert.Empty(empty.Changes);
+        Assert.Null(empty.NextChangeOffset);
+        Assert.False(empty.MatchesAllowlist);
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            WorkbookPackageComparison.Compare(before, after, null, default, changeOffset: -1));
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            WorkbookPackageComparison.Compare(before, after, null, default, changeLimit: 0));
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            WorkbookPackageComparison.Compare(before, after, null, default, changeLimit: 1025));
         Assert.Throws<OperationCanceledException>(() =>
             WorkbookPackageComparison.Compare(before, after, null, cancellation.Token));
     }

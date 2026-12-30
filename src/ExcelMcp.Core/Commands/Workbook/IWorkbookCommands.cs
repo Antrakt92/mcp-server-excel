@@ -19,7 +19,7 @@ namespace Sbroenne.ExcelMcp.Core.Commands.Workbook;
     Description = "Save, copy, export, refresh, and protect workbooks; manage document properties, view options, external links, themes, table styles, and cell styles. " +
         "REFRESH ALL: refreshes every data connection and PivotTable, waits for completion, and reports refreshed and failed items. " +
         "SAVE-AS formats: auto, xlsx, xlsm, xlsb, xls; the session follows the new path. save-as and save-copy-as write files even with AutoSave off; other actions leave edits unsaved unless AutoSave is on, and enabling AutoSave can save pending edits immediately. Physical printing is unsupported. " +
-        "PDF: export-print-areas requires sheet_name and a new .pdf target_path in a hidden read-only session with macros disabled. Optional area_indices selects configured areas. " +
+        "PDF: export-print-areas requires a new .pdf target_path in a hidden read-only session with macros disabled. Use sheet_name with optional area_indices or sheet_names (JSON array string) for all configured areas in the supplied worksheet order. " +
         "For whole-workbook PDF/XPS outside audit mode use export-fixed-format with target_path and format_type, without sheet_name or scope. " +
         "BREAK-EXTERNAL-LINK HAS NO TOOL-LEVEL UNDO: replaces linked formulas with their current values. " +
         "DOCUMENT INSPECTOR: inspect-document runs every available native module without removing anything or saving, but can mark a saved workbook unsaved (reports savedBefore/savedAfter). fix-document-inspector requires inspector_index and the exact inspector_name from inspect-document and removes that whole category, possibly including worksheets and data, with no tool-level undo or automatic save. Not a full privacy audit: comments/revisions and document properties are excluded. " +
@@ -77,7 +77,7 @@ public interface IWorkbookCommands
     /// Does not edit, save, refresh, recalculate, run macros, or change the active view.
     /// </summary>
     /// <param name="batch">Excel batch session.</param>
-    /// <param name="sheetName">Worksheet name. Required for export-print-areas or when includePreview is true. Otherwise filters worksheet and table metadata, including worksheet inventory totals.</param>
+    /// <param name="sheetName">Worksheet name. For export-print-areas use either sheetName or sheetNames. Required when includePreview is true. Otherwise filters worksheet and table metadata, including worksheet inventory totals.</param>
     /// <param name="includeSheets">Include worksheet names, visibility, and used-range geometry.</param>
     /// <param name="includeTables">Include table names, worksheets, and ranges.</param>
     /// <param name="includeDefinedNames">Include visible user-defined workbook names and their RefersTo expressions.</param>
@@ -89,6 +89,7 @@ public interface IWorkbookCommands
     /// <param name="maxCellCharacters">Maximum text characters per value/formula cell, 1-200.</param>
     /// <param name="maxPreviewCharacters">Maximum combined text characters in the preview values and formulas, 1-8192.</param>
     /// <param name="includeInventory">Count all workbook worksheets, connections and Power Queries plus tables, embedded charts and shapes on the first maxItems worksheets in scope. Check inventory.truncated. For counts alone disable sheets, tables, defined names and preview.</param>
+    /// <param name="includeApplication">Add inventory, worksheet protection, top-level shape bindings and accessible VBA components and procedure headers. Check applicationMap.limitations. Does not enable macros or unlock VBA.</param>
     [ServiceAction("inspect")]
     WorkbookOverviewResult Inspect(
         IExcelBatch batch,
@@ -103,7 +104,8 @@ public interface IWorkbookCommands
         int maxPreviewColumns = 6,
         int maxCellCharacters = 160,
         int maxPreviewCharacters = 4096,
-        bool includeInventory = false);
+        bool includeInventory = false,
+        bool includeApplication = false);
 
     /// <summary>Lists every native table/Pivot/slicer/timeline style name, built-in/custom status, and availability flags without a cap.</summary>
     [ServiceAction("list-table-styles")]
@@ -245,14 +247,15 @@ public interface IWorkbookCommands
         bool overwrite = false,
         WorkbookCopyPackageCheck? packageCheck = null);
 
-    /// <summary>Export configured print areas of one visible worksheet to a new PDF and count its pages. Requires a hidden, read-only open with macros disabled. Does not save or close the workbook.</summary>
+    /// <summary>Export configured print areas of visible worksheets to one new PDF in request order. Requires a hidden, read-only open with macros disabled. Does not save or close the workbook.</summary>
     /// <param name="batch">Excel batch session.</param>
-    /// <param name="sheetName">Exact worksheet name.</param>
     /// <param name="targetPath">Absolute path for a new PDF in an existing directory.</param>
-    /// <param name="areaIndices">Comma-separated, one-based print area numbers in worksheet order. Omit for all configured areas.</param>
+    /// <param name="sheetName">Exact worksheet name. Supply either sheetName or sheetNames.</param>
+    /// <param name="areaIndices">Only with sheetName. Comma-separated, one-based print area numbers in worksheet order. Omit for all configured areas.</param>
+    /// <param name="sheetNames">Ordered array of 1 to 32 unique, exact worksheet names. Exports all configured areas per sheet. Page numbering can restart on each sheet.</param>
     [ServiceAction("export-print-areas")]
-    PrintAreaExportResult ExportPrintAreas(IExcelBatch batch, [RequiredParameter] string sheetName,
-        [RequiredParameter] string targetPath, string? areaIndices = null);
+    PrintAreaExportResult ExportPrintAreas(IExcelBatch batch, string? sheetName, [RequiredParameter] string targetPath,
+        string? areaIndices = null, List<string>? sheetNames = null);
 
     /// <summary>Exports the workbook to PDF or XPS using Excel's fixed-format renderer.</summary>
     /// <param name="batch">Excel batch session</param>

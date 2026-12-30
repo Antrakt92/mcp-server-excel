@@ -21,8 +21,26 @@ public sealed class WorkbookCopyPackageProtocolTests(RecordingProgramTransportFi
             Assert.Contains(term, workbook.Description, StringComparison.Ordinal);
 
         var properties = workbook.JsonSchema.GetProperty("properties");
-        foreach (var field in new[] { "sheet_name", "target_path", "format_type", "area_indices" })
+        foreach (var field in new[] { "sheet_name", "sheet_names", "target_path", "format_type", "area_indices" })
             Assert.True(properties.TryGetProperty(field, out _), field);
+    }
+
+    [Fact]
+    public async Task ExportPrintAreas_ForwardsOrderedNamesIncludingCommas()
+    {
+        string[] names = ["Summary", "A, West", "B"];
+        var (_, requests) = await fixture.CallSequenceAsync("workbook", new Dictionary<string, object?>
+        {
+            ["action"] = "export-print-areas",
+            ["workbook_session_id"] = "recording-session",
+            ["sheet_names"] = JsonSerializer.Serialize(names),
+            ["target_path"] = "C:/outturn.pdf"
+        }, new ServiceResponse { Success = true, Result = """{"success":true,"pageCount":3}""" });
+
+        var request = Assert.Single(requests);
+        Assert.Equal("workbook.export-print-areas", request.Command);
+        using var args = JsonDocument.Parse(request.Args!);
+        Assert.Equal(names, args.RootElement.GetProperty("sheetNames").EnumerateArray().Select(x => x.GetString()));
     }
 
     [Fact]
