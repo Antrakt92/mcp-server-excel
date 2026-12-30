@@ -73,7 +73,8 @@ public static partial class WorkbookPackageComparison
                 }
                 else
                 {
-                    CompareSheet(name, left.Read(a), right.Read(b), result, token);
+                    CompareSheet(name, left.Read(a, name, result.BrokenReferenceSamplesBefore),
+                        right.Read(b, name, result.BrokenReferenceSamplesAfter), result, token);
                     result.ComparedSheets++;
                 }
             }
@@ -276,7 +277,7 @@ public static partial class WorkbookPackageComparison
             return record;
         }
 
-        internal CellSheet Read(string part)
+        internal CellSheet Read(string part, string sheetName, List<WorkbookBrokenReferenceLocation> brokenReferences)
         {
             _context.Side = _side;
             _context.Enter("unsupportedWorksheet", part);
@@ -329,7 +330,17 @@ public static partial class WorkbookPackageComparison
                             !RangeHelpers.TryParseCellReference(address, out int column, out int cellRow) || cellRow != row ||
                             address.AsSpan().TrimStart("ABCDEFGHIJKLMNOPQRSTUVWXYZ").StartsWith("0", StringComparison.Ordinal))
                             throw _context.Invalid("invalidCellAddress");
-                        if (!sheet.Cells.TryAdd(address, Parse(Record(reader), ns, groups, column, row, arrays)))
+                        var cell = Record(reader);
+                        // Inspect physical formula text once, before expanding arrays or resolving shared members.
+                        if (cell.Element(ns + "f") is { } formula &&
+                            ((string?)formula.Attribute("t") != "shared" || formula.Attribute("ref") is not null) &&
+                            ContainsBrokenReference(formula.Value))
+                        {
+                            BrokenReferenceFormulas++;
+                            if (brokenReferences.Count < 128)
+                                brokenReferences.Add(new(sheetName, address));
+                        }
+                        if (!sheet.Cells.TryAdd(address, Parse(cell, ns, groups, column, row, arrays)))
                             throw _context.Invalid("duplicateCell");
                     }
                     else
@@ -366,9 +377,6 @@ public static partial class WorkbookPackageComparison
             List<ArrayCellFormula> arrays)
         {
             var f = cell.Element(ns + "f");
-            // Count physical formula text once, before expanding arrays or resolving shared members.
-            if (f is not null && ContainsBrokenReference(f.Value))
-                BrokenReferenceFormulas++;
             SharedCellFormula? group = null;
             if ((string?)f?.Attribute("t") == "shared")
             {

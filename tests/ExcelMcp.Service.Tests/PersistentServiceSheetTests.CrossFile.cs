@@ -220,6 +220,39 @@ public sealed partial class PersistentServiceSheetTests
         PersistentServiceCleanupFailures.ThrowIfFailed(failure);
     }
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void CrossFile_ProtectedStructure_RejectsBeforeChangingEitherWorkbook(bool move, bool protectSource)
+    {
+        var (sourceFile, targetFile) = CreateMarkedWorkbookPair(
+            nameof(CrossFile_ProtectedStructure_RejectsBeforeChangingEitherWorkbook), "TransferSheet");
+        using (var setup = ExcelSession.BeginBatch(protectSource ? sourceFile : targetFile))
+        {
+            setup.Execute((ctx, _) =>
+            {
+                ctx.Book.Protect(Structure: true, Windows: false);
+                Assert.True(ctx.Book.ProtectStructure);
+            });
+            setup.Save();
+        }
+        var sourceBytes = File.ReadAllBytes(sourceFile);
+        var targetBytes = File.ReadAllBytes(targetFile);
+        var command = move ? "sheet.move-to-file" : "sheet.copy-to-file";
+        RunRetainedCrossFileFailure(command, new { sourceFile, sourceSheet = "TransferSheet", targetFile },
+            (service, response, sessionId) =>
+            {
+                Assert.Contains(protectSource ? "source workbook structure is protected" : "target workbook structure is protected",
+                    response.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+                AssertRetainedCrossFileState(service, response, sessionId, command,
+                    sourceFile, ["TransferSheet", "Sheet1"], sourceSaved: true,
+                    targetFile, ["Sheet1"], targetSaved: true);
+            }, nameof(OperationFailureException), "Permissions");
+        Assert.Equal(sourceBytes, File.ReadAllBytes(sourceFile));
+        Assert.Equal(targetBytes, File.ReadAllBytes(targetFile));
+    }
+
     [Fact]
     public void CopyToFile_WithTargetName_CopiesAndRenames()
     {

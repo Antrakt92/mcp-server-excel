@@ -31,7 +31,7 @@ public sealed class WorkbookOverviewContractCliTests
             "--max-preview-columns", "4",
             "--max-cell-characters", "20",
             "--max-preview-characters", "123",
-            "--include-inventory", "true"
+            "--include-inventory", "true", "--include-application", "true"
         ], request =>
         {
             captured = request;
@@ -58,6 +58,7 @@ public sealed class WorkbookOverviewContractCliTests
         Assert.Equal(4, args.GetProperty("maxPreviewColumns").GetInt32());
         Assert.Equal(20, args.GetProperty("maxCellCharacters").GetInt32());
         Assert.Equal(123, args.GetProperty("maxPreviewCharacters").GetInt32());
+        Assert.True(args.GetProperty("includeApplication").GetBoolean());
         Assert.True(args.GetProperty("includeInventory").GetBoolean());
         using var output = JsonDocument.Parse(result.Stdout);
         Assert.Equal("$A$1:$D$3", output.RootElement.GetProperty("data").GetProperty("preview")

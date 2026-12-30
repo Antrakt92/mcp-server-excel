@@ -70,6 +70,32 @@ public sealed class WorkbookPackageComparisonTests : IDisposable
     }
 
     [Fact]
+    public void Compare_FingerprintBindsBothFullInventoriesAndExactAllowlistAcrossPages()
+    {
+        string Create(string changed, string common, bool reverse = false) => reverse
+            ? Workbook(".xlsx", ("common", common), ("z", changed), ("a", changed))
+            : Workbook(".xlsx", ("a", changed), ("z", changed), ("common", common));
+        string Fingerprint(string before, string after, string[] allowed, int offset = 0, int limit = 1)
+        {
+            var result = WorkbookPackageComparison.Compare(before, after, allowed, default,
+                changeOffset: offset, changeLimit: limit);
+            return JsonSerializer.SerializeToElement(result, ServiceProtocol.JsonOptions)
+                .GetProperty("comparisonFingerprint").GetString()!;
+        }
+
+        string left = Create("old", "same"), right = Create("new", "same");
+        string[] allowed = ["a", "z"];
+        string first = Fingerprint(left, right, allowed);
+        Assert.Matches("^[0-9a-f]{64}$", first);
+        Assert.Equal(first, Fingerprint(Create("old", "same", true), right, ["z", "a"], 1, 2));
+        Assert.NotEqual(first, Fingerprint(right, left, allowed));
+        Assert.NotEqual(first, Fingerprint(left, right, ["a", "z", "unused"]));
+        Assert.NotEqual(first, Fingerprint(left, right, ["a", "Z"]));
+        Assert.NotEqual(first, Fingerprint(Create("old", "other"), Create("new", "other"), allowed));
+        Assert.NotEqual(first, Fingerprint(left, Workbook(".xlsx", ("a", "new"), ("z", "other"), ("common", "same")), allowed));
+    }
+
+    [Fact]
     public void Compare_TransportRoundTripKeepsExplicitNullHashesForAbsentParts()
     {
         var before = Workbook(".xlsx", ("xl/removed.bin", "old"));
@@ -85,6 +111,7 @@ public sealed class WorkbookPackageComparisonTests : IDisposable
         var readback = Assert.IsType<WorkbookPackageComparisonResult>(
             JsonSerializer.Deserialize<WorkbookPackageComparisonResult>(json, ServiceProtocol.JsonOptions));
         Assert.True(readback.Success);
+        Assert.Equal(result.ComparisonFingerprint, readback.ComparisonFingerprint);
         Assert.False(readback.MatchesAllowlist);
         Assert.Equal(Hash("new"), readback.Changes[0].AfterSha256);
         Assert.Equal(Hash("old"), readback.Changes[1].BeforeSha256);

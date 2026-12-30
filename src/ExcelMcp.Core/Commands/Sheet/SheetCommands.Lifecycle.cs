@@ -66,9 +66,7 @@ public partial class SheetCommands
             Excel.Worksheet? newSheet = null;
             try
             {
-                if (workbook.ProtectStructure)
-                    throw new OperationFailureException(OperationFailureCategory.Permissions,
-                        "Workbook structure is protected. Excel cannot add a worksheet until the owner unprotects the structure.");
+                EnsureStructureEditable(workbook, "add a worksheet");
                 EnsureSheetNameAvailable(workbook, sheetName, ct);
                 sheets = workbook.Worksheets;
                 newSheet = (Excel.Worksheet)sheets.Add();
@@ -98,8 +96,13 @@ public partial class SheetCommands
                 {
                     throw new InvalidOperationException($"Sheet '{oldName}' not found.");
                 }
-                EnsureSheetNameAvailable(ctx.Book, newName, ct, sheet.Name);
-                SetSheetNameWithContext(sheet, newName, sheet.Name, isNewSheet: false);
+                var currentName = sheet.Name;
+                if (!string.Equals(currentName, newName, StringComparison.Ordinal))
+                {
+                    EnsureStructureEditable(ctx.Book, "rename a worksheet");
+                    EnsureSheetNameAvailable(ctx.Book, newName, ct, currentName);
+                    SetSheetNameWithContext(sheet, newName, currentName, isNewSheet: false);
+                }
                 return new OperationResult { Success = true, FilePath = batch.WorkbookPath };
             }
             finally
@@ -125,6 +128,7 @@ public partial class SheetCommands
                 {
                     throw new InvalidOperationException($"Sheet '{sourceName}' not found.");
                 }
+                EnsureStructureEditable(ctx.Book, "copy a worksheet");
                 EnsureSheetNameAvailable(ctx.Book, targetName, ct);
                 sheets = ctx.Book.Worksheets;
                 lastSheet = (Excel.Worksheet)sheets.Item[sheets.Count];
@@ -257,6 +261,13 @@ public partial class SheetCommands
         }
     }
 
+    private static void EnsureStructureEditable(Excel.Workbook workbook, string operation, string subject = "Workbook")
+    {
+        if (workbook.ProtectStructure)
+            throw new OperationFailureException(OperationFailureCategory.Permissions,
+                $"{subject} structure is protected. Excel cannot {operation} until the owner unprotects the structure.");
+    }
+
     internal static void ValidateNewSheetName(string name)
     {
         if (string.IsNullOrWhiteSpace(name) ||
@@ -320,9 +331,9 @@ public partial class SheetCommands
                     throw new InvalidOperationException($"Sheet '{sheetName}' not found.");
                 }
                 ct.ThrowIfCancellationRequested();
+                EnsureStructureEditable(ctx.Book, "delete a worksheet");
                 // Excel rejects Delete on a VeryHidden worksheet until it is made visible.
-                restoreVisibility = sheet.Visible == Excel.XlSheetVisibility.xlSheetVeryHidden &&
-                    !ctx.Book.ProtectStructure;
+                restoreVisibility = sheet.Visible == Excel.XlSheetVisibility.xlSheetVeryHidden;
                 if (restoreVisibility)
                 {
                     sheet.Visible = Excel.XlSheetVisibility.xlSheetVisible;
@@ -421,7 +432,10 @@ public partial class SheetCommands
                     sheets = ctx.Book.Sheets;
                     lastTab = sheets[sheets.Count];
                     if (!ReferenceEquals(sheet, lastTab))
+                    {
+                        EnsureStructureEditable(ctx.Book, "move a worksheet");
                         sheet.Move(After: lastTab);
+                    }
                 }
                 else
                 {
@@ -433,14 +447,14 @@ public partial class SheetCommands
                         throw new InvalidOperationException($"Target sheet '{targetName}' not found.");
                     }
 
-                    // Move using Excel COM API
-                    if (hasBefore)
+                    // Worksheet.Index counts all tabs, including intervening chart sheets.
+                    if (!ReferenceEquals(sheet, targetSheet) && sheet.Index != targetSheet.Index + (hasBefore ? -1 : 1))
                     {
-                        sheet.Move(Before: targetSheet);
-                    }
-                    else
-                    {
-                        sheet.Move(After: targetSheet);
+                        EnsureStructureEditable(ctx.Book, "move a worksheet");
+                        if (hasBefore)
+                            sheet.Move(Before: targetSheet);
+                        else
+                            sheet.Move(After: targetSheet);
                     }
                 }
                 return new OperationResult { Success = true, FilePath = batch.WorkbookPath };
@@ -563,6 +577,7 @@ public partial class SheetCommands
                     throw new InvalidOperationException($"Source sheet '{sourceSheet}' not found in '{Path.GetFileName(sourceFile)}'");
                 }
 
+                EnsureStructureEditable(targetWb, "copy a worksheet", "Target workbook");
                 if (targetSheetName is not null)
                 {
                     EnsureSheetNameAvailable(
@@ -655,6 +670,8 @@ public partial class SheetCommands
                     throw new InvalidOperationException($"Source sheet '{sourceSheet}' not found in '{Path.GetFileName(sourceFile)}'");
                 }
 
+                EnsureStructureEditable(sourceWb, "move a worksheet", "Source workbook");
+                EnsureStructureEditable(targetWb, "move a worksheet", "Target workbook");
                 if (!string.IsNullOrWhiteSpace(beforeSheet))
                 {
                     targetPositionSheet = ComUtilities.FindSheet(targetWb, beforeSheet);

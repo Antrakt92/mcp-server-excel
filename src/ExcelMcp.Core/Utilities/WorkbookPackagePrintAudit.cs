@@ -635,7 +635,7 @@ public static partial class WorkbookPackageComparison
     }
 
     // Only classify explicit sheet-qualified A1 references. Ignore string literals, including escaped quotes.
-    private static bool? DirectReference(string formula, string currentSheet)
+    internal static bool? DirectReference(string formula, string currentSheet, Action<string, string>? onReference = null)
     {
         bool? result = false;
         for (int i = 0; i < formula.Length; i++)
@@ -704,7 +704,13 @@ public static partial class WorkbookPackageComparison
                 !RangeHelpers.TryParseCellReference(formula[(i + 1)..endCell], out _, out _))
                 result = null;
             else if (!target.Equals(currentSheet, StringComparison.OrdinalIgnoreCase))
-                return true;
+            {
+                if (onReference is null)
+                    return true;
+                onReference(target, formula[(i + 1)..endCell]);
+                if (result.HasValue)
+                    result = true;
+            }
         }
         return result;
     }

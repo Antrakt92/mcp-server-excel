@@ -122,7 +122,7 @@ public partial class VbaCommands : IVbaCommands
     /// <summary>
     /// Converts VBA component type constant to display name
     /// </summary>
-    private static string GetVbaModuleTypeName(int componentType)
+    internal static string GetVbaModuleTypeName(int componentType)
     {
         return componentType switch
         {

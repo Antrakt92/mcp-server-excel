@@ -91,11 +91,16 @@ public static partial class WorkbookPackageComparison
         var changes = new List<WorkbookPackagePartChange>();
         int total = 0, unexpected = 0;
 
+        // Validated names and hex hashes are nonempty ASCII without NUL. Empty hash fields
+        // distinguish absent parts, and an empty name separates the inventory from the allowlist.
+        using var fingerprint = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        fingerprint.AppendData("package-comparison-v1\0"u8);
         foreach (string name in before.Keys.Union(after.Keys, StringComparer.Ordinal).Order(StringComparer.Ordinal))
         {
             cancellationToken.ThrowIfCancellationRequested();
             before.TryGetValue(name, out string? beforeHash);
             after.TryGetValue(name, out string? afterHash);
+            fingerprint.AppendData(Encoding.ASCII.GetBytes($"{name}\0{beforeHash}\0{afterHash}\0"));
             if (beforeHash == afterHash)
                 continue;
             // The checked-save decision must cover even the differences outside this page.
@@ -116,6 +121,13 @@ public static partial class WorkbookPackageComparison
             });
         }
 
+        fingerprint.AppendData("\0"u8);
+        foreach (var allowedName in allowlist.Order(StringComparer.Ordinal))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            fingerprint.AppendData(Encoding.ASCII.GetBytes(allowedName + "\0"));
+        }
+
         cancellationToken.ThrowIfCancellationRequested();
         var structure = includeStructure ? WorkbookPackageStructure.Compare(
             beforeInventory.Metadata, before.Keys, beforeInventory.CodeNames,
@@ -128,6 +140,7 @@ public static partial class WorkbookPackageComparison
         return new WorkbookPackageComparisonResult
         {
             Success = true,
+            ComparisonFingerprint = Convert.ToHexStringLower(fingerprint.GetHashAndReset()),
             BeforePartCount = before.Count,
             AfterPartCount = after.Count,
             MatchesAllowlist = unexpected == 0,

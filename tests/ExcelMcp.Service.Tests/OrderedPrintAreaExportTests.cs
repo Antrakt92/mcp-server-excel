@@ -36,6 +36,12 @@ public sealed partial class PageLayoutPersistenceTests
                     rangeAddress = "A1:A3",
                     values = new object[][] { [sheetName == other ? "Final" : "First"], ["Omit"], ["Middle"] }
                 });
+                await report.Run("range.set-formulas", new
+                {
+                    sheetName,
+                    rangeAddress = "B1:B3",
+                    formulas = new string[][] { [sheetName == other ? "=300+33" : "=100+11"], ["=0"], ["=200+22"] }
+                });
                 await report.Run("worksheetstyle.set-page-setup", new
                 {
                     sheetName,
@@ -60,10 +66,18 @@ public sealed partial class PageLayoutPersistenceTests
             using (var document = UglyToad.PdfPig.PdfDocument.Open(pdf))
             {
                 Assert.Equal(3, document.NumberOfPages);
-                Assert.Contains("First", document.GetPage(1).Text);
-                Assert.Contains("Middle", document.GetPage(2).Text);
-                Assert.Contains("Final", document.GetPage(3).Text);
-                Assert.DoesNotContain("Omit", string.Concat(document.GetPages().Select(page => page.Text)));
+                VerifyPage(1, "First", "111");
+                VerifyPage(2, "Middle", "222");
+                VerifyPage(3, "Final", "333");
+
+                void VerifyPage(int page, string marker, string result)
+                {
+                    string text = document.GetPage(page).Text;
+                    Assert.Contains(marker, text);
+                    Assert.Contains(result, text);
+                    Assert.DoesNotContain("Omit", text);
+                    Assert.DoesNotContain("#", text);
+                }
             }
             Assert.Empty(Directory.GetFiles(Path.GetDirectoryName(pdf)!, ".excelmcp.*"));
         });

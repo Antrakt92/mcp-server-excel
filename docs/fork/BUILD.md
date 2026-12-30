@@ -91,7 +91,7 @@ base; source synchronization does not rebuild or replace published assets.
 ## Required acceptance before publication
 
 Build in a separate clean checkout at the intended tag commit. Use a Windows
-x64 desktop with Excel, Python 3.11 or later and GitHub CLI access to this
+x64 desktop with Excel, Python 3.11 or later with pywin32 and GitHub CLI access to this
 fork's last stable release. The test user must already allow the fixture's VBA
 project access and macro execution. Leave Office security settings unchanged.
 Run tests serially and leave user workbooks alone. Use a new private evidence
@@ -129,6 +129,18 @@ $evidence = Join-Path ([IO.Path]::GetTempPath()) "excel-acceptance-$([guid]::New
 python -B scripts/tests/fork_release_gate.py --packages $packages --review $review --evidence $evidence
 if ($LASTEXITCODE) { throw "Release acceptance failed. Inspect $evidence before continuing." }
 ```
+
+The check launches a synthetic navigation fixture on a separate Windows desktop.
+If Excel is not registered under HKLM App Paths, pass `--excel` with the full
+path to the installed EXCEL.EXE. Keep the navigation evidence directory private.
+The test checks the owned windows, observed navigation and a modeless form frame.
+It does not operate a user desktop or establish coverage of arbitrary modal forms.
+
+The packaged MCP must also identify a saved VBA form, procedure and button binding,
+and recalculate a synthetic two-stage allocation across sheets. The gate checks
+both sets of inputs, formula dependencies, the totals after reopening and clean
+process exits. The receipt includes `isolatedNavigation`, `applicationMap`
+and `calculationRoundtrip` in `releaseGate`.
 
 The check requires the six original builder outputs. It verifies ZIP contents,
 the bundled executable, the MCPB launch command and Registry metadata. It tests

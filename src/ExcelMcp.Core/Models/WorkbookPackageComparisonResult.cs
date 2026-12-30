@@ -5,6 +5,10 @@ namespace Sbroenne.ExcelMcp.Core.Models;
 /// <summary>Complete comparison of two saved workbook packages.</summary>
 public sealed class WorkbookPackageComparisonResult : ResultBase
 {
+    /// <summary>Lowercase SHA-256 of both part inventories and the exact allowlist. Only combine pages with the same nonempty fingerprint.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ComparisonFingerprint { get; init; }
+
     /// <summary>Number of package entries in the first workbook.</summary>
     public required int BeforePartCount { get; init; }
 

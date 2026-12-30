@@ -89,6 +89,7 @@ public interface IWorkbookCommands
     /// <param name="maxCellCharacters">Maximum text characters per value/formula cell, 1-200.</param>
     /// <param name="maxPreviewCharacters">Maximum combined text characters in the preview values and formulas, 1-8192.</param>
     /// <param name="includeInventory">Count all workbook worksheets, connections and Power Queries plus tables, embedded charts and shapes on the first maxItems worksheets in scope. Check inventory.truncated. For counts alone disable sheets, tables, defined names and preview.</param>
+    /// <param name="includeApplication">Add inventory, worksheet protection, top-level shape bindings and accessible VBA components and procedure headers. Check applicationMap.limitations. Does not enable macros or unlock VBA.</param>
     [ServiceAction("inspect")]
     WorkbookOverviewResult Inspect(
         IExcelBatch batch,
@@ -103,7 +104,8 @@ public interface IWorkbookCommands
         int maxPreviewColumns = 6,
         int maxCellCharacters = 160,
         int maxPreviewCharacters = 4096,
-        bool includeInventory = false);
+        bool includeInventory = false,
+        bool includeApplication = false);
 
     /// <summary>Lists every native table/Pivot/slicer/timeline style name, built-in/custom status, and availability flags without a cap.</summary>
     [ServiceAction("list-table-styles")]

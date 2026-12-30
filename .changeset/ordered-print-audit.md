@@ -11,3 +11,7 @@ Compare shared and array formulas and page through large package differences whi
 Large comparisons can scan up to one million records per input while keeping the per-sheet limit with shared strings at 500,000. Creating a sheet in a structure-protected workbook now explains the permission restriction before Excel attempts to add it.
 
 After a save or export, session listing can wait up to five seconds for an idle Excel session to report readiness. Check canClose before closing.
+
+Inspect a live application with include_application to see accessible VBA procedures, form modules, worksheet protection and top-level button bindings. A selected preview can also show explicit cross-sheet formula references.
+
+Check comparisonFingerprint before joining pages of changes. Saved comparisons now include samples of broken-reference addresses on both sides. Protected worksheet operations report permission failures before making structural changes.

@@ -39,6 +39,7 @@ public sealed class SheetDeleteConfirmationTests
     [InlineData("cancelled-after-show", true)]
     [InlineData("rollback-fails", true)]
     [InlineData("verification-fails", true)]
+    [InlineData("protected", false)]
     [InlineData("protected", true)]
     public void Delete_ConfirmsOriginalIdentityAndRestoresTemporaryVisibility(string nativeOutcome, bool veryHidden)
     {
@@ -83,8 +84,8 @@ public sealed class SheetDeleteConfirmationTests
         object? DeleteTarget()
         {
             deleteCalls++;
-            Assert.Equal(nativeOutcome == "protected" ? veryHiddenValue : visible, currentVisibility);
-            if (nativeOutcome is "delete-fails" or "rollback-fails" or "protected")
+            Assert.Equal(visible, currentVisibility);
+            if (nativeOutcome is "delete-fails" or "rollback-fails")
                 throw deleteFailure;
             if (nativeOutcome == "renamed-original")
                 currentName = "Renamed Target";
@@ -121,7 +122,13 @@ public sealed class SheetDeleteConfirmationTests
                 var canceled = Assert.Throws<OperationCanceledException>(() => commands.Delete(batch, name));
                 Assert.Equal(cancellation.Token, canceled.CancellationToken);
                 break;
-            case "delete-fails" or "protected":
+            case "protected":
+                var rejected = Assert.Throws<OperationFailureException>(() => commands.Delete(batch, name));
+                Assert.Equal(OperationFailureCategory.Permissions, rejected.ErrorCategory);
+                Assert.Contains("structure is protected", rejected.Message, StringComparison.OrdinalIgnoreCase);
+                Assert.Same(target, Assert.Single(worksheets));
+                break;
+            case "delete-fails":
                 Assert.Same(deleteFailure, Assert.Throws<InvalidOperationException>(() => commands.Delete(batch, name)));
                 break;
             case "show-fails-after-change":
@@ -152,7 +159,7 @@ public sealed class SheetDeleteConfirmationTests
                 break;
         }
 
-        Assert.Equal(nativeOutcome is "show-fails-after-change" or "cancelled-after-show" ? 0 : 1, deleteCalls);
+        Assert.Equal(nativeOutcome is "show-fails-after-change" or "cancelled-after-show" or "protected" ? 0 : 1, deleteCalls);
         var expectedWrites = !veryHidden || nativeOutcome == "protected"
             ? Array.Empty<Excel.XlSheetVisibility>()
             : nativeOutcome is "removed" or "same-name-replacement" or "verification-fails"

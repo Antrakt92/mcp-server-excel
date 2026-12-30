@@ -186,6 +186,11 @@ For large reports, request 1 to 1,024 entries per page with MCP
 1,024. Start at offset zero. While `nextChangeOffset` is present, pass it as
 `change_offset` (CLI `--change-offset`, batch `changeOffset`). Each request
 reopens both files. Use the same unchanged inputs and options throughout.
+Before combining pages, require the same nonempty `comparisonFingerprint`
+on every page. Discard the pages and restart on a mismatch. This fingerprint
+covers the ordered uncompressed part names and content hashes on both sides
+and the exact allowlist. It ignores ZIP compression and optional report settings.
+The caller performs this check. The server does not retain a snapshot.
 The exact part names are ordered ordinally. `changesTruncated` means the
 current page alone omits differences, including earlier pages. Always check
 `totalChanges`, `unexpectedChanges` and `matchesAllowlist` across the whole
@@ -215,6 +220,9 @@ On a complete comparison, `brokenReferenceFormulasBefore` and
 `#REF!` token on matched worksheets, including hidden sheets and cells
 outside the print area. A shared or array master counts once. Quoted text
 and cached errors do not count. These totals describe each file independently.
+The independent `brokenReferenceSamplesBefore` and `brokenReferenceSamplesAfter`
+lists return up to 128 worksheet names and addresses per input, without formulas.
+Check `brokenReferenceSamplesBeforeTruncated` and `brokenReferenceSamplesAfterTruncated`.
 Equal counts can refer to different addresses. Inspect the formula differences
 and use Excel to confirm the effect on calculations.
 
@@ -385,6 +393,39 @@ counts and omitted-item counts. `sheet_name` narrows worksheet and table
 metadata; the named-range section remains workbook-wide. Hidden worksheets are
 reported, not skipped. The operation reads through Excel and does not change the
 workbook or its view.
+
+### Map an Excel application
+
+Start with `workbook_read` and a live session. Use `workbook inspect --include-application true`
+in the CLI or `includeApplication` in a batch.
+
+```json
+{"action":"inspect","workbook_session_id":"<session>","include_application":true,"include_defined_names":false,"include_tables":false,"max_items":100}
+```
+
+This includes inventory counts, workbook structure protection, worksheet code names
+and protection, top-level shapes and simple OnAction targets. A macro name alone
+does not identify the owning workbook or prove that a click works. Group members,
+form designer controls and macro arguments are not enumerated. ActiveX controls
+report an unknown binding and `activeXEventsNotInspected` because their events
+use sheet code. Form Control drop-downs report `dropDownActionsNotInspected`
+and an unknown binding, including user-created lists. The VBA section
+lists accessible components (including forms) and single-line procedure declarations.
+An event-like name is not proof of registration. Check `applicationMap.vbaStatus`
+and `applicationMap.limitations` before using empty lists. Locked or inaccessible
+projects are never unlocked. No VBA source is returned by the map.
+
+Each collection is bounded by `max_items` (default 50, maximum 100). Shape and
+procedure limits apply across the selected scope. The VBA scan reads at most
+20,000 lines. Select one sheet to narrow shape results. VBA is workbook-wide.
+Use `vba_read.list` for full accessible module details. Disable defined names
+to avoid their expressions and leave preview off to avoid returning cell content.
+
+With `include_preview`, `sheet_name` and a range, `previewReferences` reports
+explicit cross-sheet A1 anchors found in preview formulas. It does not expand ranges,
+resolve names, follow indirect references or generate a complete dependency graph.
+The source address belongs to the preview sheet. Use `range_read.trace-precedents`
+for Excel's same-sheet trace.
 
 Cell previews are optional. Set `include_preview=true` and provide `sheet_name`;
 optionally set `range_address` to limit the source range. Without it, the

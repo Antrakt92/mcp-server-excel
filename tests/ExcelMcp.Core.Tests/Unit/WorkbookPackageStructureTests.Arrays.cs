@@ -11,6 +11,44 @@ public sealed partial class WorkbookPackageStructureTests
         Workbook(extraParts: [("xl/worksheets/sheet1.xml", SheetXml(data))]);
 
     [Fact]
+    public void CompareCells_BrokenReferenceSamplesAreBoundedPerSideAndIncludeHiddenTabs()
+    {
+        string Create(int count) => Workbook(
+            [new("Shown", 1, "xl/first.xml", null), new("Hidden", 2, "xl/second.xml", null),
+             new("VeryHidden", 3, "xl/third.xml", null)],
+            extraParts: [("xl/workbook.xml", $"""
+                <workbook xmlns="{SpreadsheetNamespace}" xmlns:r="{DocumentRelationships.TrimEnd('/')}">
+                  <sheets>
+                    <sheet name="Shown" sheetId="1" r:id="sheet1"/>
+                    <sheet name="Hidden" sheetId="2" state="hidden" r:id="sheet2"/>
+                    <sheet name="VeryHidden" sheetId="3" state="veryHidden" r:id="sheet3"/>
+                  </sheets>
+                </workbook>
+                """),
+                ("xl/second.xml", SheetXml("<row r='4'><c r='B4'><f>#REF!+PrivateMarker()</f></c></row>")),
+                ("xl/third.xml", SheetXml(string.Concat(Enumerable.Range(1, 128).Select(i =>
+                    $"<row r='{i}'><c r='A{i}'><f>{(i <= count ? "#REF!" : "1")}</f></c></row>"))))]);
+
+        var result = WorkbookPackageComparison.Compare(Create(128), Create(1), null, default, includeCellChanges: true);
+        var cells = result.CellChanges!;
+        Assert.True(cells.Complete);
+        Assert.False(cells.Truncated);
+        Assert.Equal(129, cells.BrokenReferenceFormulasBefore);
+        Assert.Equal(2, cells.BrokenReferenceFormulasAfter);
+        var json = JsonSerializer.SerializeToElement(cells, JsonSerializerOptions.Web);
+        Assert.DoesNotContain("PrivateMarker", json.GetRawText(), StringComparison.Ordinal);
+        Assert.Equal(128, json.GetProperty("brokenReferenceSamplesBefore").GetArrayLength());
+        Assert.True(json.GetProperty("brokenReferenceSamplesBeforeTruncated").GetBoolean());
+        Assert.False(json.GetProperty("brokenReferenceSamplesAfterTruncated").GetBoolean());
+        var roundTrip = json.Deserialize<WorkbookCellChanges>(JsonSerializerOptions.Web)!;
+        Assert.True(roundTrip.BrokenReferenceSamplesBeforeTruncated);
+        Assert.Equal(cells.BrokenReferenceSamplesBefore, roundTrip.BrokenReferenceSamplesBefore);
+        Assert.Collection(roundTrip.BrokenReferenceSamplesAfter,
+            item => Assert.Equal(new WorkbookBrokenReferenceLocation("Hidden", "B4"), item),
+            item => Assert.Equal(new WorkbookBrokenReferenceLocation("VeryHidden", "A1"), item));
+    }
+
+    [Fact]
     public void CompareCells_BrokenReferencesCountStoredFormulasOnceEvenOutsidePrintAreas()
     {
         string Create(string formula) => ArrayFixture($"""
@@ -19,7 +57,7 @@ public sealed partial class WorkbookPackageStructureTests
               <c r="B1"><v>5</v></c>
               <c r="C1"><f>IF(1,"#REF!",0)</f></c>
               <c r="D1"><f t="shared" si="4" ref="D1:E1">#REF!+3</f></c>
-              <c r="E1"><f t="shared" si="4"/></c>
+              <c r="E1"><f t="shared" si="4">#REF!</f></c>
             </row>
             """);
         string before = Create("#REF!+#REF!");
@@ -27,6 +65,10 @@ public sealed partial class WorkbookPackageStructureTests
         Assert.True(same.MatchesAllowlist);
         Assert.Equal(2, same.CellChanges!.BrokenReferenceFormulasBefore);
         Assert.Equal(2, same.CellChanges.BrokenReferenceFormulasAfter);
+        Assert.Collection(same.CellChanges.BrokenReferenceSamplesBefore,
+            item => Assert.Equal(new WorkbookBrokenReferenceLocation("Data", "A1"), item),
+            item => Assert.Equal(new WorkbookBrokenReferenceLocation("Data", "D1"), item));
+        Assert.Equal(same.CellChanges.BrokenReferenceSamplesBefore, same.CellChanges.BrokenReferenceSamplesAfter);
         Assert.Empty(same.CellChanges.Samples);
 
         var changed = WorkbookPackageComparison.Compare(before, Create("2+2"), null, default, includeCellChanges: true);
@@ -43,6 +85,10 @@ public sealed partial class WorkbookPackageStructureTests
             default, includeCellChanges: true);
         Assert.False(same.MatchesAllowlist);
         Assert.True(same.CellChanges!.Complete);
+        Assert.Empty(same.CellChanges.BrokenReferenceSamplesBefore);
+        Assert.Empty(same.CellChanges.BrokenReferenceSamplesAfter);
+        Assert.False(same.CellChanges.BrokenReferenceSamplesBeforeTruncated);
+        Assert.False(same.CellChanges.BrokenReferenceSamplesAfterTruncated);
         Assert.Empty(same.CellChanges.Samples);
 
         var changed = WorkbookPackageComparison.Compare(single, Create(""), null, default, includeCellChanges: true);
