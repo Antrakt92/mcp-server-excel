@@ -66,6 +66,9 @@ public partial class SheetCommands
             Excel.Worksheet? newSheet = null;
             try
             {
+                if (workbook.ProtectStructure)
+                    throw new OperationFailureException(OperationFailureCategory.Permissions,
+                        "Workbook structure is protected. Excel cannot add a worksheet until the owner unprotects the structure.");
                 EnsureSheetNameAvailable(workbook, sheetName, ct);
                 sheets = workbook.Worksheets;
                 newSheet = (Excel.Worksheet)sheets.Add();

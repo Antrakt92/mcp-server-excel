@@ -1432,6 +1432,27 @@ public sealed partial class WorkbookPackageStructureTests : IDisposable
         Assert.Equal("sharedFormula", result.CellChanges.ReasonCode);
     }
 
+    [Fact]
+    public void CompareCells_RecordBudgetSpansSheetsButStillBoundsTheWorkbook()
+    {
+        var rows = new StringBuilder();
+        for (int i = 1; i <= 250001; i++)
+            rows.Append(CultureInfo.InvariantCulture, $"<row r='{i}'/>");
+        string xml = SheetXml(rows.ToString());
+        string Create(int count) => Workbook(
+            Enumerable.Range(1, count).Select(i => new SheetFixture($"S{i}", (uint)i, $"xl/worksheets/s{i}.xml", null)).ToArray(),
+            extraParts: Enumerable.Range(1, count).Select(i => ($"xl/worksheets/s{i}.xml", xml)).ToArray());
+
+        string two = Create(2);
+        var result = WorkbookPackageComparison.Compare(two, two, null, default, includeCellChanges: true);
+        Assert.True(result.CellChanges!.Complete);
+        Assert.Equal(2, result.CellChanges.ComparedSheets);
+        string four = Create(4);
+        var limited = WorkbookPackageComparison.Compare(four, four, null, default, includeCellChanges: true);
+        Assert.Equal("recordLimit", limited.CellChanges!.ReasonCode);
+        Assert.Equal(3, limited.CellChanges.ComparedSheets);
+    }
+
     [Theory]
     [InlineData(true, "shared", "sharedFormula")]
     [InlineData(false, "array", "arrayFormula")]

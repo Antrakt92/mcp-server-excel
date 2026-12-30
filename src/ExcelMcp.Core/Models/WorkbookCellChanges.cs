@@ -19,6 +19,10 @@ public sealed class WorkbookCellChanges
     public int? MatchedSheets { get; internal set; }
     /// <summary>Fully compared worksheet pairs. Partial change counts are discarded on failure.</summary>
     public int ComparedSheets { get; internal set; }
+    /// <summary>Stored cell formulas with a #REF! token on matched worksheets in the original file.</summary>
+    public int BrokenReferenceFormulasBefore { get; internal set; }
+    /// <summary>Stored cell formulas with a #REF! token on matched worksheets in the second file.</summary>
+    public int BrokenReferenceFormulasAfter { get; internal set; }
     /// <summary>Changed non-formula values, including additions and removals.</summary>
     public int Constants { get; internal set; }
     /// <summary>Changed, added or removed formula definitions.</summary>

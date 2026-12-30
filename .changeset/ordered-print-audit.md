@@ -6,6 +6,8 @@ Export the configured print areas of up to 32 visible worksheets to one PDF in t
 
 Saved print audits now flag broken reference tokens and inconsistent shared formulas and distinguish saved results from a live calculation. The audit never executes user-defined functions.
 
-Compare shared formulas and page through large package differences while checking the entire allowlist. Structural comparisons also count matching ActiveX binaries and media independently of file names.
+Compare shared and array formulas and page through large package differences while checking the entire allowlist. Cell comparisons count stored formulas with broken references on matched sheets, including hidden sheets. Structural comparisons also count matching ActiveX binaries and media independently of file names.
+
+Large comparisons can scan up to one million records per input while keeping the per-sheet limit with shared strings at 500,000. Creating a sheet in a structure-protected workbook now explains the permission restriction before Excel attempts to add it.
 
 After a save or export, session listing can wait up to five seconds for an idle Excel session to report readiness. Check canClose before closing.

@@ -210,6 +210,20 @@ as offsets, preserving absolute references and quoted text. Sparse groups can
 contain overrides. For ambiguous syntax the comparison requires the same
 source and origin, so moving a master can report a conservative difference.
 
+On a complete comparison, `brokenReferenceFormulasBefore` and
+`brokenReferenceFormulasAfter` count stored cell formulas containing a
+`#REF!` token on matched worksheets, including hidden sheets and cells
+outside the print area. A shared or array master counts once. Quoted text
+and cached errors do not count. These totals describe each file independently.
+Equal counts can refer to different addresses. Inspect the formula differences
+and use Excel to confirm the effect on calculations.
+
+For array formulas, the top-left formula and its rectangle apply to every
+member address. A changed formula or extent can therefore count multiple
+addresses. A changed result within the same array counts as a cache change.
+Missing member cells have no saved cache. This comparison does not recalculate
+the array. Overlapping arrays or a second formula inside an array stop the scan.
+
 **Check `cellChanges.complete` first.** On an incomplete scan, `unsupported` is
 true. The report discards partial change counts and samples. Zeroes in that
 case cannot establish that the sheets match. `matchedSheets` counts common
@@ -226,10 +240,11 @@ a ZIP part name when available and excludes XML text and parser messages.
 
 | Example reason codes | What to check |
 | --- | --- |
-| `sharedFormula`, `arrayFormula`, `dataTableFormula`, `unsupportedFormula` | Invalid shared groups or unsupported formula representations |
+| `sharedFormula`, `arrayFormula`, `dataTableFormula`, `unsupportedFormula` | Invalid shared or array groups, or unsupported formula representations |
 | `invalidCellAddress`, `invalidRow`, `duplicateCell`, `invalidStyleIndex`, `invalidSharedStringIndex` | Saved record addresses, flags and lookup tables |
 | `xmlReadFailure`, `alternateContent`, `unsupportedLayout`, `unsupportedRelationship`, `unsupportedWorksheet` | XML reader limits, invalid XML, relationships or unsupported markup in the indicated part |
-| `metadataLimit`, `xmlByteLimit`, `recordLimit` | Metadata limits, 64 MiB of expanded worksheet and shared string XML, or 500,000 combined rows, cells and shared strings per input |
+| `metadataLimit`, `xmlByteLimit`, `recordLimit` | Metadata limits, 64 MiB of expanded worksheet and shared string XML, or 1,000,000 combined rows, cells and shared strings per input. Each sheet together with the shared string table is limited to 500,000 records. Missing array members count as cells. |
+| `arrayFormulaLimit` | More than 500,000 array member addresses on one sheet or 1,000,000 in one input |
 
 `rowVisibilityChanges` counts changes to saved row `hidden` flags. A
 `rowVisibility` sample gives the row number. On ordinary sheets, an omitted

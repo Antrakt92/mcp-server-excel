@@ -13,6 +13,17 @@ namespace Sbroenne.ExcelMcp.Core.Tests.Unit;
 [Trait("RequiresExcel", "false")]
 public sealed class SheetDeleteConfirmationTests
 {
+    [Fact]
+    public void Create_ProtectedStructureRejectsBeforeAddingWorksheet()
+    {
+        var workbook = ExcelInterfaceProxy.Create<Excel.Workbook>((method, _) =>
+            method.Name == "get_ProtectStructure" ? true : throw new NotSupportedException(method.Name));
+        using var batch = Batch(workbook, CancellationToken.None);
+        var failure = Assert.Throws<OperationFailureException>(() => new SheetCommands().Create(batch, "Draft"));
+        Assert.Equal(OperationFailureCategory.Permissions, failure.ErrorCategory);
+        Assert.Contains("structure is protected", failure.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
     [Theory]
     [InlineData("no-op", false)]
     [InlineData("renamed-original", false)]
@@ -98,18 +109,7 @@ public sealed class SheetDeleteConfirmationTests
             "get_ProtectStructure" => nativeOutcome == "protected",
             _ => throw new NotSupportedException(method.Name)
         });
-        var application = ExcelInterfaceProxy.Create<Excel.Application>((method, _) => method.Name == "get_International"
-            ? "General" : throw new NotSupportedException(method.Name), typeof(ExcelContext).Assembly);
-        var context = new ExcelContext("fixture.xlsx", application, workbook);
-        using var batch = ExcelInterfaceProxy.Create<IExcelBatch>((method, args) => method.Name switch
-        {
-            nameof(IDisposable.Dispose) => null,
-            "get_WorkbookPath" => context.WorkbookPath,
-            nameof(IExcelBatch.Execute) => Assert.IsType<Func<ExcelContext, CancellationToken, OperationResult>>(
-                args![0])(context, cancellation.Token),
-            _ => throw new NotSupportedException(method.Name)
-        });
-
+        using var batch = Batch(workbook, cancellation.Token);
         var commands = new SheetCommands();
         switch (nativeOutcome)
         {
@@ -161,5 +161,20 @@ public sealed class SheetDeleteConfirmationTests
         Assert.Equal(expectedWrites, visibilityWrites);
         if (worksheets.Contains(target) && nativeOutcome != "rollback-fails")
             Assert.Equal(initialVisibility, currentVisibility);
+    }
+
+    private static IExcelBatch Batch(Excel.Workbook workbook, CancellationToken token)
+    {
+        var application = ExcelInterfaceProxy.Create<Excel.Application>((method, _) => method.Name == "get_International"
+            ? "General" : throw new NotSupportedException(method.Name), typeof(ExcelContext).Assembly);
+        var context = new ExcelContext("fixture.xlsx", application, workbook);
+        return ExcelInterfaceProxy.Create<IExcelBatch>((method, args) => method.Name switch
+        {
+            nameof(IDisposable.Dispose) => null,
+            "get_WorkbookPath" => context.WorkbookPath,
+            nameof(IExcelBatch.Execute) => Assert.IsType<Func<ExcelContext, CancellationToken, OperationResult>>(
+                args![0])(context, token),
+            _ => throw new NotSupportedException(method.Name)
+        });
     }
 }
