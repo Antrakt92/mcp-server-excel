@@ -44,10 +44,12 @@ class NavigationTests(unittest.TestCase):
         self.opens = []
         self.fault = None
 
-    def calibrated_sample(self, hwnd, points, allowed, on_tick, calibration):
-        on_tick(6)
-        on_tick(10)
-        on_tick(15)
+    def calibrated_sample(self, hwnd, points, allowed, on_tick, calibration, seconds=0.35):
+        # Allow 25 ms per sample on a busy desktop, including a frame after the final move.
+        ticks = int(seconds / 0.025)
+        self.assertGreater(ticks, 16)
+        for index in range(ticks):
+            on_tick(index)
         gold = self.owner.read_pixels.return_value
         return {"first": gold, "last": next(iter(allowed - {gold})), "calibrationSamples": 1,
                 "expectedStates": [{"samples": 1}, {"samples": 1}]}
