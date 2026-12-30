@@ -745,7 +745,10 @@ def run_navigation(owner, app, directory, workbook, path):
                 elif index == 15:
                     owner.move(native_target, *target_point)
 
-            trace = owner.sample(menu, (sample_point,), {gold, blue}, on_tick=change_hover, calibration=gray)
+            # Tick 15 dispatches the last move. Leave time to observe the repaint
+            # even when desktop scheduling and window checks exceed the 10 ms sleep.
+            trace = owner.sample(menu, (sample_point,), {gold, blue}, seconds=1.0,
+                                 on_tick=change_hover, calibration=gray)
             if len(calibration_times) == 2:
                 trace["calibrationDispatchIntervalMs"] = round((calibration_times[1] - calibration_times[0]) * 1000)
             write_json(directory / "hover-control.json", trace)
