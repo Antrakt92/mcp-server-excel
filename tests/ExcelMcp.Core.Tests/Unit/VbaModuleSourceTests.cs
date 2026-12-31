@@ -158,9 +158,22 @@ public sealed class VbaModuleSourceTests
     }
 
     [Theory]
+    [InlineData("x = Array(\"a\",\"b\")", "X = Array(\"a\", \"b\")")]
+    [InlineData("Cells(1,field)", "Cells(1, Field)")]
+    [InlineData("x = F(1,2,G(3,4)) 'a,b", "x = F(1, 2, G(3, 4)) 'a,b")]
+    public void ReadBack_AcceptsEditorArgumentSpacing(string supplied, string stored) =>
+        Assert.Null(VbaModuleSource.FindReadBackMismatch(supplied, stored));
+
+    [Theory]
+    [InlineData("Cells(1,field)", "Cells(1, other)", "sourceChanged")]
+    [InlineData("Cells(1, field)", "Cells(1,field)", "codeSpacing")]
+    [InlineData("Cells(1,field)", "Cells(1,  field)", "codeSpacing")]
+    [InlineData("Cells(1,field)", "Cells(1,\tfield)", "codeSpacing")]
+    [InlineData("Rem x,y", "Rem x, y", "sourceChanged")]
+    [InlineData("x = [a,b]", "x = [a, b]", "sourceChanged")]
+    [InlineData("x = #Jan 1,2024#", "x = #Jan 1, 2024#", "sourceChanged")]
     [InlineData("x  = 1", "X = 1", "codeSpacing")]
     [InlineData("x\t  = 1", "X = 1", "codeSpacing")]
-    [InlineData("x = Array(\"a\",\"b\")", "X = Array(\"a\", \"b\")", "codeSpacing")]
     [InlineData("x = Array(\"a\", \t\"b\")", "X = Array(\"a\",\"b\")", "codeSpacing")]
     [InlineData("x = Array(\"a,b\")", "X = Array(\"a, b\")", "sourceChanged")]
     [InlineData("x = Array(\"a\",_) \n", "X = Array(\"a\", _) \n", "sourceChanged")]

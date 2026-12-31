@@ -19,6 +19,7 @@ python scripts/tests/native/isolated_excel_ui.py --excel $excelExecutable --dire
 | --- | --- |
 | `isolation` | A new Excel process, its native workbook window and the synthetic startup sheet belong to the private desktop. |
 | `sample` | The requested client-area pixels are readable from that window's device context over a bounded interval. |
+| `form-controls` | An addressed click selects a real Excel option button (xlOptionButton). Its OnAction handler records Application.Caller. A double-click on the Product header cell C1 fires Worksheet_BeforeDoubleClick. Both handlers must run exactly once and report the expected targets. This fixture does not test push buttons, ActiveX, or arbitrary workbooks. |
 | `navigation` | The named worksheet shape opens a modeless VBA menu. The addressed menu click moves the bound workbook to the expected sheet on the first attempt after activating each of two windows. The second window freezes the first row and column at 125% zoom. Escape stays on the starting sheet. Save As invalidates the old binding and the route works after a new native window bind. |
 | `compile` | VBE's compile command completes for the selected synthetic project and remains disabled on a second observation of that same project and code pane. |
 | `compile-error` | VBE reports the expected undefined procedure in the selected synthetic project. The runner confirms that the matched dialog closes. |

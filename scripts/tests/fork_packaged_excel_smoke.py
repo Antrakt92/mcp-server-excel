@@ -89,6 +89,9 @@ CounterValue = runCount
 End Function
 
 Public Function PackagedValue(ByVal token As Variant, ByVal amount As Variant) As String
+Dim field As Long
+field = 2
+If ThisWorkbook.Worksheets(1).Cells(1,field).Column <> field Then Exit Function
 PackagedValue = CStr(token) & ":" & CStr(amount)
 End Function
 
@@ -179,6 +182,8 @@ Open path For Binary Access Read As #handle
 source = Space$(LOF(handle))
 Get #handle, , source
 Close #handle
+VerifyInterface = "argument-spacing"
+If InStr(1, source, vbCrLf & "If ThisWorkbook.Worksheets(1).Cells(1, field).Column <> field Then Exit Function" & vbCrLf, vbTextCompare) = 0 Then Exit Function
 VerifyInterface = "procedure-body"
 If InStr(source, vbCrLf & "    Debug.Print 271828" & vbCrLf) = 0 Then Exit Function
 VerifyInterface = "description"
@@ -324,7 +329,8 @@ def verify_saved_controls(host, path, identities, saved_hash):
     identifier = selected[0][0]
     host.native.capture(required=True)
     outcome = invoke_probe(host, identifier, "VerifyInterface").get("value")
-    if outcome in ("form-type", "form-caption", "form-controls", "button-caption", "button-type", "button-action", "procedure-body", "description", "shortcut"):
+    if outcome in ("form-type", "form-caption", "form-controls", "button-caption", "button-type", "button-action",
+                   "argument-spacing", "procedure-body", "description", "shortcut"):
         raise SmokeError(f"Reopened VBA fixture differs at {outcome}.")
     require(outcome == "verified", "The reopened VBA fixture could not be verified.")
     verify_packaged_controls(host, identifier)
@@ -1032,7 +1038,7 @@ class ParserTests(unittest.TestCase):
                 require(args.get("workbook_session_id", identifier) == "reopened", "The replaced fixture identifier was ignored.")
                 procedure = args.get("procedure_name", args.get("procedureName"))
                 if procedure.endswith("VerifyInterface"):
-                    return {"returnKind": "string", "value": "shortcut" if self.wrong == "shortcut" else "verified"}
+                    return {"returnKind": "string", "value": self.wrong if self.wrong in ("shortcut", "argument-spacing") else "verified"}
                 value = "=7|0" if procedure.endswith("PackagedNameState") else f"{CHART_TITLE}|16|12|1|{0xAC6824}|2.5|0"
                 return {"returnKind": "string", "value": "stale" if self.wrong == "native" else value}
 
@@ -1047,12 +1053,14 @@ class ParserTests(unittest.TestCase):
                 return {"sha256": "changed" if self.wrong == "file" else "saved"}
 
         for id_key in (McpHost.id_key, CliHost.id_key):
-            for wrong in (None, "native", "file", "security", "shortcut"):
+            for wrong in (None, "native", "file", "security", "shortcut", "argument-spacing"):
                 with self.subTest(entry_point=id_key, wrong=wrong):
                     host = Host(wrong, id_key)
                     if wrong:
-                        with self.assertRaises(SmokeError):
+                        with self.assertRaises(SmokeError) as failure:
                             verify_saved_controls(host, Path("synthetic.xlsm"), Identities(wrong), "saved")
+                        if wrong in ("shortcut", "argument-spacing"):
+                            self.assertIn(wrong, str(failure.exception))
                         self.assertNotIn("named_range_protection_passed", host.report)
                         self.assertNotIn("chart_controls_passed", host.report)
                     else:

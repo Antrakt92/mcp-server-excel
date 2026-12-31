@@ -8,7 +8,7 @@ from zipfile import ZipFile
 
 from isolated_excel_ui import (
     ExcelOwner, ProbeError, bounded_points, check_synthetic_compile_dialog, color_state, confirm_excel_exit,
-    OPEN_SHAPE, SOURCE_SHEET, click_menu_shape, connect_startup, failure_record, write_startup_book,
+    OPEN_SHAPE, SOURCE_SHEET, click_synthetic_shape, connect_startup, double_click_header, failure_record, write_startup_book,
 )
 
 
@@ -86,11 +86,61 @@ class IsolatedExcelUiTests(unittest.TestCase):
                                 click=lambda hwnd, pt: clicks.append((hwnd, pt)))
         return owner, app, window, book, clicks
 
+    def test_header_double_click_requires_verified_cell_and_window(self):
+        for fault in (None, "wrong_cell", "wrong_sheet", "another_book", "occlusion", "client_change", "panes"):
+            with self.subTest(fault=fault):
+                owner, app, window, book, clicks = self.menu_target()
+                cell = SimpleNamespace(Left=100, Top=0, Width=48, Height=16, Address="$C$1",
+                                       Parent=SimpleNamespace(Name=SOURCE_SHEET, Parent=SimpleNamespace(FullName=str(book))))
+                pane = window.Panes.Item(2)
+                window.Panes = SimpleNamespace(Count=2 if fault == "panes" else 1, Item=lambda _: pane)
+                window.RangeFromPoint = lambda x, y: cell
+                owner.click = lambda hwnd, pt, double: clicks.append((hwnd, pt, double))
+                if fault == "wrong_cell":
+                    cell.Address = "$C$2"
+                elif fault == "wrong_sheet":
+                    cell.Parent.Name = "Another"
+                elif fault == "another_book":
+                    cell.Parent.Parent.FullName = "another.xlsm"
+                elif fault == "occlusion":
+                    owner.check_hit = lambda hwnd, pt: (12, pt)
+                elif fault == "client_change":
+                    clients = iter((11, 12))
+                    owner.client = lambda frame: next(clients)
+                if fault:
+                    with self.assertRaises(ProbeError):
+                        double_click_header(owner, app, window, book, cell)
+                    self.assertEqual(clicks, [])
+                else:
+                    double_click_header(owner, app, window, book, cell)
+                    self.assertEqual(clicks, [(11, (248, 16), True)])
+
+    def test_click_messages_recheck_owner_before_each_dispatch(self):
+        for stale in (False, True):
+            with self.subTest(stale=stale):
+                sent = []
+                gui = SimpleNamespace(GetClientRect=lambda hwnd: (0, 0, 200, 200),
+                                      PostMessage=lambda *args: sent.append(args))
+                con = SimpleNamespace(WM_MOUSEMOVE=1, WM_LBUTTONDOWN=2, WM_LBUTTONUP=3, WM_LBUTTONDBLCLK=4)
+
+                def verify(hwnd):
+                    if stale and len(sent) >= 3:
+                        raise ProbeError("owner_changed")
+
+                owner = SimpleNamespace(assert_window=verify, windows=SimpleNamespace(gui=gui, con=con))
+                if stale:
+                    with self.assertRaisesRegex(ProbeError, "owner_changed"):
+                        ExcelOwner.click(owner, 11, (32, 13), double=True)
+                else:
+                    ExcelOwner.click(owner, 11, (32, 13), double=True)
+                messages = [(1, 0), (2, 1), (3, 0)] + ([] if stale else [(4, 1), (3, 0)])
+                self.assertEqual(sent, [(11, msg, flags, 32 | (13 << 16)) for msg, flags in messages])
+
     def test_pane_hit_checks_shape_before_single_client_click(self):
         owner, app, window, book, clicks = self.menu_target()
         observed = []
         window.RangeFromPoint = lambda x, y: observed.append((x, y)) or app.ActiveSheet.Shapes.Item(OPEN_SHAPE)
-        hit = click_menu_shape(owner, app, window, book)
+        hit = click_synthetic_shape(owner, app, window, book)
         self.assertEqual(hit, {"pane": 2, "zoom": 125, "frozen": True, "shapeId": 42})
         self.assertEqual(len(set(observed)), 5)
         self.assertEqual(observed[-1], (302, 204))
@@ -106,11 +156,11 @@ class IsolatedExcelUiTests(unittest.TestCase):
                                          ShapeRange=SimpleNamespace(Count=count, Item=lambda index: wrapped))
                 window.RangeFromPoint = lambda x, y: legacy
                 if count == 1 and shape_id == 42:
-                    click_menu_shape(owner, app, window, book)
+                    click_synthetic_shape(owner, app, window, book)
                     self.assertEqual(clicks, [(11, (292, 184))])
                 else:
                     with self.assertRaises(ProbeError):
-                        click_menu_shape(owner, app, window, book)
+                        click_synthetic_shape(owner, app, window, book)
                     self.assertEqual(clicks, [])
 
     def test_ambiguous_clipped_and_obscured_targets_never_click(self):
@@ -143,7 +193,7 @@ class IsolatedExcelUiTests(unittest.TestCase):
                 else:
                     owner.windows.gui.GetClientRect = lambda hwnd: (0, 0, 310, 300)
                 with self.assertRaises(ProbeError):
-                    click_menu_shape(owner, app, window, book)
+                    click_synthetic_shape(owner, app, window, book)
                 self.assertEqual(clicks, [])
 
     def test_startup_fixture_has_one_synthetic_sheet_and_no_macro_or_links(self):
