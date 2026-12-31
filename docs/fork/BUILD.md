@@ -197,10 +197,10 @@ alone misses this incompatibility. Run the Service test
 `StreamJsonRpc_LoadsWithResolvedMessagePackDependencies` when updating either
 package, then verify the CLI and MCP packages.
 
-The introduction pins HyperFrames 0.10.69 and the World Bank briefing pins
-0.10.71. Project checks and short preview
-renders passed for the tracked assets. The World Bank video uses the tracked
-substitute clips unless the original footage has been prepared locally.
+The introduction and the World Bank briefing both pin HyperFrames 0.10.85.
+Project checks and short preview renders passed for the tracked assets.
+The World Bank video uses the tracked substitute clips unless the original
+footage has been prepared locally.
 
 Issue Triage is compiled from its Markdown source with gh-aw 1.4.8. See the
 [setup instructions](../../.github/workflows/docs/issue-triage-setup.md) for
