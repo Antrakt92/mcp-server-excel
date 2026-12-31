@@ -86,7 +86,7 @@ class NavigationTests(unittest.TestCase):
             ui.require(result, code)
             return result
 
-        with (patch.object(ui, "click_menu_shape", self.open_shape),
+        with (patch.object(ui, "click_synthetic_shape", self.open_shape),
               patch.object(ui, "bounded_wait", observe), patch.object(ui, "write_json"),
               patch.object(ui.time, "monotonic", side_effect=[1.0, 1.04])):
             return ui.run_navigation(self.owner, self.app, self.path.parent, self.book, self.path)

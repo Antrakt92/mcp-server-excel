@@ -130,6 +130,7 @@ def color_state(colors, allowed):
 MENU_CAPTION = "ExcelMcp Synthetic Navigation"
 COMPILE_MODULE = "ExcelMcpProbe"
 MENU_FORM = "ExcelMcpProbeMenu"
+CALLER_BUTTON = "SyntheticCallerButton"
 OPEN_SHAPE = "OpenSyntheticMenu"
 TARGET_CONTROL = "MenuDestination"
 SOURCE_SHEET = "Origin"
@@ -300,14 +301,17 @@ class ExcelOwner:
         self.assert_window(clients[0])
         return clients[0]
 
-    def click(self, hwnd, point):
+    def click(self, hwnd, point, *, double=False):
         api = self.windows
         self.assert_window(hwnd)
         _, _, width, height = api.gui.GetClientRect(hwnd)
         x, y = bounded_points((point,), width, height)[0]
         require(x <= 32767 and y <= 32767, "click_message_coordinate_out_of_bounds")
         packed = x | (y << 16)
-        for message, flags in ((api.con.WM_MOUSEMOVE, 0), (api.con.WM_LBUTTONDOWN, 1), (api.con.WM_LBUTTONUP, 0)):
+        messages = [(api.con.WM_MOUSEMOVE, 0), (api.con.WM_LBUTTONDOWN, 1), (api.con.WM_LBUTTONUP, 0)]
+        if double:
+            messages.extend(((api.con.WM_LBUTTONDBLCLK, 1), (api.con.WM_LBUTTONUP, 0)))
+        for message, flags in messages:
             self.assert_window(hwnd)
             api.gui.PostMessage(hwnd, message, flags, packed)
 
@@ -633,13 +637,13 @@ def compile_project(owner, app, path, project, component, directory, expect_erro
             "projectBound": True, "hwnd": vbe_window}
 
 
-def click_menu_shape(owner, app, window, path):
-    """Address only the synthetic rectangle, never a cell or another shape."""
+def click_synthetic_shape(owner, app, window, path, shape_name=OPEN_SHAPE):
+    """Address only the synthetic shape, never a cell or another shape."""
     frame = window.Hwnd
     owner.assert_active(app, frame, path, SOURCE_SHEET)
     client = owner.client(frame)
     gui = owner.windows.gui
-    shape = app.ActiveSheet.Shapes.Item(OPEN_SHAPE)
+    shape = app.ActiveSheet.Shapes.Item(shape_name)
     shape_id = shape.ID
     left, top = shape.Left, shape.Top
     right, bottom = left + shape.Width, top + shape.Height
@@ -664,12 +668,12 @@ def click_menu_shape(owner, app, window, path):
         point = gui.ScreenToClient(client, screen)
         bounded_points((point,), width, height)
         hit = window.RangeFromPoint(*screen)
-        # Native Excel may return a legacy Rectangle instead of a Shape.
-        if getattr(hit, "ID", None) is None and getattr(hit, "Name", None) == OPEN_SHAPE:
+        # Native Excel may return a legacy drawing object instead of a Shape.
+        if getattr(hit, "ID", None) is None and getattr(hit, "Name", None) == shape_name:
             shapes = hit.ShapeRange
             require(shapes.Count == 1, "synthetic_hit_shape_range_ambiguous")
             hit = shapes.Item(1)
-        require(getattr(hit, "ID", None) == shape_id and hit.Name == OPEN_SHAPE
+        require(getattr(hit, "ID", None) == shape_id and hit.Name == shape_name
                 and hit.Parent.Name == SOURCE_SHEET and Path(hit.Parent.Parent.FullName).resolve() == path.resolve(),
                 "synthetic_shape_hit_unconfirmed")
         require(owner.check_hit(client, point) == (client, point), "shape_point_occluded")
@@ -677,6 +681,65 @@ def click_menu_shape(owner, app, window, path):
     require(owner.client(frame) == client, "excel_document_client_changed")
     owner.click(client, point)
     return evidence
+
+
+def double_click_header(owner, app, window, path, header):
+    frame = window.Hwnd
+    owner.assert_active(app, frame, path, SOURCE_SHEET)
+    client = owner.client(frame)
+    require(window.Panes.Count == 1, "header_pane_ambiguous")
+    pane = window.Panes.Item(1)
+    screen = (pane.PointsToScreenPixelsX(round(header.Left + header.Width / 2)),
+              pane.PointsToScreenPixelsY(round(header.Top + header.Height / 2)))
+    point = owner.windows.gui.ScreenToClient(client, screen)
+    hit = window.RangeFromPoint(*screen)
+    require(getattr(hit, "Address", None) == "$C$1" and hit.Parent.Name == SOURCE_SHEET
+            and Path(hit.Parent.Parent.FullName).resolve() == path.resolve(), "header_hit_unconfirmed")
+    require(owner.check_hit(client, point) == (client, point), "header_point_occluded")
+    owner.assert_active(app, frame, path, SOURCE_SHEET)
+    require(owner.client(frame) == client, "excel_document_client_changed")
+    owner.click(client, point, double=True)
+
+
+def run_form_controls(owner, app, workbook, path, project, component):
+    sheet = workbook.Worksheets(SOURCE_SHEET)
+    header = sheet.Range("C1")
+    header.Value = "Product"
+    anchor = sheet.Range("C4")
+    # xlOptionButton. Leave its caption empty so all five probes hit the control itself.
+    button = sheet.Shapes.AddFormControl(7, anchor.Left, anchor.Top, 16, 16)
+    button.Name = CALLER_BUTTON
+    button.TextFrame.Characters().Text = ""
+    component.CodeModule.AddFromString(
+        "Public Sub RecordCaller()\r\n"
+        f'    With ThisWorkbook.Worksheets("{SOURCE_SHEET}")\r\n'
+        '        .Range("A2").Value = Application.Caller\r\n'
+        '        .Range("B2").Value = .Range("B2").Value + 1\r\n'
+        "    End With\r\nEnd Sub")
+    project.VBComponents.Item(sheet.CodeName).CodeModule.AddFromString(
+        "Private Sub Worksheet_BeforeDoubleClick(ByVal Target As Range, Cancel As Boolean)\r\n"
+        "    Cancel = True\r\n"
+        '    Me.Range("A3").Value = Target.Address\r\n'
+        '    Me.Range("B3").Value = Me.Range("B3").Value + 1\r\nEnd Sub')
+    button.OnAction = f"'{workbook.Name}'!{COMPILE_MODULE}.RecordCaller"
+    workbook.Save()
+    app.EnableEvents = True
+    window = app.ActiveWindow
+    frame = window.Hwnd
+    require(button.FormControlType == 7 and button.ControlFormat.Value == -4146, "option_button_not_off")
+    require(sheet.Range("A2:B3").Value == ((None, None), (None, None)),
+            "form_control_baseline_invalid")
+    evidence = click_synthetic_shape(owner, app, window, path, CALLER_BUTTON)
+    bounded_wait(lambda: sheet.Range("B2").Value, 3, "button_click_not_observed")
+    require(button.ControlFormat.Value == 1, "option_button_not_selected")
+    require(sheet.Range("A2:B3").Value == ((CALLER_BUTTON, 1), (None, None)), "button_caller_unconfirmed")
+    double_click_header(owner, app, window, path, header)
+    bounded_wait(lambda: sheet.Range("B3").Value, 3, "header_double_click_not_observed")
+    owner.assert_active(app, frame, path, SOURCE_SHEET)
+    (caller, clicks), (address, doubles) = sheet.Range("A2:B3").Value
+    require((caller, clicks, address, doubles) == (CALLER_BUTTON, 1, "$C$1", 1), "form_control_result_mismatch")
+    return {"controlType": "xlOptionButton", "caller": caller, "buttonClicks": clicks, "selected": True,
+            "header": address, "doubleClicks": doubles, "shapeHit": evidence}
 
 
 def run_navigation(owner, app, directory, workbook, path):
@@ -709,7 +772,7 @@ def run_navigation(owner, app, directory, workbook, path):
         if frame == second_window.Hwnd:
             require(window.FreezePanes and window.SplitRow == 1 and window.SplitColumn == 1
                     and window.Zoom == 125 and window.Panes.Count == 4, "frozen_view_unconfirmed")
-        hit = click_menu_shape(owner, app, window, path)
+        hit = click_synthetic_shape(owner, app, window, path)
         menu = bounded_wait(active_menu, 5, "synthetic_menu_did_not_open")
         require(api.gui.GetWindow(menu, api.con.GW_OWNER) == frame, "menu_not_owned_by_active_workbook_window")
         return frame, menu, marker, hit
@@ -880,7 +943,7 @@ def worker(directory, desktop, scenario):
     phase = "initialize"
     api.com.CoInitialize()
     try:
-        if scenario == "navigation":
+        if scenario in ("navigation", "form-controls"):
             # Keep Excel's physical pixels and addressed messages in the same units on this disposable thread.
             set_context = api.user.SetThreadDpiAwarenessContext
             set_context.argtypes = [ctypes.c_void_p]
@@ -946,13 +1009,15 @@ def run_scenario(owner, app, directory, scenario):
         require(0xFFFFFFFF not in reference, "reference_sample_invalid")
         result["sample"] = owner.sample(client, points, {reference})
         require(result["sample"]["counts"]["expected"] > 0, "reference_colors_not_observed")
-    if scenario in ("compile", "compile-error", "navigation", "form-packages"):
+    if scenario in ("compile", "compile-error", "navigation", "form-controls", "form-packages"):
         compile_case = scenario in ("compile", "compile-error")
         workbook, path, project, component = prepare_macro_fixture(
-            owner, app, directory, not compile_case, compile_error=scenario == "compile-error")
+            owner, app, directory, scenario in ("navigation", "form-packages"), compile_error=scenario == "compile-error")
         if compile_case:
             result["compile"] = compile_project(
                 owner, app, path, project, component, directory, expect_error=scenario == "compile-error")
+        elif scenario == "form-controls":
+            result["formControls"] = run_form_controls(owner, app, workbook, path, project, component)
         elif scenario == "navigation":
             result["navigation"] = run_navigation(owner, app, directory, workbook, path)
         else:
@@ -1046,7 +1111,7 @@ def main():
     parser.add_argument("--excel", type=Path, help="Absolute path to installed EXCEL.EXE")
     parser.add_argument("--directory", type=Path, required=True, help="New, private working directory")
     parser.add_argument("--scenario",
-                        choices=("isolation", "sample", "compile", "compile-error", "navigation", "form-packages"),
+                        choices=("isolation", "sample", "compile", "compile-error", "navigation", "form-controls", "form-packages"),
                         default="isolation")
     parser.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--desktop", help=argparse.SUPPRESS)

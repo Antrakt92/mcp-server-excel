@@ -663,12 +663,33 @@ End Sub";
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task ScriptCommands_ReplaceModule_ReportsCommaSpacingAfterWrite(bool fullRewrite)
+    public void ScriptCommands_AcceptEditorCommaSpacing(bool fullRewrite)
     {
         string moduleName = fullRewrite ? "CommaRewriteProbe" : "CommaSpacingProbe";
-        const string beforeSource = "Public Sub CommaProbe()\n    Debug.Print Array(\"a\", \"initial\")(0)\nEnd Sub";
+        const string beforeSource = "Public Sub CommaProbe()\n    Dim field As Long\n    Debug.Print Cells(1,field).Value\nEnd Sub";
         string declaration = fullRewrite ? "Public Sub CommaProbe(ByVal value As Long)" : "Public Sub CommaProbe()";
         string replacement = declaration + "\n    Debug.Print Array(\"a\",\"b\")(0)\nEnd Sub";
+        Import(_fixture.BatchToken, moduleName, beforeSource);
+        var before = RequireSuccess(_scriptCommands.View(_fixture.BatchToken, moduleName));
+        Assert.Contains("Cells(1, field)", before.Code, StringComparison.OrdinalIgnoreCase);
+
+        var result = RequireSuccess(_scriptCommands.ReplaceModule(_fixture.BatchToken, moduleName, before.SourceHash, replacement));
+        var after = RequireSuccess(_scriptCommands.View(_fixture.BatchToken, moduleName));
+        Assert.Contains("Array(\"a\", \"b\")", after.Code, StringComparison.Ordinal);
+        Assert.NotEqual(before.SourceHash, after.SourceHash);
+        Assert.Equal(after.SourceHash, result.SourceHash);
+        Assert.Equal(fullRewrite, result.Message!.Contains("assigned shortcuts", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ScriptCommands_ReplaceModule_ReportsOtherSpacingAfterWrite(bool fullRewrite)
+    {
+        string moduleName = fullRewrite ? "SpacingRewriteProbe" : "OtherSpacingProbe";
+        const string beforeSource = "Public Sub SpacingProbe()\n    Debug.Print Array(\"a\", \"initial\")(0)\nEnd Sub";
+        string declaration = fullRewrite ? "Public Sub SpacingProbe(ByVal value As Long)" : "Public Sub SpacingProbe()";
+        string replacement = declaration + "\n    Debug.Print  Array(\"a\", \"b\")(0)\nEnd Sub";
         Import(_fixture.BatchToken, moduleName, beforeSource);
         var before = RequireSuccess(_scriptCommands.View(_fixture.BatchToken, moduleName));
 

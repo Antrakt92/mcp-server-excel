@@ -143,6 +143,12 @@ result warns when a rewrite can discard assigned shortcuts or other macro
 options, even if source verification fails. Prefer `replace-procedure` when
 editing an individual procedure.
 
+VBA import, module replacement and procedure replacement accept one space
+inserted by the editor after a comma in code, such as `Cells(1,field)` becoming
+`Cells(1, field)`. Strings, comments and bracketed expressions remain strict.
+Lines with a hash sign in the code portion stay conservative. Use the actual
+source hash from Excel for the next edit.
+
 If source read-back differs after a VBA edit, inspect `partialState.firstDifferentLine`
 and `partialState.mismatchKind`. The line number is relative to the supplied
 module or procedure after input normalization. `codeSpacing` identifies spacing

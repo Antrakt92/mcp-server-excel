@@ -211,12 +211,10 @@ internal static class VbaModuleSource
                 return (firstDifferentLine ?? index + 1, "sourceChanged");
 
             if (ignoreIdentifierCase)
-            {
                 expectedLine = CanonicalLine(expectedLine, comment);
-                observedLine = CanonicalLine(observedLine, CommentStart(observedLine));
-                if (expectedLine == observedLine)
-                    continue;
-            }
+            observedLine = CanonicalLine(observedLine, CommentStart(observedLine), expectedLine, ignoreIdentifierCase);
+            if (expectedLine == observedLine)
+                continue;
             if (allowTrimmedCodeLineEnds && EditorTrimmedCodeLineEnd(expectedLine, observedLine))
                 continue;
 
@@ -384,8 +382,11 @@ internal static class VbaModuleSource
         return trimmed.Length >= 2 && trimmed[^1] == '_' && char.IsWhiteSpace(trimmed[^2]);
     }
 
-    private static string CanonicalLine(string line, int comment)
+    private static string CanonicalLine(string line, int comment, string? supplied = null, bool ignoreCase = true)
     {
+        // Only discard a space inserted by VBE before an argument. Never remove
+        // supplied whitespace or normalize date literals and continuation markers.
+        bool checkCommas = supplied is not null && !line.AsSpan(0, comment).Contains('#');
         var result = new StringBuilder(line.Length);
         bool quoted = false;
         for (int index = 0; index < comment; index++)
@@ -397,12 +398,17 @@ internal static class VbaModuleSource
                 result.Append(line, start, index - start + 1);
                 continue;
             }
-            result.Append(quoted ? character : char.ToUpperInvariant(character));
+            if (checkCommas && !quoted && character == ' ' && index > 0 && line[index - 1] == ',' &&
+                index + 1 < comment && line[index + 1] != '_' && !char.IsWhiteSpace(line[index + 1]) &&
+                result.Length < supplied!.Length && !char.IsWhiteSpace(supplied[result.Length]))
+                continue;
+
+            result.Append(quoted || !ignoreCase ? character : char.ToUpperInvariant(character));
             if (character == '"') quoted = !quoted;
         }
         if (comment < line.Length)
         {
-            if (line[comment] == '\'') result.Append(line.AsSpan(comment));
+            if (!ignoreCase || line[comment] == '\'') result.Append(line.AsSpan(comment));
             else result.Append("REM").Append(line.AsSpan(comment + 3));
         }
         return result.ToString();
