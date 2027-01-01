@@ -8,7 +8,7 @@ namespace Sbroenne.ExcelMcp.ComInterop.Session;
 
 internal static class ExcelDialogProbe
 {
-    private const string VbeWindowClass = "wndclass_desked_gsk";
+    internal const string VbeWindowClass = "wndclass_desked_gsk";
 
     internal enum DialogKind
     {

@@ -6,6 +6,14 @@ schema or CLI help before using an option with an older installed release.
 For a worked example, open the [optional Excel MCP skill](skills/excel-mcp/SKILL.md).
 It contains six short guides you can use independently of your client.
 
+## Observe an Excel window
+
+Use `window_read` with `get-context` for passive inspection. Use `window` with
+`get-view` for scroll and selection details when activating the target is acceptable.
+For visible VBA panels, see [form capture](../reference/screenshot.md#actions).
+The [isolated UI scenarios](ISOLATED-EXCEL-UI.md) are developer tests on synthetic
+workbooks. They do not give an agent arbitrary input access to user windows.
+
 ## Development build identity
 
 Before source validation, identify the checkout, branch/base and uncommitted

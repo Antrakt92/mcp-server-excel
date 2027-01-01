@@ -65,12 +65,14 @@ changes. Read the resulting rules rather than assuming the request was fully app
 
 ---
 
-## Screenshot (2 operations)
+## Screenshot (3 operations)
 
 - **Inspect appearance:** Capture a selected range or a worksheet's used cells and embedded charts from the live Excel window.
 - **Share an image:** Receive an image in MCP or return/save an image through the CLI.
 
-Capture briefly shows Excel and brings it forward. It requires an unlocked
+- **Inspect a modeless VBA UserForm:** Use its current window ID in a dedicated owned session to capture the form without activating it.
+
+Range and sheet capture briefly shows Excel and brings it forward. It requires an unlocked
 interactive desktop and can fail in a disconnected Remote Desktop session.
 Protected sheets are supported without modifying the workbook or clipboard.
 Large areas can be stitched or truncated; check the result before claiming

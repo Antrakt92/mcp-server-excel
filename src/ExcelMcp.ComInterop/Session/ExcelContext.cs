@@ -36,6 +36,28 @@ public sealed class ExcelContext
     /// </summary>
     public string WorkbookPath { get; }
 
+    internal void VerifySoleActiveWorkbook()
+    {
+        Excel.Workbooks? books = null;
+        Excel.ProtectedViewWindows? protectedViews = null;
+        Excel.Workbook? active = null;
+        try
+        {
+            books = App.Workbooks;
+            protectedViews = App.ProtectedViewWindows;
+            active = App.ActiveWorkbook;
+            if (books.Count != 1 || protectedViews.Count != 0 || !ReferenceEquals(active, Book) ||
+                !string.Equals(Book.FullName, WorkbookPath, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("This operation requires the original workbook as the only active workbook and no protected views.");
+        }
+        finally
+        {
+            ComUtilities.Release(ref active);
+            ComUtilities.Release(ref protectedViews);
+            ComUtilities.Release(ref books);
+        }
+    }
+
     /// <summary>
     /// Gets the Excel.Application COM object.
     /// </summary>

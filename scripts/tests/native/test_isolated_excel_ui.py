@@ -8,7 +8,7 @@ from zipfile import ZipFile
 
 from isolated_excel_ui import (
     ExcelOwner, ProbeError, bounded_points, check_synthetic_compile_dialog, color_state, confirm_excel_exit,
-    OPEN_SHAPE, SOURCE_SHEET, click_synthetic_shape, connect_startup, double_click_header, failure_record, write_startup_book,
+    OPEN_SHAPE, SOURCE_SHEET, click_synthetic_shape, connect_startup, double_click_cell, failure_record, write_startup_book,
 )
 
 
@@ -109,10 +109,10 @@ class IsolatedExcelUiTests(unittest.TestCase):
                     owner.client = lambda frame: next(clients)
                 if fault:
                     with self.assertRaises(ProbeError):
-                        double_click_header(owner, app, window, book, cell)
+                        double_click_cell(owner, app, window, book, cell, "$C$1")
                     self.assertEqual(clicks, [])
                 else:
-                    double_click_header(owner, app, window, book, cell)
+                    double_click_cell(owner, app, window, book, cell, "$C$1")
                     self.assertEqual(clicks, [(11, (248, 16), True)])
 
     def test_click_messages_recheck_owner_before_each_dispatch(self):
@@ -288,6 +288,9 @@ class IsolatedExcelUiTests(unittest.TestCase):
         self.assertEqual(check_synthetic_compile_dialog(owner, 10, 9), 12)
         self.assertIsNone(check_synthetic_compile_dialog(owner, 10, 8))
         original = labels[11]
+        labels[11] = "Compile error: Variable not defined"
+        self.assertIsNone(check_synthetic_compile_dialog(owner, 10, 9))
+        self.assertEqual(check_synthetic_compile_dialog(owner, 10, 9, variable_error=True), 12)
         labels[11] = "Compile error: Syntax error"
         self.assertIsNone(check_synthetic_compile_dialog(owner, 10, 9))
         labels[11] = original

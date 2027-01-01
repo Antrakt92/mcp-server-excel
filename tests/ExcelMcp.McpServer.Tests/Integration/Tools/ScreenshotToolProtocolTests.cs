@@ -48,6 +48,7 @@ public sealed class ScreenshotToolProtocolTests(RecordingProgramTransportFixture
     [InlineData("capture-sheet", false)]
     [InlineData("capture", true)]
     [InlineData("capture-sheet", true)]
+    [InlineData("capture-form", true)]
     public async Task Capture_ReturnsNativeImageAndPreservesActionInputs(string action, bool explicitInputs)
     {
         byte[] imageBytes = [1, 2, 3, 4];
@@ -70,7 +71,10 @@ public sealed class ScreenshotToolProtocolTests(RecordingProgramTransportFixture
         var expected = new Dictionary<string, object?>();
         if (explicitInputs)
         {
-            arguments["sheet_name"] = expected["sheetName"] = "Summary";
+            if (action == "capture-form")
+                arguments["form_window_id"] = expected["formWindowId"] = "0xABC";
+            else
+                arguments["sheet_name"] = expected["sheetName"] = "Summary";
             arguments["quality"] = expected["quality"] = "High";
             if (action == "capture")
                 arguments["range_address"] = expected["rangeAddress"] = "B2:C4";

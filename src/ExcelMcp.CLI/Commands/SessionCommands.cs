@@ -423,7 +423,7 @@ internal sealed class SessionProcessDiagnosticsCommand : AsyncCommand<SessionPro
         public bool IncludeCrashEvent { get; init; }
 
         [CommandOption("--include-windows")]
-        [Description("Sample top-level window visibility and bounds from the current desktop for the live owned Excel process.")]
+        [Description("Sample top-level windows of the live owned Excel process on the current desktop, including bounds, DPI, enabled state and same-process owner.")]
         public bool IncludeWindows { get; init; }
     }
 }

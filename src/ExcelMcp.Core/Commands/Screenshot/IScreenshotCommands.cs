@@ -53,6 +53,7 @@ public class ScreenshotResult : OperationResult
 /// Native frozen-pane separator lines can remain visible inside the captured range.
 ///
 /// ACTIONS:
+/// - capture-form: Capture an owned visible modeless VBA UserForm by its current window ID.
 /// - capture: Capture a specific range as an image
 /// - capture-sheet: Capture the worksheet's used cell range and embedded charts.
 ///
@@ -72,7 +73,7 @@ public class ScreenshotResult : OperationResult
 /// </summary>
 [ServiceCategory("Screenshot")]
 [McpTool("screenshot", Title = "Screenshot", Destructive = false, ReadOnly = true, Category = "visualization",
-    Description = "Capture Excel worksheet content as images for visual verification. Photographs the live Excel window, so the image shows exactly what Excel displays (formatting, charts, conditional formatting). Works on protected sheets and leaves the workbook and clipboard untouched, but requires an interactive desktop session. capture: one rectangular range (rangeAddress defaults to A1:Z30). capture-sheet: used cell area of worksheet plus embedded charts. Very large areas are truncated to the top-left portion, which the returned text reports. Returns the image directly as MCP image content. quality: Medium (default, JPEG 75% scale), High (PNG full scale), Low (JPEG 50% scale).")]
+    Description = "Capture Excel worksheet content as images for visual verification. Photographs the live Excel window, so the image shows exactly what Excel displays (formatting, charts, conditional formatting). Works on protected sheets and leaves the workbook and clipboard untouched, but requires an interactive desktop session. capture-form: visible modeless VBA UserForm in an owned session with one workbook. Pass formWindowId from MCP file_read (action process-diagnostics, include_windows=true) or CLI session process-diagnostics --include-windows. Does not activate or dismiss the form. Not available during a blocked call. capture: one rectangular range (rangeAddress defaults to A1:Z30). capture-sheet: used cell area of worksheet plus embedded charts. Very large areas are truncated to the top-left portion, which the returned text reports. Returns the image directly as MCP image content. quality: Medium (default, JPEG 75% scale), High (PNG full scale), Low (JPEG 50% scale).")]
 public interface IScreenshotCommands
 {
     /// <summary>
@@ -97,4 +98,11 @@ public interface IScreenshotCommands
     /// <returns>Screenshot result with base64 image data</returns>
     [ServiceAction("capture-sheet")]
     ScreenshotResult CaptureSheet(IExcelBatch batch, string? sheetName = null, ScreenshotQuality quality = ScreenshotQuality.Medium);
+
+    /// <summary>Capture one already-visible modeless VBA UserForm without showing or activating Excel.</summary>
+    /// <param name="batch">Owned workbook session containing only the target workbook.</param>
+    /// <param name="formWindowId">Current hexadecimal windowId of a visible vba-user-form from MCP file_read (action process-diagnostics, include_windows=true) or CLI session process-diagnostics --include-windows. Never use a title or a process ID.</param>
+    /// <param name="quality">Image quality, Medium by default.</param>
+    [ServiceAction("capture-form")]
+    ScreenshotResult CaptureForm(IExcelBatch batch, string formWindowId, ScreenshotQuality quality = ScreenshotQuality.Medium);
 }

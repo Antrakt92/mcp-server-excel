@@ -18,7 +18,8 @@ internal enum ExcelProcessWindowStatus
 
 internal readonly record struct ExcelProcessWindowBounds(int Left, int Top, int Right, int Bottom);
 
-internal sealed record ExcelProcessWindow(string WindowId, string Kind, bool IsVisible, ExcelProcessWindowBounds Bounds);
+internal sealed record ExcelProcessWindow(string WindowId, string Kind, bool IsVisible, ExcelProcessWindowBounds Bounds,
+    bool IsEnabled, uint? Dpi, string? OwnerWindowId);
 
 internal sealed record ExcelProcessWindowSnapshot(
     ExcelProcessWindowStatus Status, IReadOnlyList<ExcelProcessWindow> Windows,
@@ -60,6 +61,12 @@ internal static class ExcelProcessWindowProbe
 
                 var length = GetClassName(window, buffer, buffer.Length);
                 var isVisible = IsWindowVisible(window);
+                var enabled = IsWindowEnabled(window);
+                var dpi = GetDpiForWindow(window);
+                var owner = GetWindow(window, 4); // GW_OWNER, never return handles from another process.
+                var ownerId = owner != 0 && MatchesProcess(owner, identity.ProcessId) ? WindowId(owner) : null;
+                if (dpi == 0)
+                    incomplete = true;
                 if (length == 0 || !GetWindowRect(window, out var rect) || !MatchesProcess(window, identity.ProcessId))
                 {
                     incomplete = true;
@@ -68,12 +75,14 @@ internal static class ExcelProcessWindowProbe
 
                 var kind = buffer.AsSpan(0, length) switch
                 {
+                    "#32770" => "dialog",
+                    ExcelDialogProbe.VbeWindowClass => "vba-editor",
                     "XLMAIN" => "excel-main",
                     "ThunderDFrame" or "ThunderXFrame" => "vba-user-form",
                     _ => "other"
                 };
-                windows.Add(new("0x" + window.ToString("X", CultureInfo.InvariantCulture), kind, isVisible,
-                    new(rect.Left, rect.Top, rect.Right, rect.Bottom)));
+                windows.Add(new(WindowId(window), kind, isVisible,
+                    new(rect.Left, rect.Top, rect.Right, rect.Bottom), enabled, dpi == 0 ? null : dpi, ownerId));
                 return true;
             }, nint.Zero);
 
@@ -94,6 +103,18 @@ internal static class ExcelProcessWindowProbe
             return ExcelProcessWindowSnapshot.Unavailable;
         }
     }
+
+    internal static string WindowId(nint handle) => "0x" + handle.ToString("X", CultureInfo.InvariantCulture);
+
+    [DllImport("user32.dll")]
+    private static extern uint GetDpiForWindow(nint window);
+
+    [DllImport("user32.dll")]
+    private static extern nint GetWindow(nint window, uint command);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsWindowEnabled(nint window);
 
     private static bool MatchesProcess(nint window, int processId) =>
         GetWindowThreadProcessId(window, out var ownerProcessId) != 0 && ownerProcessId == processId;
