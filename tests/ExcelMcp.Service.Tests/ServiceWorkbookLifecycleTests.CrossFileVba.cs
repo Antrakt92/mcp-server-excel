@@ -61,7 +61,11 @@ public sealed partial class ServiceWorkbookLifecycleTests
             sessions[source] = 0;
             await WriteMarkerAsync(service, source, "Source marker");
             await CreateSheetAsync(service, source, "Keep");
-            const string moduleName = "Sheet1";
+            const string sourceSheet = "CarriesCode";
+            await SendAsync("sheet.rename", source, new { oldName = "Sheet1", newName = sourceSheet });
+            // Excel can leave CodeName empty until the new VBA project is materialized.
+            await SendAsync("vba.list", source, new { });
+            var moduleName = await ReadCodeNameAsync(source);
             var view = await SendAsync("vba.view", source, new { moduleName });
             using var module = JsonDocument.Parse(view.Result!);
             var expectedSourceHash = module.RootElement.GetProperty("sourceHash").GetString();
@@ -71,8 +75,7 @@ public sealed partial class ServiceWorkbookLifecycleTests
                 expectedSourceHash,
                 vbaCode = "Option Explicit\r\nPublic Function ReadOnlyMarker() As Long\r\n    ReadOnlyMarker = 17\r\nEnd Function"
             });
-            const string sourceSheet = "CarriesCode";
-            await SendAsync("sheet.rename", source, new { oldName = "Sheet1", newName = sourceSheet });
+            await AssertCodeOnSourceSheetAsync(source);
             await CloseSessionAsync(service, source, save: true);
             sessions.TryRemove(source, out _);
             string target = await CreateSessionAsync(service, targetFile);
@@ -102,8 +105,15 @@ public sealed partial class ServiceWorkbookLifecycleTests
                 else
                 {
                     Assert.Equal(nameof(OperationCompletionUnconfirmedException), response.ExceptionType);
-                    Assert.Contains("worksheet count", response.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+                    using var state = JsonDocument.Parse(response.PartialState!);
+                    Assert.Equal("unknown", state.RootElement.GetProperty("outcome").GetString());
+                    Assert.True(state.RootElement.GetProperty("retained").GetBoolean());
+                    Assert.False(state.RootElement.GetProperty("operation").GetProperty("executionPending").GetBoolean());
+                    Assert.Contains("destination worksheet count", response.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+                    Assert.Contains("worksheet count of 2, but Excel reported 1.", response.InnerError, StringComparison.Ordinal);
                 }
+                await AssertSheetsAsync(response.SessionId!, sourceFile, sourceSheet, "Keep");
+                await AssertSheetsAsync(response.SessionId!, targetFile, "Sheet1");
                 Assert.Equal(beforeSource, ReadSharedWorkbookBytes(sourceFile));
                 Assert.Equal(beforeTarget, ReadSharedWorkbookBytes(targetFile));
                 await CloseSessionAsync(service, response.SessionId!, save: false);
@@ -116,6 +126,12 @@ public sealed partial class ServiceWorkbookLifecycleTests
             // Some Excel versions can complete this transfer. Verify both saved files after reopening.
             Assert.Equal(".xlsm", extension);
             Assert.Null(response.SessionId);
+            if (!move)
+            {
+                using var copy = JsonDocument.Parse(response.Result!);
+                Assert.Equal(targetFile, copy.RootElement.GetProperty("targetFile").GetString(), ignoreCase: true);
+                Assert.Equal(sourceSheet, copy.RootElement.GetProperty("targetSheetName").GetString());
+            }
             await CheckSavedFileAsync(targetFile, true);
             await CheckSavedFileAsync(sourceFile, !move);
 
@@ -123,33 +139,56 @@ public sealed partial class ServiceWorkbookLifecycleTests
             {
                 var id = await OpenSessionAsync(service, path);
                 sessions[id] = 0;
-                var list = await SendAsync("sheet.list", id, new { });
-                using var result = JsonDocument.Parse(list.Result!);
-                var sheets = result.RootElement.GetProperty("worksheets").EnumerateArray().ToArray();
-                Assert.Equal(transferred ? 2 : 1, sheets.Length);
-                Assert.Equal(transferred, sheets.Any(sheet => sheet.GetProperty("name").GetString() == sourceSheet));
+                var original = path == targetFile ? "Sheet1" : "Keep";
+                await AssertSheetsAsync(id, path, transferred ? [sourceSheet, original] : [original]);
+                if (path == targetFile)
+                    Assert.Equal("Target marker", await ReadMarkerAsync(service, id));
                 if (transferred)
-                {
-                    var cells = await SendAsync("range.get-values", id, new { sheetName = sourceSheet, rangeAddress = "A1" });
-                    using var values = JsonDocument.Parse(cells.Result!);
-                    Assert.Equal("Source marker", values.RootElement.GetProperty("values")[0][0].GetString());
-
-                    // Excel may choose a new CodeName if the destination already has Sheet1.
-                    var scripts = await SendAsync("vba.list", id, new { });
-                    using var modules = JsonDocument.Parse(scripts.Result!);
-                    int markers = 0;
-                    foreach (var script in modules.RootElement.GetProperty("scripts").EnumerateArray())
-                    {
-                        var name = script.GetProperty("name").GetString();
-                        var read = await SendAsync("vba.view", id, new { moduleName = name });
-                        using var code = JsonDocument.Parse(read.Result!);
-                        if (code.RootElement.GetProperty("code").GetString()!.Contains("ReadOnlyMarker = 17", StringComparison.Ordinal))
-                            markers++;
-                    }
-                    Assert.Equal(1, markers);
-                }
+                    await AssertCodeOnSourceSheetAsync(id);
                 await CloseSessionAsync(service, id, save: false);
                 sessions.TryRemove(id, out _);
+            }
+
+            async Task AssertSheetsAsync(string id, string filePath, params string[] expected)
+            {
+                var list = await SendAsync("sheet.list", id, new { filePath });
+                using var result = JsonDocument.Parse(list.Result!);
+                var actual = result.RootElement.GetProperty("worksheets").EnumerateArray()
+                    .Select(sheet => sheet.GetProperty("name").GetString()).Order(StringComparer.Ordinal);
+                Assert.Equal(expected, actual);
+            }
+
+            async Task<string> ReadCodeNameAsync(string id)
+            {
+                var inspect = await SendAsync("workbook.inspect", id, new { includeApplication = true });
+                using var book = JsonDocument.Parse(inspect.Result!);
+                var sheet = Assert.Single(book.RootElement.GetProperty("applicationMap").GetProperty("worksheets")
+                    .EnumerateArray(), item => item.GetProperty("name").GetString() == sourceSheet);
+                var codeName = sheet.GetProperty("codeName").GetString();
+                Assert.False(string.IsNullOrWhiteSpace(codeName));
+                return codeName;
+            }
+
+            async Task AssertCodeOnSourceSheetAsync(string id)
+            {
+                Assert.Equal("Source marker", await ReadMarkerAsync(service, id, sourceSheet));
+                // Excel may assign a new CodeName because the target already has Sheet1.
+                var codeName = await ReadCodeNameAsync(id);
+                var scripts = await SendAsync("vba.list", id, new { });
+                using var modules = JsonDocument.Parse(scripts.Result!);
+                int markers = 0;
+                foreach (var script in modules.RootElement.GetProperty("scripts").EnumerateArray())
+                {
+                    var name = script.GetProperty("name").GetString();
+                    var read = await SendAsync("vba.view", id, new { moduleName = name });
+                    using var code = JsonDocument.Parse(read.Result!);
+                    if (code.RootElement.GetProperty("code").GetString()!.Contains("ReadOnlyMarker = 17", StringComparison.Ordinal))
+                    {
+                        Assert.Equal(codeName, name);
+                        markers++;
+                    }
+                }
+                Assert.Equal(1, markers);
             }
 
             async Task<ServiceResponse> SendAsync(string command, string id, object args)

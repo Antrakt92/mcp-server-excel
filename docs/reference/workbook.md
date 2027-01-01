@@ -415,6 +415,14 @@ An event-like name is not proof of registration. Check `applicationMap.vbaStatus
 and `applicationMap.limitations` before using empty lists. Locked or inaccessible
 projects are never unlocked. No VBA source is returned by the map.
 
+Before editing worksheet VBA, find the tab by `name` in `applicationMap.worksheets`
+and use its `codeName` as the module name. A tab named `Sheet1` can belong to
+module `Sheet2`. Check the mapping again after copying a sheet to another workbook.
+A new workbook can have blank code names until Excel loads the VBA project.
+If you plan to edit a trusted XLSM copy, use `vba_read.list` and inspect again.
+Excel can create an empty VBA project during this step, so skip it for inspection
+alone. If the mapping is still unclear, stop before writing.
+
 Each collection is bounded by `max_items` (default 50, maximum 100). Shape and
 procedure limits apply across the selected scope. The VBA scan reads at most
 20,000 lines. Select one sheet to narrow shape results. VBA is workbook-wide.

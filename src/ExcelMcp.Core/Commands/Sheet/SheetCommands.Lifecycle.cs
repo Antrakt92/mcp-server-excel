@@ -180,10 +180,12 @@ public partial class SheetCommands
             else
                 source.Copy(After: anchor);
 
+            int expected = count + 1;
+            VerifyWorksheetCount(worksheets, expected, "destination");
             string copiedName;
             try
             {
-                copied = FindCopiedWorksheet(worksheets, existing);
+                copied = FindCopiedWorksheet(worksheets, existing, expected);
                 copiedName = copied.Name;
             }
             catch (Exception ex)
@@ -211,15 +213,11 @@ public partial class SheetCommands
     }
 
     private static Excel.Worksheet FindCopiedWorksheet(
-        Excel.Sheets worksheets, HashSet<Excel.Worksheet> existing)
+        Excel.Sheets worksheets, HashSet<Excel.Worksheet> existing, int count)
     {
         Excel.Worksheet? copied = null;
         try
         {
-            int count = worksheets.Count;
-            if (count != existing.Count + 1)
-                throw new InvalidOperationException("Excel did not add exactly one worksheet.");
-
             for (int index = 1; index <= count; index++)
             {
                 Excel.Worksheet? worksheet = null;
@@ -490,13 +488,14 @@ public partial class SheetCommands
     {
         try
         {
-            if (worksheets.Count != expected)
-                throw new InvalidOperationException($"Excel did not update the {role} worksheet count as expected.");
+            int observed = worksheets.Count;
+            if (observed != expected)
+                throw new InvalidOperationException($"Expected a {role} worksheet count of {expected}, but Excel reported {observed}.");
         }
         catch (Exception ex)
         {
             throw new OperationCompletionUnconfirmedException(
-                $"Could not confirm the {role} worksheet count after the transfer. Inspect both workbooks before retrying.", ex);
+                $"Could not confirm the {role} worksheet count after the transfer. Inspect each affected workbook before retrying.", ex);
         }
     }
 
