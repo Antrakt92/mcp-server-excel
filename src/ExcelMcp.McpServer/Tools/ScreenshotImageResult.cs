@@ -16,9 +16,16 @@ internal static class ScreenshotImageResult
         if (string.IsNullOrEmpty(result.ImageBase64))
             throw new InvalidOperationException("Screenshot operation returned no image.");
 
-        var metadata = $"Screenshot: {result.RangeAddress} on '{result.SheetName}' ({result.Width}x{result.Height}px)";
+        var dimensions = $"({result.Width}x{result.Height}px)";
+        var metadata = result.FormWindowId is { } formId
+            ? $"Captured VBA form {formId} {dimensions}."
+            : result.RangeAddress is { } address && result.SheetName is { } sheet
+                ? $"Screenshot: {address} on '{sheet}' {dimensions}"
+                : $"Screenshot {dimensions}";
         if (!string.IsNullOrWhiteSpace(result.Message))
-            metadata += $". {result.Message}";
+            metadata = result.Message.Contains(dimensions, StringComparison.Ordinal)
+                ? result.Message
+                : $"{metadata} {result.Message}";
         var structured = JsonNode.Parse(jsonResponse)!.AsObject();
         structured.Remove("imageBase64");
 

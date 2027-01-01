@@ -214,7 +214,7 @@ public partial class RangeCommands
     /// </summary>
     internal static (int row, int col) ParseCellAddress(string cellAddress)
     {
-        var match = Regex.Match(cellAddress, @"^\$?([A-Za-z]{1,3})\$?([1-9][0-9]{0,6})$", RegexOptions.CultureInvariant);
+        var match = Regex.Match(cellAddress, @"^\$?([A-Za-z]{1,3})\$?([1-9][0-9]{0,6})\z", RegexOptions.CultureInvariant);
         if (!match.Success) throw new ArgumentException("The validation target must start at an A1 cell reference.", nameof(cellAddress));
         int column = 0;
         foreach (char character in match.Groups[1].Value.ToUpperInvariant()) column = column * 26 + character - 'A' + 1;

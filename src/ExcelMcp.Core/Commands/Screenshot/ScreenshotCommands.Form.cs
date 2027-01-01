@@ -43,6 +43,7 @@ public partial class ScreenshotCommands
             return new ScreenshotResult
             {
                 Success = true,
+                FormWindowId = formWindowId,
                 ImageBase64 = Convert.ToBase64String(encoded.Data),
                 MimeType = encoded.MimeType,
                 Width = encoded.Width,
@@ -55,9 +56,9 @@ public partial class ScreenshotCommands
     internal static ExcelProcessWindow RequireForm(ExcelProcessWindowSnapshot snapshot, string id, string parent)
     {
         if (snapshot.Status == ExcelProcessWindowStatus.Observed
-            && snapshot.Windows.SingleOrDefault(window => window.WindowId == parent) is { Kind: "excel-main", IsEnabled: true }
+            && snapshot.Windows.SingleOrDefault(window => window.WindowId == parent) is { Kind: ExcelProcessWindowProbe.MainKind, IsEnabled: true }
             && snapshot.Windows.SingleOrDefault(window => window.WindowId == id)
-                is { Kind: "vba-user-form", IsVisible: true, IsEnabled: true } form && form.OwnerWindowId == parent)
+                is { Kind: ExcelProcessWindowProbe.FormKind, IsVisible: true, IsEnabled: true } form && form.OwnerWindowId == parent)
             return form;
         throw new InvalidOperationException("No matching visible modeless VBA form on the active workbook window.");
     }

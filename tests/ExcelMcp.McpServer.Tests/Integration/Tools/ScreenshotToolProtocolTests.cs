@@ -59,9 +59,10 @@ public sealed class ScreenshotToolProtocolTests(RecordingProgramTransportFixture
             MimeType = "image/png",
             Width = 120,
             Height = 80,
-            SheetName = "Summary",
-            RangeAddress = "$B$2:$C$4",
-            Message = "Truncated to the top-left portion."
+            FormWindowId = action == "capture-form" ? "0xABC" : null,
+            SheetName = action == "capture-form" ? null : "Summary",
+            RangeAddress = action == "capture-form" ? null : "$B$2:$C$4",
+            Message = action == "capture-form" ? "Captured VBA form 0xABC (120x80px)." : "Truncated to the top-left portion."
         };
         var arguments = new Dictionary<string, object?>
         {
@@ -92,8 +93,19 @@ public sealed class ScreenshotToolProtocolTests(RecordingProgramTransportFixture
         Assert.Contains("120x80px", text, StringComparison.Ordinal);
         var metadata = Assert.IsType<JsonElement>(call.Result.StructuredContent);
         Assert.True(metadata.GetProperty("success").GetBoolean());
-        Assert.Equal("Summary", metadata.GetProperty("sheetName").GetString());
-        Assert.Equal("$B$2:$C$4", metadata.GetProperty("rangeAddress").GetString());
+        if (action == "capture-form")
+        {
+            Assert.Equal(screenshot.Message, text);
+            Assert.Equal("0xABC", metadata.GetProperty("formWindowId").GetString());
+            Assert.False(metadata.TryGetProperty("sheetName", out _));
+            Assert.False(metadata.TryGetProperty("rangeAddress", out _));
+        }
+        else
+        {
+            Assert.False(metadata.TryGetProperty("formWindowId", out _));
+            Assert.Equal("Summary", metadata.GetProperty("sheetName").GetString());
+            Assert.Equal("$B$2:$C$4", metadata.GetProperty("rangeAddress").GetString());
+        }
         Assert.Equal(120, metadata.GetProperty("width").GetInt32());
         Assert.Equal(80, metadata.GetProperty("height").GetInt32());
         Assert.Equal("image/png", metadata.GetProperty("mimeType").GetString());
