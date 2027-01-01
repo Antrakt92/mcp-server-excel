@@ -38,7 +38,7 @@ public interface IPivotTableCalcCommands
     /// </summary>
     /// <param name="batch">Excel batch session</param>
     /// <param name="pivotTableName">Name of the PivotTable</param>
-    /// <returns>Values with headers, row/column labels, formatted numbers</returns>
+    /// <returns>Raw table including filters, data-column keys, row labels and bottom totals by key</returns>
     [ServiceAction("get-data")]
     PivotTableDataResult GetData(IExcelBatch batch, string pivotTableName);
 
@@ -234,13 +234,13 @@ public interface IPivotTableCalcCommands
     /// </summary>
     /// <param name="batch">Excel batch session</param>
     /// <param name="pivotTableName">Name of the PivotTable to configure</param>
-    /// <param name="showRowGrandTotals">Show row grand totals (bottom summary row)</param>
-    /// <param name="showColumnGrandTotals">Show column grand totals (right summary column)</param>
+    /// <param name="showRowGrandTotals">Show row grand totals (right summary column)</param>
+    /// <param name="showColumnGrandTotals">Show column grand totals (bottom summary row)</param>
     /// <returns>Operation result indicating success or failure</returns>
     /// <remarks>
     /// GRAND TOTALS:
-    /// - Row Grand Totals: Summary row at bottom of PivotTable
-    /// - Column Grand Totals: Summary column at right of PivotTable
+    /// - Row Grand Totals: Total across each row, shown on the right
+    /// - Column Grand Totals: Total down each column, shown at the bottom
     /// - Independent control: Can show/hide row and column separately
     ///
     /// SUPPORT:

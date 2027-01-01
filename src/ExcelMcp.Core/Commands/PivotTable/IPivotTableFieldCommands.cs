@@ -232,7 +232,7 @@ public interface IPivotTableFieldCommands
     /// <param name="batch">Excel batch session.</param>
     /// <param name="pivotTableName">Selected PivotTable.</param>
     /// <param name="fieldName">Exact placed field caption; for OLAP, the exact hierarchy name or placed row/column level name.</param>
-    /// <param name="filterOptions">Filter criteria: type selects a Caption, Value, Top/Bottom, or Date filter; Caption uses text1 and optional text2, Value/Top/Bottom uses dataFieldName and number1 plus number2 for intervals, and Date filters use ISO date1 plus date2 for intervals. OLAP date support depends on the source date level and provider. OLAP dataFieldName accepts the displayed value caption or its [Measures] unique name.</param>
+    /// <param name="filterOptions">Use nested camelCase keys, for example { "type": "TopCount", "dataFieldName": "Sum of Sales", "number1": 10 }. Caption filters take { text1, text2 }, Value and Top/Bottom filters take { dataFieldName, number1, number2 }, and Date filters take ISO { date1, date2 }. Supply a second criterion only for intervals. OLAP accepts the displayed value caption or its [Measures] unique name. OLAP date support depends on the source date level and provider.</param>
     [ServiceAction("add-field-filter")]
     PivotFiltersResult AddFieldFilter(IExcelBatch batch, string pivotTableName, string fieldName, PivotFilterOptions filterOptions);
 

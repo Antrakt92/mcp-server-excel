@@ -256,6 +256,36 @@ public sealed partial class PersistentServiceChartFormattingTests
 
     [Fact]
     [Trait("Feature", "Charts")]
+    public void SetAxisScale_ChangesOnlySuppliedFieldsAndExplicitlyResetsAutomaticScale()
+    {
+        var batch = _fixture.BatchToken;
+        var chart = RequireSuccess(_chartCommands.CreateFromRange(batch, _sheetName, "A1:B4", ChartType.Line, 50, 50));
+        RequireSuccess(_chartCommands.SetAxisScale(batch, chart.ChartName, ChartAxisType.Value,
+            minimumScale: 0, maximumScale: 500, majorUnit: 50, minorUnit: 10));
+        RequireSuccess(_chartCommands.SetAxisScale(batch, chart.ChartName, ChartAxisType.Value, maximumScale: 600));
+        Assert.Throws<ArgumentException>(() => _fixture.Send("chartconfig.set-axis-scale",
+            new { chartName = chart.ChartName, axis = "Value" }));
+        Assert.Throws<ArgumentException>(() => _fixture.Send("chartconfig.set-axis-scale",
+            new { chartName = chart.ChartName, axis = "Value", minimumScale = 1, resetToAuto = true }));
+        var manual = RequireSuccess(_chartCommands.GetAxisScale(batch, chart.ChartName, ChartAxisType.Value));
+        Assert.False(manual.MinimumScaleIsAuto);
+        Assert.Equal(0, manual.MinimumScale);
+        Assert.Equal(600, manual.MaximumScale);
+        Assert.Equal(50, manual.MajorUnit);
+        Assert.Equal(10, manual.MinorUnit);
+        AssertNativeAxisScale(manual);
+
+        _fixture.Send("chartconfig.set-axis-scale", new { chartName = chart.ChartName, axis = "Value", resetToAuto = true });
+        var automatic = RequireSuccess(_chartCommands.GetAxisScale(batch, chart.ChartName, ChartAxisType.Value));
+        Assert.True(automatic.MinimumScaleIsAuto);
+        Assert.True(automatic.MaximumScaleIsAuto);
+        Assert.True(automatic.MajorUnitIsAuto);
+        Assert.True(automatic.MinorUnitIsAuto);
+        AssertNativeAxisScale(automatic);
+    }
+
+    [Fact]
+    [Trait("Feature", "Charts")]
     public void SetAxisScale_CustomMinMax_SetsScaleValues()
     {
         // Arrange

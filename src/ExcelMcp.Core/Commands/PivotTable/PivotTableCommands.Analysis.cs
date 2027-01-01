@@ -23,6 +23,7 @@ public partial class PivotTableCommands
             Excel.PivotFields? rowFields = null;
             Excel.Range? tableRange = null;
             Excel.Range? reportRange = null;
+            Excel.Range? body = null;
 
             try
             {
@@ -37,8 +38,10 @@ public partial class PivotTableCommands
 
                 // TableRange2 includes the report filters. TableRange1 identifies the report within it.
                 var reportSize = RangeHelpers.GetDimensions(reportRange);
-                int reportFirstRow = reportRange.Row - tableRange.Row;
-                int reportFirstColumn = reportRange.Column - tableRange.Column;
+                int tableRow = tableRange.Row;
+                int tableColumn = tableRange.Column;
+                int reportFirstRow = reportRange.Row - tableRow;
+                int reportFirstColumn = reportRange.Column - tableColumn;
                 int reportEndRow = reportFirstRow + reportSize.Rows;
                 int reportEndColumn = reportFirstColumn + reportSize.Columns;
                 if (reportFirstRow < 0 || reportFirstColumn < 0 ||
@@ -47,9 +50,24 @@ public partial class PivotTableCommands
                     throw new InvalidOperationException("Excel returned a PivotTable report outside its full worksheet range.");
                 }
 
+                // Report filters, nested axes and tabular layout can all move the first
+                // measure. Use offsets within the single bounded TableRange2 read.
+                body = pivot.DataBodyRange;
                 bool hasRowFields = rowFields.Count > 0;
-                bool hasGrandTotalRow = hasRowFields && pivot.ColumnGrand && reportSize.Rows > 1;
+                int firstDataRow = reportFirstRow + 1;
                 int firstDataColumn = reportFirstColumn + (hasRowFields ? 1 : 0);
+                if (body is not null)
+                {
+                    var bodySize = RangeHelpers.GetDimensions(body);
+                    firstDataRow = body.Row - tableRow;
+                    firstDataColumn = body.Column - tableColumn;
+                    if (firstDataRow < reportFirstRow || firstDataColumn < reportFirstColumn
+                        || firstDataRow + bodySize.Rows > reportEndRow
+                        || firstDataColumn + bodySize.Columns > reportEndColumn)
+                        throw new InvalidOperationException("Excel returned a PivotTable data body outside its report.");
+                }
+
+                bool hasGrandTotalRow = hasRowFields && pivot.ColumnGrand && reportEndRow > firstDataRow;
                 int dataEndRow = reportEndRow - (hasGrandTotalRow ? 1 : 0);
 
                 var budget = new RangeReadBudget();
@@ -57,19 +75,13 @@ public partial class PivotTableCommands
                 budget.AddScalar(pivotTableName);
                 var values = BoundedRangeValueReader.Read(ctx, tableRange, size, budget, ct);
 
-                var headerRow = values[reportFirstRow];
-                var columnHeaders = new List<string>(reportEndColumn - firstDataColumn);
-                for (int column = firstDataColumn; column < reportEndColumn; column++)
-                {
-                    string header = headerRow[column]?.ToString() ?? string.Empty;
-                    budget.AddScalar(header);
-                    columnHeaders.Add(header);
-                }
+                var columnHeaders = ReadDataHeaders(values, reportFirstRow, firstDataRow,
+                    firstDataColumn, reportEndColumn, tableColumn, budget);
 
                 var rowHeaders = new List<string>();
                 if (hasRowFields)
                 {
-                    for (int row = reportFirstRow + 1; row < dataEndRow; row++)
+                    for (int row = firstDataRow; row < dataEndRow; row++)
                     {
                         ct.ThrowIfCancellationRequested();
                         string header = values[row][reportFirstColumn]?.ToString() ?? string.Empty;
@@ -85,13 +97,10 @@ public partial class PivotTableCommands
                     for (int index = 0; index < columnHeaders.Count; index++)
                     {
                         string header = columnHeaders[index];
-                        if (!string.IsNullOrWhiteSpace(header))
-                            grandTotals[header] = totalRow[firstDataColumn + index];
-                    }
-                    foreach (var (header, value) in grandTotals)
-                    {
+                        var value = totalRow[firstDataColumn + index];
                         budget.AddScalar(header);
                         budget.AddScalar(value);
+                        grandTotals.Add(header, value);
                     }
                 }
 
@@ -110,12 +119,44 @@ public partial class PivotTableCommands
             }
             finally
             {
+                ComUtilities.Release(ref body);
                 ComUtilities.Release(ref reportRange);
                 ComUtilities.Release(ref tableRange);
                 ComUtilities.Release(ref rowFields);
                 ComUtilities.Release(ref pivot);
             }
         });
+    }
+
+    private static List<string> ReadDataHeaders(List<List<object?>> values, int firstHeaderRow,
+        int firstDataRow, int firstColumn, int endColumn, int tableColumn, RangeReadBudget budget)
+    {
+        var labels = new List<string>(endColumn - firstColumn);
+        var used = new HashSet<string>(StringComparer.Ordinal);
+        for (int column = firstColumn; column < endColumn; column++)
+        {
+            string? label = null;
+            for (int row = firstDataRow - 1; row >= firstHeaderRow; row--)
+            {
+                label = values[row][column]?.ToString();
+                if (!string.IsNullOrWhiteSpace(label))
+                    break;
+            }
+
+            // Nested axes may repeat the same leaf caption. Never overwrite another
+            // column's total. The full header hierarchy remains in Values.
+            if (string.IsNullOrWhiteSpace(label) || !used.Add(label))
+            {
+                var letter = RangeHelpers.ColumnLetters(tableColumn + column);
+                var basis = string.IsNullOrWhiteSpace(label) ? $"Column {letter}" : $"{label} [{letter}]";
+                label = basis;
+                for (int suffix = 2; !used.Add(label); suffix++)
+                    label = FormattableString.Invariant($"{basis} ({suffix})");
+            }
+            budget.AddScalar(label);
+            labels.Add(label);
+        }
+        return labels;
     }
 
     /// <summary>

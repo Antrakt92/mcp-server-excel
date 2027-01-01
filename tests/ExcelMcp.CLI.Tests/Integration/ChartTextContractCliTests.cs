@@ -59,6 +59,25 @@ public sealed class ChartTextContractCliTests
     }
 
     [Fact]
+    public async Task AxisScale_ResetRequestsAutomaticLimitsWithoutInventingValues()
+    {
+        var result = await InProcessCliHelper.RunAsync(
+            ["-q", "chartconfig", "set-axis-scale", "--session", "session-1", "--chart-name", "Sales",
+                "--axis", "Value", "--reset-to-auto", "true"], request =>
+            {
+                Assert.Equal("chartconfig.set-axis-scale", request.Command);
+                using var args = JsonDocument.Parse(request.Args!);
+                Assert.True(args.RootElement.GetProperty("resetToAuto").GetBoolean());
+                Assert.False(args.RootElement.TryGetProperty("minimumScale", out _));
+                Assert.False(args.RootElement.TryGetProperty("maximumScale", out _));
+                Assert.False(args.RootElement.TryGetProperty("majorUnit", out _));
+                Assert.False(args.RootElement.TryGetProperty("minorUnit", out _));
+                return new ServiceResponse { Success = true, Result = """{"success":true}""" };
+            });
+        Assert.True(result.ExitCode == 0, result.Stdout + result.Stderr);
+    }
+
+    [Fact]
     public async Task TitleAndLineFormatting_OmittedSettingsStayOmitted()
     {
         var result = await InProcessCliHelper.RunAsync(

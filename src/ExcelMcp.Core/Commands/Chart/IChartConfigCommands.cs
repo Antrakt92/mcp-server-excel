@@ -344,15 +344,16 @@ public interface IChartConfigCommands
         [RequiredParameter] ChartAxisType axis);
 
     /// <summary>
-    /// Sets axis scale settings.
+    /// Changes the specified axis limits or intervals. Use the reset option alone to restore automatic scaling.
     /// </summary>
     /// <param name="batch">Excel batch session</param>
     /// <param name="chartName">Name of the chart</param>
     /// <param name="axis">Which axis to configure</param>
-    /// <param name="minimumScale">Minimum axis value (null for auto)</param>
-    /// <param name="maximumScale">Maximum axis value (null for auto)</param>
-    /// <param name="majorUnit">Major gridline interval (null for auto)</param>
-    /// <param name="minorUnit">Minor gridline interval (null for auto)</param>
+    /// <param name="minimumScale">Minimum axis value. Omit to keep the current setting.</param>
+    /// <param name="maximumScale">Maximum axis value. Omit to keep the current setting.</param>
+    /// <param name="majorUnit">Major gridline interval. Omit to keep the current setting.</param>
+    /// <param name="minorUnit">Minor gridline interval. Omit to keep the current setting.</param>
+    /// <param name="resetToAuto">Reset both axis limits and both intervals to automatic. Do not supply scale values with this option.</param>
     [ServiceAction("set-axis-scale")]
     OperationResult SetAxisScale(
         IExcelBatch batch,
@@ -361,7 +362,8 @@ public interface IChartConfigCommands
         double? minimumScale = null,
         double? maximumScale = null,
         double? majorUnit = null,
-        double? minorUnit = null);
+        double? minorUnit = null,
+        bool resetToAuto = false);
 
     // === GRIDLINES ===
 

@@ -192,6 +192,16 @@ excelcli -q pivottable refresh --session $sessionId --pivot-table-name SalesPivo
 excelcli -q pivottablecalc get-data --session $sessionId --pivot-table-name SalesPivot
 ```
 
+The full grid in `values` includes the report filters. Use `rowHeaders` for the
+first row-label column and `columnHeaders` for the data columns in worksheet
+order. A repeated label may appear as `Widget [M]` and an empty label as
+`Column N`. Use these exact keys in `grandTotals` to read the bottom totals.
+The original captions are still in `values`.
+
+In `set-grand-totals`, `show_row_grand_totals` controls the total on the right
+of each row. `show_column_grand_totals` controls the bottom row. Their CLI
+flags are `--show-row-grand-totals` and `--show-column-grand-totals`.
+
 The session, PivotTable, and source field must already exist. Check each result
 before continuing. Do not use `=Quantity*UnitPrice` as a regular PivotTable
 calculated field for line-item revenue: rows `(2,10)` and `(3,20)` have total

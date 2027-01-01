@@ -14,6 +14,21 @@ namespace Sbroenne.ExcelMcp.McpServer.Tests.Integration.Tools;
 public sealed class ChartDepthProtocolTests(RecordingProgramTransportFixture fixture)
 {
     [Fact]
+    public async Task AxisScale_ResetRequestsAutomaticLimitsWithoutInventingValues()
+    {
+        var call = await fixture.CallToolAsync("chart_config", new Dictionary<string, object?>
+        {
+            ["action"] = "set-axis-scale",
+            ["workbook_session_id"] = "session-1",
+            ["chart_name"] = "Sales",
+            ["axis"] = "Value",
+            ["reset_to_auto"] = true
+        }, RecordingToolTest.Success("""{"success":true}"""), "chartconfig.set-axis-scale",
+            """{"chartName":"Sales","axis":"Value","resetToAuto":true}""");
+        Assert.False(call.Result.IsError);
+    }
+
+    [Fact]
     public async Task ErrorBars_PreservesTypedOptionsAndNativeDirection()
     {
         var options = new ChartErrorBarOptions { Direction = ChartErrorBarDirection.X, Kind = ChartErrorBarKind.Fixed, Amount = 2, EndStyle = ChartErrorBarEndStyle.NoCap };
