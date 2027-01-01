@@ -11,6 +11,31 @@ namespace Sbroenne.ExcelMcp.Service.Tests;
 [Trait("Speed", "Fast")]
 public sealed class CompletionRecordingFailureTests
 {
+    [Fact]
+    public void CompletionRecordingFailure_KeepsConfirmedTransferTargetWhenSourceIsBusy()
+    {
+        var request = new ServiceRequest { Command = "sheet.move-to-file" };
+        var response = new ServiceResponse
+        {
+            Success = false,
+            Command = request.Command,
+            ErrorCategory = "Busy",
+            PartialState = """{"targetSaveConfirmed":true}"""
+        };
+
+        foreach (var layer in new[] { "worker", "controller" })
+        {
+            response = response.WithCompletionFailure(request, new IOException(layer));
+            var outcome = response.ReadCommandResult(request);
+            Assert.False(outcome.Success);
+            Assert.True(outcome.MustStopBatch);
+            Assert.True(ServiceResponse.StopBatchAfterFailure(request.Command, null, outcome));
+            Assert.False(outcome.CompletionUnconfirmed);
+            Assert.True(outcome.PartialState!["targetSaveConfirmed"]!.GetValue<bool>());
+            Assert.Null(outcome.PartialState["save"]);
+        }
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

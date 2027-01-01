@@ -291,6 +291,7 @@ public sealed class ServiceResponse
     {
         bool completionUnconfirmed;
         JsonObject? save = null;
+        bool? targetSaveConfirmed = null;
         string? result = Result;
         try
         {
@@ -298,7 +299,10 @@ public sealed class ServiceResponse
                 Success && ServiceRequest.RequestsCloseSave(request.Command, request.Args));
             completionUnconfirmed = outcome.CompletionUnconfirmed;
             // Keep the batch stop signal visible even if both worker and controller fail to record the reply.
-            save = (outcome.PartialState as JsonObject)?["save"] as JsonObject;
+            var state = outcome.PartialState as JsonObject;
+            save = state?["save"] as JsonObject;
+            if (state?["targetSaveConfirmed"]?.GetValueKind() == JsonValueKind.True)
+                targetSaveConfirmed = true;
         }
         catch (JsonException)
         {
@@ -328,6 +332,7 @@ public sealed class ServiceResponse
             {
                 outcome = completionUnconfirmed ? "unknown" : "completed",
                 save,
+                targetSaveConfirmed,
                 response = this,
                 message = completionUnconfirmed
                     ? "Workbook completion could not be confirmed, and recording the response failed. Inspect the affected session before continuing."
