@@ -18,6 +18,12 @@ public sealed partial class ExcelControllerTests
     [InlineData("snapshot-only")]
     [InlineData("release-only")]
     [InlineData("late-busy")]
+    [InlineData("poll-release")]
+    [InlineData("poll-empty")]
+    [InlineData("poll-attached")]
+    [InlineData("poll-settled")]
+    [InlineData("poll-neighbor")]
+    [InlineData("poll-error")]
     public async Task Controller_CloseReplayRequiresExplicitSaveReceipt(string scenario)
     {
         const string sessionId = "closed-with-or-without-evidence";
@@ -30,8 +36,11 @@ public sealed partial class ExcelControllerTests
             var generation = Assert.IsType<string>(typeof(ExcelController)
                 .GetField("_generation", NativeObservationHidden)!.GetValue(controller));
             var current = WorkerProcess.Current;
+            var poll = scenario.StartsWith("poll-", StringComparison.Ordinal);
+            var attached = scenario == "poll-attached";
+            var identity = new ExcelProcessIdentity(123, 134_381_234_567_890_123);
             var registration = new WorkerRegistration($"excelmcp-worker-{Guid.NewGuid():N}", current,
-                current, generation, WorkerRegistry.Build, Excel: null);
+                current, generation, WorkerRegistry.Build, Excel: poll ? identity : null, OwnsExcel: poll && !attached);
             var saveConfirmed = scenario is "saved" or "saved-with-recording-error";
             var recordingFailed = scenario == "saved-with-recording-error";
             var lateBusy = scenario == "late-busy";
@@ -54,11 +63,26 @@ public sealed partial class ExcelControllerTests
             var settled = new WorkerSnapshot(registration with { ReleaseConfirmed = scenario == "release-only" },
                 [], new ServiceResponse { Success = true, Result = """{"success":true,"sessions":[],"count":0}""" },
                 null, null, new Dictionary<string, IReadOnlyList<string>>(), Revision: 2);
+            if (poll)
+                settled = settled with
+                {
+                    Registration = registration with
+                    {
+                        Excel = null,
+                        OwnsExcel = false,
+                        ReleasedExcel = identity,
+                        ReleaseConfirmed = true,
+                        LastExcelObservation = new(identity, ExcelNativeProcessState.Exited, 0, null)
+                    },
+                    Releasing = true,
+                    Revision = 3
+                };
             var filePath = Path.Combine(directory, "claimed.xlsx");
             var active = settled with
             {
                 Registration = registration,
-                Sessions = [new SessionDescriptor(sessionId, filePath)],
+                Releasing = false,
+                Sessions = [new SessionDescriptor(sessionId, filePath, IsAttached: attached)],
                 SessionList = new ServiceResponse
                 {
                     Success = true,
@@ -90,6 +114,55 @@ public sealed partial class ExcelControllerTests
                 applySnapshot.Invoke(controller, [worker]);
                 Assert.Single(paths.Cast<object>());
 
+                bool? retainedDuringPoll = null;
+                string? neighborState = null;
+                if (poll)
+                    target.BeforeReply = call =>
+                    {
+                        // Deliver a worker poll between the last workbook disappearing and the close RPC reply.
+                        var releasing = scenario is "poll-release" or "poll-settled" or "poll-error";
+                        var pending = scenario is not ("poll-settled" or "poll-error");
+                        var interim = settled with { Registration = settled.Registration with { ReleaseConfirmed = releasing } };
+                        if (scenario == "poll-neighbor")
+                        {
+                            // Another attachment from this worker has a new dialog while the close is pending.
+                            sessions["neighbor"] = worker;
+                            interim = interim with
+                            {
+                                Registration = registration,
+                                Sessions = [new SessionDescriptor("neighbor", null, IsAttached: true)],
+                                SessionList = new ServiceResponse
+                                {
+                                    Success = true,
+                                    Result = """{"sessions":[{"sessionId":"neighbor","excelState":"dialogOpen"}]}"""
+                                }
+                            };
+                        }
+                        worker.RecordSnapshot(interim with
+                        {
+                            Releasing = releasing,
+                            StatusError = scenario == "poll-error" ? "Waiting for final status." : null,
+                            Revision = 2,
+                            PendingOperation = pending ? call.OperationId : null,
+                            PendingCommand = pending ? call.Request.Command : null
+                        });
+                        if (applySnapshot.Invoke(controller, [worker]) is WorkerSnapshot { Registration.ReleaseConfirmed: true })
+                            typeof(ExcelController).GetMethod("RemoveReleasedWorker", NativeObservationHidden)!
+                                .Invoke(controller, [worker]);
+                        if (scenario == "poll-neighbor")
+                        {
+                            var list = (ServiceResponse)typeof(ExcelController).GetMethod("SessionList", NativeObservationHidden)!
+                                .Invoke(controller, null)!;
+                            using var status = JsonDocument.Parse(list.Result!);
+                            neighborState = status.RootElement.GetProperty("sessions").EnumerateArray()
+                                .Where(item => item.GetProperty("sessionId").GetString() == "neighbor")
+                                .Select(item => item.GetProperty("excelState").GetString()).SingleOrDefault();
+                        }
+                        retainedDuringPoll = workers.ContainsKey(registration.PipeName)
+                            && sessions.ContainsKey(sessionId) && paths.Cast<object>().Any()
+                            && (scenario == "poll-neighbor" || controller.Sessions.Any(s => s.SessionId == sessionId));
+                    };
+
                 if (scenario is "snapshot-only" or "release-only")
                 {
                     worker.RecordSnapshot(settled);
@@ -111,9 +184,34 @@ public sealed partial class ExcelControllerTests
                     {
                         Command = "session.close",
                         SessionId = sessionId,
-                        Args = scenario == "no-save" ? """{"save":false}""" : """{"save":true}"""
+                        Args = scenario == "no-save" || poll ? """{"save":false}""" : """{"save":true}"""
                     });
                     Assert.Equal(response.Success, first.Success);
+                    if (poll)
+                    {
+                        var listResponse = await controller.ProcessAsync(new ServiceRequest { Command = "session.list" });
+                        Assert.True(listResponse.Success, listResponse.ErrorMessage);
+                        using var data = JsonDocument.Parse(listResponse.Result!);
+                        var receipt = Assert.Single(data.RootElement.GetProperty("recentCloseAttempts").EnumerateArray());
+                        Assert.True(receipt.GetProperty("closeConfirmed").GetBoolean());
+                        Assert.True(receipt.GetProperty("sessionReleased").GetBoolean());
+                        Assert.False(receipt.GetProperty("saveConfirmed").GetBoolean());
+                        Assert.Empty(paths.Cast<object>());
+                        Assert.Empty(sessions);
+                        Assert.Equal(scenario != "poll-settled", retainedDuringPoll);
+                        if (scenario == "poll-neighbor")
+                            Assert.Equal("dialogOpen", neighborState);
+                        var diagnostics = await controller.ProcessAsync(new ServiceRequest
+                        {
+                            Command = ExcelController.ProcessDiagnosticsCommand,
+                            SessionId = sessionId
+                        });
+                        Assert.True(diagnostics.Success, diagnostics.ErrorMessage);
+                        using var result = JsonDocument.Parse(diagnostics.Result!);
+                        Assert.Equal(attached ? "unknown" : "exited", result.RootElement.GetProperty("status").GetString());
+                        if (!attached)
+                            Assert.Equal(0u, result.RootElement.GetProperty("nativeExit").GetProperty("exitCode").GetUInt32());
+                    }
                     if (lateRead is not null)
                     {
                         Assert.True(first.Success, first.ErrorMessage);
@@ -270,6 +368,7 @@ public sealed partial class ExcelControllerTests
         private readonly TaskCompletionSource _releaseRead = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal Task ReadArrived => _readArrived.Task;
         internal void ReleaseLateRead() => _releaseRead.TrySetResult();
+        internal Action<WorkerCall>? BeforeReply { get; set; }
         internal int Calls { get; private set; }
         internal int ReleaseCalls { get; private set; }
 
@@ -283,6 +382,7 @@ public sealed partial class ExcelControllerTests
                 return new WorkerExecution(ExcelWorkerHost.Failure(call.Request, "Busy", "A close is in progress."),
                     Accepted: false, staleReadSnapshot);
             }
+            BeforeReply?.Invoke(call);
             return new WorkerExecution(response, Accepted: true, snapshot);
         }
 

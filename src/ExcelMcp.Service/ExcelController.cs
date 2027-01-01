@@ -42,7 +42,7 @@ internal sealed partial class ExcelController : IDisposable
     private readonly record struct EndedSession(SessionEnd Reason, ExcelProcessIdentity? Excel = null, bool Owned = false);
     private readonly ConcurrentDictionary<string, EndedSession> _closedSessions = new(StringComparer.Ordinal);
     // Active close outcomes must survive eviction from the bounded diagnostic history.
-    private readonly Dictionary<string, ExcelProcessIdentity> _unconfirmedCloseAttempts = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (ExcelProcessIdentity Excel, bool Owned)> _unconfirmedCloseAttempts = new(StringComparer.Ordinal);
     private readonly CloseHistory _closeHistory = new();
     private readonly OperationReceipts _operationReceipts;
     private readonly SemaphoreSlim _packageInspections = new(1, 1);
@@ -621,7 +621,9 @@ internal sealed partial class ExcelController : IDisposable
         lock (_shutdownLock)
             if (_sessions.TryGetValue(target.SessionId, out var owner) && owner == worker
                 && !_closedSessions.ContainsKey(target.SessionId))
-                _unconfirmedCloseAttempts[target.SessionId] = identity;
+                // A status poll can remove just this row before the reply. Keep the binding
+                // for this exact close without freezing changes in other workbooks.
+                _unconfirmedCloseAttempts[target.SessionId] = (identity, WasOwnedSession(worker, target.SessionId, identity));
     }
 
     private void RecordCloseAttempt(CloseHistory.Target target, ServiceResponse response, JsonObject? priorStatus,
@@ -897,8 +899,15 @@ internal sealed partial class ExcelController : IDisposable
                 || worker.Snapshot is not { } snapshot)
                 return null;
             PublishProcessIdentity(snapshot.Registration);
-            var sessions = snapshot.Sessions.Where(session => !_closedSessions.ContainsKey(session.SessionId)).ToArray();
             var settled = !HasPendingWork(snapshot) && snapshot.StatusError is null;
+            // A release can be acknowledged only after the session and path claims settle.
+            // Keep the last published rows during an empty intermediate close update.
+            if (!settled && (snapshot.Registration.ReleaseConfirmed
+                || snapshot is { PendingCommand: "session.close", Sessions.Count: 0 }
+                    && _publishedSnapshots.ContainsKey(snapshot.Registration.PipeName)))
+                return null;
+
+            var sessions = snapshot.Sessions.Where(session => !_closedSessions.ContainsKey(session.SessionId)).ToArray();
             // Keep the previous published metadata and its claims until every new path is owned.
             // A failed registration deliberately retains any partial claims for safe reconciliation.
             foreach (var session in sessions)
@@ -936,7 +945,7 @@ internal sealed partial class ExcelController : IDisposable
                     {
                         var end = observedEnd ??= InferSettledSessionEnd(snapshot.Registration);
                         if (end is { Reason: SessionEnd.Closed, Excel: { } identity }
-                            && (_unconfirmedCloseAttempts.TryGetValue(removed.Key, out var dispatched) && dispatched == identity
+                            && (_unconfirmedCloseAttempts.TryGetValue(removed.Key, out var dispatched) && dispatched.Excel == identity
                                 || _closeHistory.HasUnconfirmedFailure(new(removed.Key, identity))))
                             end = new(SessionEnd.ExcelExited, identity);
                         _closedSessions.TryAdd(removed.Key, end with

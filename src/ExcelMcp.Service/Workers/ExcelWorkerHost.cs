@@ -428,6 +428,9 @@ internal sealed class ExcelWorkerHost : IDisposable
                 _registry.Write(released);
                 _registration = released;
                 _releasing = true;
+                // A poll must never see a terminal registration with the close still in flight.
+                _pendingOperation = null;
+                _pendingCommand = null;
                 _statusFailure = null;
                 _snapshot = new(_registration, [], EmptySessionList(), null, null,
                     new Dictionary<string, IReadOnlyList<string>>());
