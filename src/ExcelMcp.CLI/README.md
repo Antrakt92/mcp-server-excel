@@ -197,25 +197,29 @@ error and leave the session open with any unsaved changes available for inspecti
 
 ### Daemon Status and Session Discovery
 
-`excelcli -q service status` reports `daemonState` as `stopped`, `starting`,
-`running`, or `unresponsive`. A stopped daemon is a successful status result with
-`running:false`; a transport timeout is an error with `running:true` and
-`daemonState:"unresponsive"`.
+Check the exit code and `success` first. After a connection failure, run
+`excelcli -q service status`. If the daemon is `running`, use
+`excelcli -q session list` to check which sessions it still owns.
+Both commands observe the existing service. `session discover` can start a
+new daemon. Compare `data.controllerId` across list and discovery results
+before relying on an earlier session ID.
 
-`excelcli -q session list` returns an empty `sessions` array only when the daemon
-is confirmed stopped or a responsive daemon confirms it has no sessions.
-Compare `data.controllerId` across `session list` and `session discover` responses
-to detect a daemon change. A stopped daemon has no ID. When a list call
-returns partial state, inspect `partialState` and the error before continuing,
-even if the daemon has since stopped. Transport failures with an unresponsive
-daemon exit nonzero without a `data.sessions` property. Status and list
-allow up to 10 seconds for daemon transport readiness, while daemon startup
-allows up to 30 seconds.
+| `daemonState` | How to interpret it |
+| --- | --- |
+| `stopped` | No service is currently visible. If no request was accepted, status can succeed with `running:false` and list can return an empty array. A stopped service has no controller ID. |
+| `starting` | Startup is in progress. Wait for readiness before checking again. |
+| `running` | The service responded. Only a successful list confirms its inventory. |
+| `unresponsive` | The daemon or its control pipe is present but communication failed. A timeout reports `running:true` and a nonzero exit code without `data.sessions`. |
 
-When neither a running daemon nor startup is observed, status and list use a
-brief connection check instead of waiting two seconds. They still discover a
-responsive service without a daemon mutex and recheck startup after a failed
-connection. A service that connects retains the normal response deadline.
+If the endpoint disappears after accepting a call, the outcome can remain
+`unknown` even when the daemon now shows as `stopped`. Check `partialState`
+and the error before continuing. Never infer an empty inventory from a failure.
+
+Status and list allow up to 10 seconds for communication. This includes a
+busy control pipe served by an embedded controller without a CLI startup
+marker. When no daemon, startup or control pipe is detected, both commands
+use a brief connection check and recheck availability after a failed connection.
+Daemon startup allows up to 30 seconds.
 
 An expired command or shutdown wait does not authorize terminating the service
 or Excel. The affected workbook remains open and may still change. If the service

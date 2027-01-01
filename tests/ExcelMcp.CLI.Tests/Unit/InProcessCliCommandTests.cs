@@ -1428,7 +1428,6 @@ public sealed class InProcessCliCommandTests
     {
         var previousPipe = Environment.GetEnvironmentVariable("EXCELMCP_CLI_PIPE");
         var pipeName = $"excelmcp-status-{Guid.NewGuid():N}";
-        using var server = ServiceSecurity.CreateSecureServer(ServiceClient.GetControlPipeName(pipeName));
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         var output = new StringWriter();
         var factory = new RecordingClientFactory();
@@ -1436,12 +1435,15 @@ public sealed class InProcessCliCommandTests
         {
             Environment.SetEnvironmentVariable("EXCELMCP_CLI_PIPE", pipeName);
             Assert.True(DaemonConnectionPolicy.Observe(pipeName).IsStopped);
-            var command = Program.RunAsync(["--quiet", "service", "status"],
-                CreateRuntime(factory, output, new StringWriter()), cancellationToken: deadline.Token);
-            await server.WaitForConnectionAsync(deadline.Token);
-            // Disconnect after dispatch so the client cannot treat this as an absent daemon.
-            Assert.Equal(1, await server.ReadAsync(new byte[1], deadline.Token));
-            server.Disconnect();
+            Task<int> command;
+            using (var server = ServiceSecurity.CreateSecureServer(ServiceClient.GetControlPipeName(pipeName)))
+            {
+                command = Program.RunAsync(["--quiet", "service", "status"],
+                    CreateRuntime(factory, output, new StringWriter()), cancellationToken: deadline.Token);
+                await server.WaitForConnectionAsync(deadline.Token);
+                // Remove the endpoint after dispatch, before classifying the lost reply.
+                Assert.Equal(1, await server.ReadAsync(new byte[1], deadline.Token));
+            }
 
             Assert.Equal(1, await command.WaitAsync(deadline.Token));
             Assert.Equal(0, factory.ConnectionCount);
@@ -2699,11 +2701,14 @@ public sealed class InProcessCliCommandTests
     [InlineData(true, """{"outcome":"unknown"}""")]
     [InlineData(false, """{"complete":false,"controllerId":"prior","sessions":[]}""")]
     [InlineData(true, """{"complete":false,"controllerId":"prior","sessions":[]}""")]
-    public async Task SessionList_StoppedAfterFailure_PreservesPartialState(bool batch, string partial)
+    [InlineData(true, """{"outcome":"unknown"}""", "Timeout")]
+    [InlineData(false, """{"outcome":"unknown"}""", "Timeout")]
+    public async Task SessionList_StoppedAfterFailure_PreservesPartialState(
+        bool batch, string partial, string errorCategory = "ServiceUnavailable")
     {
         var daemon = new RecordingDaemonConnection(new ServiceResponse
         {
-            ErrorCategory = "ServiceUnavailable",
+            ErrorCategory = errorCategory,
             ErrorMessage = "Original list failure.",
             PartialState = partial
         }, new(DaemonConnectionPolicy.StoppedState, Running: false));
@@ -2720,6 +2725,8 @@ public sealed class InProcessCliCommandTests
         var root = result.RootElement;
         Assert.False(root.GetProperty("success").GetBoolean());
         Assert.Equal("Original list failure.", root.GetProperty("error").GetProperty("message").GetString());
+        Assert.Equal(errorCategory, root.GetProperty("error").GetProperty("category").GetString());
+        Assert.False(root.GetProperty("data").TryGetProperty("count", out _));
         Assert.Equal("stopped", root.GetProperty("data").GetProperty("daemonState").GetString());
         Assert.False(root.GetProperty("data").TryGetProperty("sessions", out _));
         using var expected = JsonDocument.Parse(partial);
