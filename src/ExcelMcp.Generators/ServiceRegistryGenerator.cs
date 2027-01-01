@@ -341,27 +341,6 @@ public class ServiceRegistryGenerator : IIncrementalGenerator
         sb.AppendLine("        }");
         sb.AppendLine();
 
-        // Generate request DTOs for methods with parameters
-        foreach (var method in info.Methods.Where(m => m.Parameters.Count > 0))
-        {
-            sb.AppendLine($"        /// <summary>Request DTO for {method.ActionName} action</summary>");
-            sb.AppendLine($"        public sealed record {method.MethodName}Request(");
-
-            var paramLines = method.Parameters.Select((p, i) =>
-            {
-                var suffix = i < method.Parameters.Count - 1 ? "," : "";
-                if (p.HasDefault)
-                {
-                    return $"            {p.TypeName} {StringHelper.ToPascalCase(p.Name)} = {p.DefaultValue}{suffix}";
-                }
-                return $"            {p.TypeName} {StringHelper.ToPascalCase(p.Name)}{suffix}";
-            });
-
-            sb.AppendLine(string.Join("\r\n", paramLines));
-            sb.AppendLine("        );");
-            sb.AppendLine();
-        }
-
         // Generate service args classes for JSON deserialization
         sb.AppendLine("        // ============================================");
         sb.AppendLine("        // Service Args Classes (generated)");
