@@ -9,6 +9,30 @@ namespace Sbroenne.ExcelMcp.Service.Tests;
 public sealed partial class ServiceWorkbookLifecycleTests
 {
     [Fact]
+    public async Task Shutdown_LeavesSavedWorkbookAtUnconfirmedNewLocationOpen()
+    {
+        await RunWithCleanupAsync(async (service, directory, sessions) =>
+        {
+            var id = await CreateSessionAsync(service, Path.Join(directory, "book.xlsx"));
+            sessions[id] = 0;
+            var moved = Path.Join(Directory.CreateDirectory(Path.Join(directory, "Moved")).FullName, "book.xlsx");
+            await WriteMarkerAsync(service, id, "saved in new location");
+            var batch = Assert.IsType<ExcelBatch>(service.SessionManager.GetSession(id));
+            batch.Execute((ctx, _) => ctx.Book.SaveAs(moved, ComInteropConstants.XlOpenXmlWorkbook));
+            Assert.True(batch.Execute((ctx, _) => ctx.Book.Saved));
+            var hash = await HashPhysicalWorkbookAsync(moved);
+
+            var report = service.RequestShutdown();
+
+            Assert.Contains("changed location", report, StringComparison.OrdinalIgnoreCase);
+            Assert.Same(batch, service.SessionManager.GetSession(id));
+            Assert.True(batch.Execute((ctx, _) => ctx.App.Visible));
+            Assert.Equal(moved, batch.Execute((ctx, _) => ctx.Book.FullName), ignoreCase: true);
+            Assert.Equal(hash, await HashPhysicalWorkbookAsync(moved));
+        });
+    }
+
+    [Fact]
     public async Task Shutdown_EditDuringSavedWorkbookClose_StopsAndLeavesChanges()
     {
         await RunWithCleanupAsync(async (service, directory, sessions) =>

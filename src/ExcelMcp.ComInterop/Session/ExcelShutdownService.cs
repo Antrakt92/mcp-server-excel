@@ -551,7 +551,7 @@ public static class ExcelShutdownService
         ArgumentNullException.ThrowIfNull(logger);
 
         var fileName = Path.GetFileName(filePath);
-        CloseWorkbookWithRetry(workbook, save, fileName, logger, expected);
+        CloseWorkbookWithRetry(workbook, save, fileName, logger, expected, save is null ? filePath : null);
         if (IsWorkbookOpen(excel, workbook))
         {
             throw new InvalidOperationException(
@@ -564,7 +564,8 @@ public static class ExcelShutdownService
         bool? save,
         string fileName,
         ILogger logger,
-        SessionDescriptor? expected = null)
+        SessionDescriptor? expected = null,
+        string? shutdownLocation = null)
     {
         using var timing = SessionDiagnostics.BeginCloseStage("workbook-close");
         const int maxCloseAttempts = 3;
@@ -593,6 +594,9 @@ public static class ExcelShutdownService
                 logger.LogDebug("Closing workbook {FileName} (save={Save}, attempt {Attempt})", fileName, save, attempt);
                 if (expected is not null)
                     ExcelBatch.VerifySelectedLocation(workbook, expected);
+                if (shutdownLocation is not null && !ExcelBatch.MatchesLocation(shutdownLocation, workbook.FullName))
+                    throw new InvalidOperationException(
+                        "The workbook changed location before shutdown. Check the open workbook in Excel.");
                 workbook.Close(save.HasValue ? save.Value : Type.Missing);
                 logger.LogDebug("Workbook {FileName} close call returned", fileName);
                 return;

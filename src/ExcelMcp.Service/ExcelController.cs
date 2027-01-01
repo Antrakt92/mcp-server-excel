@@ -1511,7 +1511,7 @@ internal sealed partial class ExcelController : IDisposable
                         throw new InvalidOperationException("Worker registration is not confirmed. Reopen the tray menu after registration finishes.");
                     // A worker claimed during an open has no provisional path in this controller.
                     if (live.PendingCommand is { } command && (StartsWorkbookWorker(command)
-                        || command is "workbook.save-as" or "session.enable-macros"))
+                        || command is "workbook.save-as" or "session.enable-macros" or "session.enable-editing"))
                         throw new InvalidOperationException("Excel is changing the workbook selection. Reopen the menu when the operation finishes.");
                     if (live.Sessions.Any(Unselected) || _publishedSnapshots.TryGetValue(worker.Registration.PipeName, out var published)
                         && published.Sessions.Any(Unselected))
@@ -1519,7 +1519,7 @@ internal sealed partial class ExcelController : IDisposable
                             "Workbooks changed. Reopen the tray menu. For a missing workbook, use session discover and session attach first.");
                 }
             }
-            return _shutdown = Task.Run(StopWorkersAsync);
+            return _shutdown = Task.Run(() => StopWorkersAsync(expectedOwned));
         }
     }
 
@@ -1609,7 +1609,7 @@ internal sealed partial class ExcelController : IDisposable
 
     [System.Diagnostics.CodeAnalysis.SuppressMessage("ErrorHandling", "EXL002",
         Justification = "Shutdown reports each worker that could not safely release Excel, retaining worker/process identities for explicit handover. It never waits indefinitely or kills Excel.")]
-    private async Task<string?> StopWorkersAsync()
+    private async Task<string?> StopWorkersAsync(IReadOnlyList<SessionDescriptor>? expectedOwned)
     {
         var reports = new ConcurrentBag<string>();
         await Task.WhenAll(_workers.Values.Select(async worker =>
@@ -1622,6 +1622,8 @@ internal sealed partial class ExcelController : IDisposable
                 // The worker checks current workbook readiness under its execution gate before release.
                 if (snapshot.PendingOperation is not null)
                     throw new InvalidOperationException("An Excel operation is still pending. Its worker was retained for explicit reconnection.");
+                if (expectedOwned is not null && snapshot.Sessions.Any(session => !session.IsAttached && !expectedOwned.Contains(session)))
+                    throw new InvalidOperationException("The selected workbook changed. Use session discover to reconnect.");
                 var response = await worker.ReleaseAsync(CancellationToken.None, onDialog: details =>
                     _shutdownDialogDetails.Add($"{workerLabel}: {details}"));
                 // ReleaseAsync has verified the reply. A poll can already have removed this

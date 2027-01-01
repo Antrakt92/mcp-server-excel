@@ -1924,10 +1924,22 @@ internal sealed partial class ExcelBatch : IExcelBatch, IExcelBatchTeardownState
         }
     }
 
-    private string VerifyTransferLocation(Excel.Workbook workbook, string path)
+    private string RegisteredLocation(string path)
     {
         var registered = WorkbookLocation.Normalize(path);
-        var expected = _syncedTransferLocations?.GetValueOrDefault(registered) ?? registered;
+        return _syncedTransferLocations?.GetValueOrDefault(registered) ?? registered;
+    }
+
+    internal static bool MatchesLocation(string expected, string fullName)
+    {
+        var current = GetWorkbookLocation(fullName);
+        return string.Equals(expected, current, StringComparison.OrdinalIgnoreCase)
+            || WorkbookLocation.MatchesReportedLocation(expected, current);
+    }
+
+    private string VerifyTransferLocation(Excel.Workbook workbook, string path)
+    {
+        var expected = RegisteredLocation(path);
         string fullName;
         try
         {
@@ -1938,9 +1950,7 @@ internal sealed partial class ExcelBatch : IExcelBatch, IExcelBatchTeardownState
             throw new InvalidOperationException(
                 "Excel could not verify a transfer workbook location. This save was not requested. Check both workbooks before retrying.", ex);
         }
-        var current = GetWorkbookLocation(fullName);
-        if (!string.Equals(expected, current, StringComparison.OrdinalIgnoreCase)
-            && !WorkbookLocation.MatchesReportedLocation(expected, current))
+        if (!MatchesLocation(expected, fullName))
             throw new InvalidOperationException(
                 "A workbook in this transfer changed location. Run session discover and check both paths before saving.");
         return fullName;
@@ -2452,7 +2462,8 @@ internal sealed partial class ExcelBatch : IExcelBatch, IExcelBatchTeardownState
             try
             {
                 ExcelShutdownService.CloseWorkbookAndConfirm(
-                    workbook, _excel, onlySaved ? null : saveChanges, entry.Key, _logger, expected);
+                    workbook, _excel, onlySaved ? null : saveChanges,
+                    onlySaved ? RegisteredLocation(entry.Key) : entry.Key, _logger, expected);
             }
             catch (Exception ex) when (ex is WorkbookSaveIncompleteException || _closedWorkbookPathsDuringShutdown.Count > 0)
             {
