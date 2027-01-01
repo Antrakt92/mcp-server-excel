@@ -32,6 +32,10 @@ public sealed class PythonInExcelCommands : IPythonInExcelCommands
             throw new ArgumentException("Python code must not be empty.", nameof(code));
         }
 
+        if (returnType is not (0 or 1))
+            throw new ArgumentOutOfRangeException(nameof(returnType), returnType,
+                "returnType must be 0 (Excel value) or 1 (Python object).");
+
         var result = new OperationResult { FilePath = batch.WorkbookPath, Action = "set-formula" };
 
         return batch.Execute((ctx, ct) =>
@@ -62,7 +66,9 @@ public sealed class PythonInExcelCommands : IPythonInExcelCommands
                 object? value = firstCell.Value2;
                 string displayedText = ((object?)firstCell.Text)?.ToString() ?? string.Empty;
                 string storedFormula = ((object?)firstCell.Formula2)?.ToString() ?? formula;
-                if (IsPythonInExcelUnavailable(storedFormula, value, displayedText))
+                if (IsPythonInExcelUnavailable(storedFormula, value, displayedText)
+                    && RangeCommands.IsNativeError(ctx, firstCell, 1, 1)
+                    && Equals(value, (object?)firstCell.Value2))
                 {
                     result.Success = false;
                     result.ErrorMessage = PythonUnavailableErrorMessage;
@@ -129,7 +135,7 @@ public sealed class PythonInExcelCommands : IPythonInExcelCommands
                 string formula = ((object?)range.Formula2)?.ToString() ?? string.Empty;
                 result.Formula = formula;
 
-                if (!formula.Contains("PY(", StringComparison.Ordinal))
+                if (!IsPythonFormula(formula) || (object?)range.HasFormula is not true)
                 {
                     result.Success = false;
                     result.ErrorMessage = $"Cell '{result.RangeAddress}' does not contain a Python in Excel (PY()) formula.";
@@ -163,46 +169,64 @@ public sealed class PythonInExcelCommands : IPythonInExcelCommands
                 // Query or a second PY cell). This keeps convergence dependent primarily on THIS cell.
                 const int RequiredNonBusyReads = 3;
 
-                // Well-known Excel error code for #PYTHON! (Python code raised an error), used only to
-                // look up the canonical human-readable message via ExcelErrorMapper. Detection of
-                // "this is a Python error" is NOT done by matching this exact code (the actual negative
-                // int Value2 returns for a Python-side error/object has been observed to vary and is not
-                // a reliable discriminator on its own) - see the returnType-based classification below.
                 // Nudge calculation once so a manual-calc workbook actually dispatches the async PY call.
                 // Harmless if calculation is automatic or already running.
                 ctx.App.Calculate();
 
+                // Read the static return type from the formula, even when Excel has
+                // not repainted the cell. Python objects can have an error-shaped Value2.
+                int formulaReturnType = System.Text.RegularExpressions.Regex.IsMatch(formula, @",\s*1\s*\)\s*$") ? 1 : 0;
                 object? value = null;
                 string text = string.Empty;
                 int nonBusyReads = 0;
                 bool converged = false;
+                int? errorCode = null;
+                bool nativeError = false;
                 // Last state observed by the poll loop, used to build an accurate timeout diagnostic
                 // instead of hard-coding a "#BUSY!" assumption (the cell can also stall on #CONNECT! or
                 // #BLOCKED!, or read a settled value while the application is still calculating).
                 int calcState = XlDone;
                 string lastMarker = string.Empty;
 
-                var deadline = DateTime.UtcNow.AddSeconds(Math.Max(1, maxWaitSeconds));
+                var timeout = TimeSpan.FromSeconds(maxWaitSeconds);
+                var elapsed = System.Diagnostics.Stopwatch.StartNew();
                 do
                 {
+                    ct.ThrowIfCancellationRequested();
                     value = range.Value2;
                     text = ((object?)range.Text)?.ToString() ?? string.Empty;
                     calcState = (int)ctx.App.CalculationState;
 
-                    if (IsPythonInExcelUnavailable(formula, value, text))
+                    // A plain number can equal an Excel error code, and literal text or
+                    // formatting can mimic a cloud status. Test the actual cell type.
+                    bool unavailable = IsPythonInExcelUnavailable(formula, value, text);
+                    int markerIndex = Array.IndexOf(TransientMarkers, text);
+                    bool candidate = ExcelErrorMapper.TryNormalizeErrorCode(value, out int code) && code < 0;
+                    bool checkType = unavailable || candidate || markerIndex >= 0;
+                    nativeError = checkType && RangeCommands.IsNativeError(ctx, range, 1, 1);
+                    // The async result may have changed between Value2 and IsError.
+                    // Even equal numbers can be an error (Int32) followed by a value (Double).
+                    if (checkType && !Equals(value, (object?)range.Value2))
+                    {
+                        nonBusyReads = 0;
+                        lastMarker = string.Empty;
+                        Thread.Sleep(50);
+                        continue;
+                    }
+
+                    if (nativeError && unavailable)
                     {
                         result.Success = false;
                         result.ErrorMessage = PythonUnavailableErrorMessage;
                         return result;
                     }
 
-                    int markerIndex = Array.IndexOf(TransientMarkers, text);
-                    bool cellBusy = (value is int busyCode && busyCode == ExcelErrorMapper.BusyErrorCode)
-                        || markerIndex >= 0;
-                    lastMarker = value is int c && c == ExcelErrorMapper.BusyErrorCode ? "#BUSY!"
-                        : markerIndex >= 0 ? TransientMarkers[markerIndex]
-                        : string.Empty;
-
+                    errorCode = candidate && (nativeError || formulaReturnType == 1) ? code : null;
+                    // A localized or narrow cell may not display the canonical marker.
+                    if (nativeError && candidate && ExcelErrorMapper.TryGet(code, out var error))
+                        markerIndex = Array.IndexOf(TransientMarkers, error.Name);
+                    lastMarker = nativeError && markerIndex >= 0 ? TransientMarkers[markerIndex] : string.Empty;
+                    bool cellBusy = lastMarker.Length != 0;
                     nonBusyReads = cellBusy ? 0 : nonBusyReads + 1;
 
                     // Done when this cell is no longer #BUSY! and either the application has finished
@@ -216,7 +240,7 @@ public sealed class PythonInExcelCommands : IPythonInExcelCommands
 
                     Thread.Sleep(PollIntervalMs);
                 }
-                while (DateTime.UtcNow < deadline);
+                while (elapsed.Elapsed < timeout);
 
                 if (!converged)
                 {
@@ -234,18 +258,9 @@ public sealed class PythonInExcelCommands : IPythonInExcelCommands
                     return result;
                 }
 
-                // Which =PY(code, returnType) mode was requested - parsed from the formula text itself
-                // rather than trusting range.Text (which has been observed to render inconsistently in
-                // non-visible automation, seemingly because it depends on screen repaint rather than
-                // the underlying calculated value). 0 = Excel Value, 1 = Python Object.
-                var returnTypeMatch = System.Text.RegularExpressions.Regex.Match(formula, @",\s*(\d+)\s*\)\s*$");
-                int formulaReturnType = returnTypeMatch.Success
-                    ? int.Parse(returnTypeMatch.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture)
-                    : 0;
-
-                if (ExcelErrorMapper.TryNormalizeErrorCode(value, out int errorCode) && errorCode < 0)
+                if (errorCode is { } observedCode)
                 {
-                    PopulateErrorResult(result, errorCode, formulaReturnType, text);
+                    PopulateErrorResult(result, observedCode, formulaReturnType, text, nativeError);
                 }
                 else
                 {
@@ -267,22 +282,21 @@ public sealed class PythonInExcelCommands : IPythonInExcelCommands
         });
     }
 
-    internal static void PopulateErrorResult(
+    private static void PopulateErrorResult(
         PythonInExcelResult result,
         int errorCode,
         int formulaReturnType,
-        string displayedText)
+        string displayedText,
+        bool nativeError)
     {
-        bool isExcelFormulaError = ExcelErrorMapper.TryGet(errorCode, out var error)
-            && error.IsExcelFormulaError;
-        bool displaysExcelFormulaError = isExcelFormulaError
+        bool known = ExcelErrorMapper.TryGet(errorCode, out var error);
+        bool displaysExcelFormulaError = known && error.IsExcelFormulaError
             && string.Equals(displayedText.Trim(), error.Name, StringComparison.OrdinalIgnoreCase);
 
-        if (formulaReturnType == 1 && !displaysExcelFormulaError)
+        if (formulaReturnType == 1 && !nativeError && !displaysExcelFormulaError)
         {
-            // Python Object mode uses error-shaped COM values for rich data types and can reuse a
-            // standard formula-error code such as #VALUE!. Only treat the code as a formula error
-            // when Excel also displays that canonical error name; otherwise preserve the object.
+            // A rich data type can share the #VALUE! code. Preserve the object unless
+            // the worksheet or the displayed formula error confirms an actual error.
             result.Success = true;
             result.IsPythonObject = true;
             result.TypeName = !string.IsNullOrEmpty(displayedText) && displayedText.Any(char.IsLetter)
@@ -292,19 +306,25 @@ public sealed class PythonInExcelCommands : IPythonInExcelCommands
                 + "Value2 cannot expose rich Python object data via COM automation - set returnType=0 "
                 + "(Excel Value) instead if you need to read the underlying data.";
         }
-        else if (isExcelFormulaError)
+        else if (known && errorCode != ExcelErrorMapper.PythonErrorCode)
         {
             result.Success = false;
             result.ErrorMessage = ExcelErrorMapper.GetMessage(errorCode);
         }
         else
         {
-            // Excel Value mode (returnType=0) with a non-standard negative error code -
-            // this is the Python code itself raising an error (syntax or runtime exception).
+            // Excel can surface a Python exception in either return mode.
             result.Success = false;
             result.IsPythonError = true;
             result.ErrorMessage = ExcelErrorMapper.GetMessage(ExcelErrorMapper.PythonErrorCode);
         }
+    }
+
+    private static bool IsPythonFormula(string formula)
+    {
+        var normalized = formula.AsSpan().TrimStart();
+        return normalized.StartsWith("=PY(", StringComparison.OrdinalIgnoreCase)
+            || normalized.StartsWith("=_xlfn.PY(", StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>
@@ -313,14 +333,9 @@ public sealed class PythonInExcelCommands : IPythonInExcelCommands
     /// </summary>
     internal static bool IsPythonInExcelUnavailable(string formula, object? value, string displayedText)
     {
-        string normalizedFormula = formula.TrimStart();
-        bool isTopLevelPythonFormula =
-            normalizedFormula.StartsWith("=PY(", StringComparison.OrdinalIgnoreCase)
-            || normalizedFormula.StartsWith("=_xlfn.PY(", StringComparison.OrdinalIgnoreCase);
-
-        return isTopLevelPythonFormula
-            && ((ExcelErrorMapper.TryNormalizeErrorCode(value, out int errorCode)
-                    && errorCode == NameErrorCode)
-                || string.Equals(displayedText, "#NAME?", StringComparison.Ordinal));
+        return IsPythonFormula(formula)
+            && (ExcelErrorMapper.TryNormalizeErrorCode(value, out int errorCode) && ExcelErrorMapper.TryGet(errorCode, out _)
+                ? errorCode == NameErrorCode
+                : string.Equals(displayedText, "#NAME?", StringComparison.Ordinal));
     }
 }

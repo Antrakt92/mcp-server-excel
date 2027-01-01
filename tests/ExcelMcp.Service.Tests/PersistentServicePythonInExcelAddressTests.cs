@@ -36,17 +36,27 @@ public sealed class PersistentServicePythonInExcelAddressTests(PersistentService
         Assert.Contains("exactly one cell", response.ErrorMessage, StringComparison.Ordinal);
     }
 
-    [Fact]
-    public void GetResult_OnOneNonPythonCell_RetainsTheFormulaTypeDiagnosis()
+    [Theory]
+    [InlineData("keep")]
+    [InlineData("PY(not a formula)")]
+    [InlineData("=LEN(\"PY(\")")]
+    public void GetResult_OnOneNonPythonCell_RetainsTheFormulaTypeDiagnosis(string content)
     {
         var batch = _fixture.BatchToken;
         var sheet = _fixture.CreateTestSheet(batch);
-        RequireSuccess(_commands.SetValues(batch, sheet, "A1", [["keep"]]));
+        if (content.StartsWith('='))
+            RequireSuccess(_commands.SetFormulas(batch, sheet, "A1", [[content]]));
+        else
+            RequireSuccess(_commands.SetValues(batch, sheet, "A1", [[content]]));
         var result = _pythonCommands.GetResult(batch, sheet, "$A$1");
 
         Assert.False(result.Success);
         Assert.Equal("$A$1", result.RangeAddress);
         Assert.Contains("does not contain a Python in Excel", result.ErrorMessage, StringComparison.Ordinal);
-        Assert.Equal("keep", Assert.Single(Assert.Single(RequireSuccess(_commands.GetValues(batch, sheet, "A1")).Values)));
+        var after = RequireSuccess(_commands.GetFormulas(batch, sheet, "A1"));
+        if (content.StartsWith('='))
+            Assert.Equal(content, Assert.Single(Assert.Single(after.Formulas)));
+        else
+            Assert.Equal(content, Assert.Single(Assert.Single(after.Values)));
     }
 }

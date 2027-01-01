@@ -34,6 +34,25 @@ public class PersistentServicePythonInExcelTests :
     // across test methods). A generous wait accounts for this cold-start latency.
     private const int DefaultMaxWaitSeconds = 90;
 
+    [Theory]
+    [InlineData("-1", -1d)]
+    [InlineData("-2146826259", -2146826259d)]
+    [InlineData("'#NAME?'", "#NAME?")]
+    [InlineData("'#BUSY!'", "#BUSY!")]
+    public void GetResult_NegativeNumbersAndErrorLikeText_AreValues(string code, object expected)
+    {
+        var batch = _fixture.BatchToken;
+        var sheet = _fixture.CreateTestSheet(batch);
+        RequireSuccess(_pythonCommands.SetFormula(batch, sheet, "A1", code, returnType: 0));
+        var result = RequireSuccess(_pythonCommands.GetResult(batch, sheet, "A1", DefaultMaxWaitSeconds));
+        Assert.False(result.IsPythonError);
+        Assert.False(result.IsPythonObject);
+        if (expected is double number)
+            Assert.Equal(number, Convert.ToDouble(result.Value, System.Globalization.CultureInfo.InvariantCulture));
+        else
+            Assert.Equal(expected, result.Value);
+    }
+
     private readonly IPersistentPythonInExcelCommands _pythonCommands;
     private readonly IRangeCommands _rangeCommands;
 
