@@ -836,12 +836,15 @@ existing Excel instances to prepare a fixture. An independently opened workbook
 must survive successful and failed teardown.
 
 Core, ComInterop, Service, and in-process MCP test hosts also run a run-level
-check (`TestRunExcelLeftoverCheck`). It keeps the original process handle of every
-Excel process the product starts during the run and, before results are
-reported, waits up to 15 seconds for each to exit. Any that remain fail the run
-and are named in the error; they are marked so the product's own exit handling
-also leaves them running for inspection. This does not cover a separate CLI
-background service started by a client test.
+check (`TestRunExcelLeftoverCheck`). It retains handles for tracked Excel
+instances and waits up to 15 seconds in total for them to exit. A process
+that is still running or exited with a nonzero code fails the run, even if
+every workbook assertion passed. The error identifies the instance and any
+observed nonzero exit code. For a synthetic run with `EXCELMCP_DIAGNOSTICS=1`,
+look for `[TEST-EXCEL-EXIT]` in the test host diagnostics to match each observed
+exit code with the PID and creation FILETIME, including clean exits. This check
+never stops Excel. Test separate CLI workers through their own process identities
+and close receipts.
 
 Only change current-user VBA project access with explicit permission. Capture
 the original registry value's presence, value, and type outside the repository

@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using Xunit;
 
 namespace Sbroenne.ExcelMcp.ComInterop.Tests.Unit;
@@ -58,6 +59,62 @@ public class OleMessageFilterTests
         IOleMessageFilter filter = new OleMessageFilter();
 
         Assert.Equal(expected, filter.RetryRejectedCall(nint.Zero, elapsedMilliseconds, rejection));
+    }
+
+    [Fact]
+    public void Register_PassesTheIMessageFilterVtableToOle()
+    {
+        nint registeredVtable = 0;
+        nint messageFilterVtable = 0;
+        Exception? threadException = null;
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                OleMessageFilter.RegisterMessageFilterForTests = pointer =>
+                {
+                    if (pointer == 0)
+                        return (0, 0); // Restore the empty registration.
+
+                    // This local generated COM class has a fixed vtable per interface.
+                    // Compare tables without calling any filter slot on the supplied pointer.
+                    var iid = new Guid("00000016-0000-0000-C000-000000000046");
+                    var result = Marshal.QueryInterface(pointer, in iid, out var filter);
+                    try
+                    {
+                        Assert.Equal(0, result);
+                        Assert.NotEqual(nint.Zero, filter);
+                        messageFilterVtable = Marshal.ReadIntPtr(filter);
+                        registeredVtable = Marshal.ReadIntPtr(pointer);
+                    }
+                    finally
+                    {
+                        if (filter != 0)
+                            Marshal.Release(filter);
+                    }
+                    return (0, 0);
+                };
+
+                OleMessageFilter.Register();
+                OleMessageFilter.Revoke();
+            }
+            catch (Exception ex)
+            {
+                threadException = ex;
+            }
+            finally
+            {
+                OleMessageFilter.ResetNativeHooksForTests();
+            }
+        });
+
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        thread.Join();
+
+        Assert.Null(threadException);
+        Assert.NotEqual(nint.Zero, messageFilterVtable);
+        Assert.Equal(messageFilterVtable, registeredVtable);
     }
 
     [Fact]
