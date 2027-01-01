@@ -578,7 +578,7 @@ public partial class PowerQueryCommands
     {
         var tableNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var tableRanges = new Dictionary<string, List<WorksheetRangeBounds>>(StringComparer.OrdinalIgnoreCase);
-        VisitWorksheetLoads(workbook, cancellationToken, queryNames.Contains, (sheet, table, _) =>
+        VisitWorksheetLoads(workbook, cancellationToken, queryNames.Contains, (sheet, table) =>
         {
             Excel.Range? tableRange = null;
             try

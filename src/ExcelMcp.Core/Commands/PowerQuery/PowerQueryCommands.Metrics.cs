@@ -10,7 +10,7 @@ public partial class PowerQueryCommands
         Excel.Workbook workbook, string queryName, PowerQueryOperationResult result, CancellationToken ct)
     {
         VisitWorksheetLoads(workbook, ct, location => queryName.Equals(location, StringComparison.OrdinalIgnoreCase),
-            (_, table, _) =>
+            (_, table) =>
         {
             Excel.ListRows? rows = null;
             try

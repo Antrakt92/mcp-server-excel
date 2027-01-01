@@ -191,8 +191,7 @@ public sealed partial class PersistentServicePowerQueryRefreshTests(
         AddSecondWorksheetLoad(queryName, mirror);
 
         // Excel can insert a new sheet before the old one. Veto the second load in workbook order.
-        var loads = RequireSuccess(_sheets.List(batch)).Worksheets
-            .Select(sheet => sheet.Name).Where(name => name == queryName || name == mirror).ToArray();
+        var loads = LoadOrder(queryName, mirror);
         Assert.Equal(2, loads.Length);
         int vetoCount = 0;
         Excel.RefreshEvents_BeforeRefreshEventHandler veto = (ref bool cancel) =>
@@ -200,41 +199,8 @@ public sealed partial class PersistentServicePowerQueryRefreshTests(
             vetoCount++;
             cancel = true;
         };
-        Excel.QueryTable? watched = null;
-        var failure = await Record.ExceptionAsync(async () =>
+        await WithLoadEventAsync(queryName, loads[1], _ => veto, async () =>
         {
-            _fixture.ExecuteRawVerification((context, _) =>
-            {
-                Excel.Worksheet? sheet = null;
-                Excel.ListObjects? tables = null;
-                Excel.ListObject? table = null;
-                Excel.WorkbookConnection? connection = null;
-                try
-                {
-                    Assert.True(context.App.EnableEvents);
-                    sheet = ComUtilities.FindSheet(context.Book, loads[1]);
-                    Assert.NotNull(sheet);
-                    tables = sheet.ListObjects;
-                    Assert.Equal(1, tables.Count);
-                    table = tables.Item[1];
-                    watched = table.QueryTable;
-                    connection = watched.WorkbookConnection;
-                    Assert.True(PowerQueryHelpers.TryGetMashupLocation(connection, out var location));
-                    Assert.Equal(queryName, location);
-                    watched.BeforeRefresh += veto;
-                    // Confirm this Mashup table honors a native veto before testing the Service response.
-                    Assert.False(watched.Refresh(false));
-                    Assert.Equal(1, vetoCount);
-                    vetoCount = 0;
-                }
-                finally
-                {
-                    ComUtilities.Release(ref connection);
-                    ComUtilities.Release(ref table);
-                    ComUtilities.Release(ref tables);
-                    ComUtilities.Release(ref sheet);
-                }
-            });
             foreach (var sheet in loads)
                 PowerQueryStateAssertions.AssertRows([["X"], [1]],
                     RequireSuccess(_commands.GetValues(batch, sheet, "A1:A2")).Values);
@@ -253,13 +219,117 @@ public sealed partial class PersistentServicePowerQueryRefreshTests(
             var state = JsonSerializer.Deserialize<JsonElement>(Assert.IsType<string>(response.PartialState));
             Assert.Equal(queryName, state.GetProperty("queryName").GetString());
             Assert.True(state.GetProperty("mCodeUpdated").GetBoolean());
+        }, watched =>
+        {
+            // Confirm this Mashup table honors a native veto before testing the Service response.
+            Assert.False(watched.Refresh(false));
+            Assert.Equal(1, vetoCount);
+            vetoCount = 0;
+        });
+    }
+
+    [Fact]
+    public async Task Refresh_FirstLoadMovesBehindSecond_LoadsBothExactlyOnce()
+    {
+        var batch = _fixture.BatchToken;
+        var queryName = CreateWorksheetQuery("ReorderLoads");
+        var mirror = _fixture.CreateTestSheet(batch);
+        AddSecondWorksheetLoad(queryName, mirror);
+        var loads = LoadOrder(queryName, mirror);
+        Assert.Equal(2, loads.Length);
+        StageSource(queryName, "#table({\"X\"}, {{42}})");
+        foreach (var sheet in loads)
+            PowerQueryStateAssertions.AssertRows([["X"], [1]],
+                RequireSuccess(_commands.GetValues(batch, sheet, "A1:A2")).Values);
+
+        int callbacks = 0;
+        Exception? moveFailure = null;
+        await WithLoadEventAsync(queryName, loads[0], book => (ref bool cancel) =>
+        {
+            if (++callbacks != 1)
+                return;
+            moveFailure = Record.Exception(() =>
+            {
+                Excel.Worksheet? first = null;
+                Excel.Worksheet? second = null;
+                try
+                {
+                    first = ComUtilities.FindSheet(book, loads[0]);
+                    second = ComUtilities.FindSheet(book, loads[1]);
+                    Assert.NotNull(first);
+                    Assert.NotNull(second);
+                    first.Move(After: second);
+                }
+                finally
+                {
+                    ComUtilities.Release(ref second);
+                    ComUtilities.Release(ref first);
+                }
+            });
+        }, () =>
+        {
+            var result = RequireSuccess(_queries.Refresh(batch, queryName, TimeSpan.FromMinutes(1)));
+            Assert.Null(moveFailure);
+            Assert.Equal([loads[1], loads[0]], LoadOrder(queryName, mirror));
+            Assert.False(result.HasErrors);
+            foreach (var sheet in loads)
+                PowerQueryStateAssertions.AssertRows([["X"], [42]],
+                    RequireSuccess(_commands.GetValues(batch, sheet, "A1:A2")).Values);
+            Assert.Equal(1, callbacks);
+            return Task.CompletedTask;
+        });
+    }
+
+    private string[] LoadOrder(string queryName, string mirror) =>
+        RequireSuccess(_sheets.List(_fixture.BatchToken)).Worksheets
+            .Select(sheet => sheet.Name).Where(name => name == queryName || name == mirror).ToArray();
+
+    private async Task WithLoadEventAsync(string queryName, string sheetName,
+        Func<Excel.Workbook, Excel.RefreshEvents_BeforeRefreshEventHandler> subscribe,
+        Func<Task> exercise, Action<Excel.QueryTable>? verifySubscription = null)
+    {
+        Excel.QueryTable? watched = null;
+        Excel.RefreshEvents_BeforeRefreshEventHandler? handler = null;
+        var failure = await Record.ExceptionAsync(async () =>
+        {
+            _fixture.ExecuteRawVerification((context, _) =>
+            {
+                Excel.Worksheet? sheet = null;
+                Excel.ListObjects? tables = null;
+                Excel.ListObject? table = null;
+                Excel.WorkbookConnection? connection = null;
+                try
+                {
+                    Assert.True(context.App.EnableEvents);
+                    sheet = ComUtilities.FindSheet(context.Book, sheetName);
+                    Assert.NotNull(sheet);
+                    tables = sheet.ListObjects;
+                    Assert.Equal(1, tables.Count);
+                    table = tables.Item[1];
+                    watched = table.QueryTable;
+                    connection = watched.WorkbookConnection;
+                    Assert.True(PowerQueryHelpers.TryGetMashupLocation(connection, out var location));
+                    Assert.Equal(queryName, location);
+                    handler = subscribe(context.Book);
+                    watched.BeforeRefresh += handler;
+                    verifySubscription?.Invoke(watched);
+                }
+                finally
+                {
+                    ComUtilities.Release(ref connection);
+                    ComUtilities.Release(ref table);
+                    ComUtilities.Release(ref tables);
+                    ComUtilities.Release(ref sheet);
+                }
+            });
+            await exercise();
         });
         var cleanup = Record.Exception(() => _fixture.ExecuteRawVerification((_, _) =>
         {
             try
             {
-                if (watched is not null)
-                    watched.BeforeRefresh -= veto;
+                if (watched is not null && handler is not null)
+                    watched.BeforeRefresh -= handler;
             }
             finally
             {

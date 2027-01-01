@@ -151,34 +151,51 @@ public partial class PowerQueryCommands
 
     private static bool RefreshWorksheetLoads(Excel.Workbook workbook, string queryName, CancellationToken ct)
     {
-        bool refreshed = false;
-        VisitWorksheetLoads(workbook, ct, location => queryName.Equals(location, StringComparison.OrdinalIgnoreCase),
-            (sheet, _, queryTable) =>
+        bool Matches(string location) => queryName.Equals(location, StringComparison.OrdinalIgnoreCase);
+        var targets = new List<(int SheetIndex, Excel.QueryTable Table)>();
+        try
         {
-            // Repair bindings in tables loaded by older server versions. Keep Excel
-            // callbacks enabled while the synchronous refresh is in progress.
-            queryTable.PreserveColumnInfo = true;
-            if (SessionDiagnostics.IsEnabled)
-                SessionDiagnostics.WriteStdErr($"[DIAG-PQ-QT-REFRESH-ENTER] Query='{queryName}' WorksheetIndex={sheet.Index}");
-            try
+            // BeforeRefresh can reorder sheets or tables. Own one reference to each
+            // matching load before the first event runs, then refresh in that order.
+            VisitWorksheetLoads(workbook, ct, Matches, (sheet, table) =>
+                targets.Add((SessionDiagnostics.IsEnabled ? sheet.Index : 0, table.QueryTable)));
+
+            foreach (var (index, queryTable) in targets)
             {
-                QueryTableRefreshHelper.RefreshSynchronously(queryTable, ct, $"Power Query refresh for '{queryName}'");
-                refreshed = true;
-                SessionDiagnostics.WriteStdErr($"[DIAG-PQ-QT-REFRESH-EXIT-SUCCESS] Query='{queryName}'");
+                ct.ThrowIfCancellationRequested();
+                if (GetWorksheetQueryLocation(queryTable) is not { } current || !Matches(current))
+                    throw new InvalidOperationException($"A worksheet table was disconnected from '{queryName}' during refresh.");
+
+                // Repair bindings in tables loaded by older server versions.
+                queryTable.PreserveColumnInfo = true;
+                SessionDiagnostics.WriteStdErr($"[DIAG-PQ-QT-REFRESH-ENTER] Query='{queryName}' WorksheetIndex={index}");
+                try
+                {
+                    QueryTableRefreshHelper.RefreshSynchronously(queryTable, ct, $"Power Query refresh for '{queryName}'");
+                    SessionDiagnostics.WriteStdErr($"[DIAG-PQ-QT-REFRESH-EXIT-SUCCESS] Query='{queryName}'");
+                }
+                catch (Exception ex)
+                {
+                    SessionDiagnostics.WriteStdErr($"[DIAG-PQ-QT-REFRESH-EXIT-EXCEPTION] Query='{queryName}' ExceptionType={ex.GetType().Name} Message={ex.Message}");
+                    throw;
+                }
             }
-            catch (Exception ex)
+            return targets.Count != 0;
+        }
+        finally
+        {
+            foreach (var target in targets)
             {
-                SessionDiagnostics.WriteStdErr($"[DIAG-PQ-QT-REFRESH-EXIT-EXCEPTION] Query='{queryName}' ExceptionType={ex.GetType().Name} Message={ex.Message}");
-                throw;
+                var queryTable = target.Table;
+                ComUtilities.Release(ref queryTable);
             }
-        });
-        return refreshed;
+        }
     }
 
     // One mashup can have independent worksheet loads. Refresh and counts must
     // cover the same set. The callback borrows the table references on this STA.
     private static void VisitWorksheetLoads(Excel.Workbook workbook, CancellationToken ct,
-        Predicate<string> matches, Action<Excel.Worksheet, Excel.ListObject, Excel.QueryTable> visit)
+        Predicate<string> matches, Action<Excel.Worksheet, Excel.ListObject> visit)
     {
         Excel.Sheets? sheets = null;
         try
@@ -205,7 +222,7 @@ public partial class PowerQueryCommands
                                 continue;
                             queryTable = table.QueryTable;
                             if (queryTable is not null && GetWorksheetQueryLocation(queryTable) is { } location && matches(location))
-                                visit(sheet, table, queryTable);
+                                visit(sheet, table);
                         }
                         finally
                         {

@@ -186,8 +186,6 @@ public partial class PowerQueryCommands
                     {
                         Excel.ListObject? table = null;
                         Excel.QueryTable? queryTable = null;
-                        Excel.WorkbookConnection? workbookConnection = null;
-                        Excel.OLEDBConnection? oleDbConnection = null;
 
                         try
                         {
@@ -196,28 +194,11 @@ public partial class PowerQueryCommands
                                 continue;
 
                             queryTable = table.QueryTable;
-                            if (queryTable is null)
-                                continue;
-
-                            workbookConnection = queryTable.WorkbookConnection;
-                            if (workbookConnection?.Type != Excel.XlConnectionType.xlConnectionTypeOLEDB)
-                                continue;
-
-                            oleDbConnection = workbookConnection.OLEDBConnection;
-                            if (oleDbConnection is null)
-                                continue;
-
-                            object? connectionValue = oleDbConnection.Connection;
-                            if (PowerQuery.PowerQueryHelpers.MatchesMashupLocation(
-                                connectionValue?.ToString(), queryName))
-                            {
+                            if (queryTable is not null && MatchesWorksheetQueryTable(queryTable, queryName))
                                 table.Delete();
-                            }
                         }
                         finally
                         {
-                            ComUtilities.Release(ref oleDbConnection);
-                            ComUtilities.Release(ref workbookConnection);
                             ComUtilities.Release(ref queryTable);
                             ComUtilities.Release(ref table);
                         }
