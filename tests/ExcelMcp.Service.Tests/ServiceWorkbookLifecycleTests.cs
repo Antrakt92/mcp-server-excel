@@ -888,6 +888,42 @@ public sealed partial class ServiceWorkbookLifecycleTests
         });
     }
 
+    [Fact]
+    public async Task Controller_TrayExitKeepsSavedWorkbookOpenedAfterSelection()
+    {
+        await RunWithCleanupAsync(async (_, directory, _, processes) =>
+        {
+            await RunWithWorkerControllerAsync(processes, async (controller, observed) =>
+            {
+                var emptyMenu = controller.Sessions;
+                Assert.Empty(emptyMenu);
+                var filePath = Path.Join(directory, "opened-after-click.xlsx");
+                var id = GetSessionId(await controller.ProcessAsync(new ServiceRequest
+                {
+                    Command = "session.create",
+                    Args = JsonSerializer.Serialize(new { filePath })
+                }));
+                using var observer = ExcelNativeProcessObserver.Capture(Assert.Single(observed()));
+                var status = new ServiceRequest { Command = "workbook.get-info", SessionId = id };
+                var info = await controller.ProcessAsync(status);
+                RequireSuccess(info);
+                using var data = JsonDocument.Parse(info.Result!);
+                Assert.True(data.RootElement.GetProperty("saved").GetBoolean());
+
+                await Assert.ThrowsAsync<InvalidOperationException>(() => controller.ShutdownFromTrayAsync(emptyMenu));
+                Assert.Equal(ExcelNativeProcessState.Alive, observer.Observe().State);
+                RequireSuccess(await controller.ProcessAsync(status));
+                var current = Assert.Single(controller.Sessions);
+                Assert.Equal(id, current.SessionId);
+                Assert.Null(await controller.ShutdownFromTrayAsync([current]));
+                Assert.Empty(controller.Sessions);
+                var exit = observer.Observe();
+                Assert.Equal(ExcelNativeProcessState.Exited, exit.State);
+                Assert.Equal(0u, exit.ExitCode);
+            });
+        });
+    }
+
     [Theory]
     [InlineData("workbook.save-as", false)]
     [InlineData("workbook.save-as", true)]

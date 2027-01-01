@@ -437,6 +437,8 @@ internal sealed partial class ExcelController : IDisposable
                     // A close can settle after routing. Never add a claim after that session's last sweep.
                     lock (_shutdownLock)
                     {
+                        if (_shutdown is not null)
+                            return ExcelWorkerHost.Failure(request, "SessionUnavailable", "The service is stopping. No new work was started.");
                         if (request.SessionId is not { } id || _closedSessions.ContainsKey(id)
                             || !_sessions.TryGetValue(id, out var current) || current != worker)
                             return SaveAsWithoutOwner(request);
@@ -1479,10 +1481,46 @@ internal sealed partial class ExcelController : IDisposable
             worker.Registration.Worker.ProcessId, error);
     }
 
-    internal Task<string?> ShutdownAsync()
+    internal Task<string?> ShutdownFromTrayAsync(IReadOnlyList<SessionDescriptor> expectedOwned)
+    {
+        ArgumentNullException.ThrowIfNull(expectedOwned);
+        return BeginShutdown(expectedOwned);
+    }
+
+    internal Task<string?> ShutdownAsync() => BeginShutdown(null);
+
+    private Task<string?> BeginShutdown(IReadOnlyList<SessionDescriptor>? expectedOwned)
     {
         lock (_shutdownLock)
-            return _shutdown ??= Task.Run(StopWorkersAsync);
+        {
+            if (_shutdown is not null)
+                return _shutdown;
+            if (expectedOwned is not null)
+            {
+                // Open/create reserve a path before registering the worker under this same lock.
+                // A close in progress can keep its recorded paths and report pending as usual.
+                if (_paths.Any(entry => entry.Value.Token != "recorded"))
+                    throw new InvalidOperationException("A workbook path is reserved. Check session list and verify the outcome of any pending open or Save As before exiting.");
+
+                // A claimed worker can own a workbook before it appears in Sessions. Check both
+                // snapshots because a newer worker reply may still be awaiting publication.
+                bool Unselected(SessionDescriptor session) => !session.IsAttached && !expectedOwned.Contains(session);
+                foreach (var worker in _workers.Values)
+                {
+                    if (worker.Snapshot is not { } live)
+                        throw new InvalidOperationException("Worker registration is not confirmed. Reopen the tray menu after registration finishes.");
+                    // A worker claimed during an open has no provisional path in this controller.
+                    if (live.PendingCommand is { } command && (StartsWorkbookWorker(command)
+                        || command is "workbook.save-as" or "session.enable-macros"))
+                        throw new InvalidOperationException("Excel is changing the workbook selection. Reopen the menu when the operation finishes.");
+                    if (live.Sessions.Any(Unselected) || _publishedSnapshots.TryGetValue(worker.Registration.PipeName, out var published)
+                        && published.Sessions.Any(Unselected))
+                        throw new InvalidOperationException(
+                            "Workbooks changed. Reopen the tray menu. For a missing workbook, use session discover and session attach first.");
+                }
+            }
+            return _shutdown = Task.Run(StopWorkersAsync);
+        }
     }
 
     internal async Task<string?> RequestShutdownAsync()

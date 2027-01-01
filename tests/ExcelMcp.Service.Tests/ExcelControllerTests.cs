@@ -133,6 +133,139 @@ public sealed partial class ExcelControllerTests
     }
 
     [Fact(Timeout = 30000)]
+    public async Task Controller_TrayExitProtectsAnOpeningWorkbookBeforeItsFirstPublishedRow()
+    {
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var resume = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var cancellation = new CancellationTokenSource();
+        using var controller = new ExcelController(launcher: Launcher, initializeWorker: async worker =>
+        {
+            await worker.InitializeAsync();
+            started.SetResult();
+            await resume.Task;
+        });
+        await StopNativeObservationPollingAsync(controller);
+        var path = Path.Combine(Path.GetTempPath(), $"tray-opening-{Guid.NewGuid():N}.xlsx");
+        var args = JsonSerializer.Serialize(new { filePath = path });
+        var opening = controller.ProcessAsync(new ServiceRequest
+        {
+            Command = "session.open",
+            Args = args,
+            CallerCancellation = cancellation.Token
+        });
+        ServiceResponse outcome;
+        try
+        {
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            Assert.Empty(controller.Sessions);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => controller.ShutdownFromTrayAsync([]));
+            var duplicate = await controller.ProcessAsync(new ServiceRequest { Command = "session.open", Args = args });
+            Assert.False(duplicate.Success);
+            Assert.Equal("Conflict", duplicate.ErrorCategory);
+        }
+        finally
+        {
+            // Cancel before the initialized worker can receive the open request.
+            cancellation.Cancel();
+            resume.TrySetResult();
+            outcome = await opening;
+        }
+        Assert.Equal("Cancelled", outcome.ErrorCategory);
+        Assert.Null(await controller.ShutdownFromTrayAsync([]));
+    }
+
+    [Fact(Timeout = 15000)]
+    public async Task Controller_TrayExitChecksARetainedWorkerBeforeItsClaimIsPublished()
+    {
+        using var controller = new ExcelController(launcher: Launcher);
+        await StopNativeObservationPollingAsync(controller);
+        var current = WorkerProcess.Current;
+        var generation = ExitRegistryControllerGeneration(controller);
+        var registration = new WorkerRegistration($"excelmcp-worker-{Guid.NewGuid():N}", current, current,
+            generation, WorkerRegistry.Build, new ExcelProcessIdentity(current.ProcessId, current.StartedAtUtcFileTime), OwnsExcel: true);
+        var worker = new ExcelWorkerClient(registration, current, generation);
+        var workers = ExitRegistryWorkers(controller);
+        Assert.True(workers.TryAdd(registration.PipeName, worker));
+        try
+        {
+            await Assert.ThrowsAsync<InvalidOperationException>(() => controller.ShutdownFromTrayAsync([]));
+            // The previous controller's reservation does not follow a worker claimed during open.
+            worker.RecordSnapshot(new WorkerSnapshot(registration, [],
+                new ServiceResponse { Success = true, Result = """{"sessions":[]}""" },
+                Guid.NewGuid().ToString("N"), "session.open", new Dictionary<string, IReadOnlyList<string>>()));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => controller.ShutdownFromTrayAsync([]));
+            worker.RecordSnapshot(new WorkerSnapshot(registration, [new SessionDescriptor("retained", null)],
+                new ServiceResponse { Success = true, Result = """{"sessions":[{"sessionId":"retained"}]}""" },
+                null, null, new Dictionary<string, IReadOnlyList<string>> { ["retained"] = [] }, Revision: 1));
+            Assert.Empty(controller.Sessions);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => controller.ShutdownFromTrayAsync([]));
+        }
+        finally
+        {
+            workers.TryRemove(registration.PipeName, out _);
+        }
+        Assert.Null(await controller.ShutdownFromTrayAsync([]));
+    }
+
+    [Theory(Timeout = 15000)]
+    [InlineData("claimed")]
+    [InlineData("added")]
+    [InlineData("renamed")]
+    public Task Controller_TrayExitRejectsAnUnselectedOwnedWorkbookAndAllowsAFreshDecision(string scenario) =>
+        WithDiscoveryWorkerAsync(retained: true, async (controller, _) =>
+        {
+            Assert.True((await ReadDiscoveryAsync(controller)).GetProperty("complete").GetBoolean());
+            if (scenario == "claimed")
+            {
+                // A retained worker can have a workbook before reconnection exposes it in the tray.
+                Assert.Empty(controller.Sessions);
+                var error = await Assert.ThrowsAsync<InvalidOperationException>(() => controller.ShutdownFromTrayAsync([]));
+                Assert.Contains("session discover", error.Message, StringComparison.OrdinalIgnoreCase);
+                Assert.Contains("session attach", error.Message, StringComparison.OrdinalIgnoreCase);
+            }
+            var attached = await AttachDiscoverySelectionAsync(controller);
+            Assert.True(attached.Success, attached.ErrorMessage);
+            var current = Assert.Single(controller.Sessions);
+            Assert.False(current.IsAttached);
+            if (scenario != "claimed")
+            {
+                SessionDescriptor[] previous = scenario == "added" ? [] : [current with { FilePath = "earlier.xlsx" }];
+                await Assert.ThrowsAsync<InvalidOperationException>(() => controller.ShutdownFromTrayAsync(previous));
+                Assert.Equal(current, Assert.Single(controller.Sessions));
+            }
+
+            Assert.Null(await controller.ShutdownFromTrayAsync([current]));
+            Assert.Empty(controller.Sessions);
+        });
+
+    [Fact(Timeout = 15000)]
+    public Task Controller_TrayExitReportsPendingCloseWithoutWaitingOrRepeatingShutdown() =>
+        WithDiscoveryWorkerAsync(retained: true, async (controller, _) =>
+        {
+            Assert.True((await ReadDiscoveryAsync(controller)).GetProperty("complete").GetBoolean());
+            var attached = await AttachDiscoverySelectionAsync(controller);
+            Assert.True(attached.Success, attached.ErrorMessage);
+            var expected = controller.Sessions;
+            Assert.Single(expected);
+            var worker = Assert.Single(ExitRegistryWorkers(controller).Values);
+            // Keep the pending close newer than the fixture's next status reply.
+            worker.RecordSnapshot(worker.Snapshot! with
+            {
+                Sessions = [],
+                PendingOperation = Guid.NewGuid().ToString("N"),
+                PendingCommand = "session.close",
+                Revision = long.MaxValue
+            });
+            await Assert.ThrowsAsync<InvalidOperationException>(() => controller.ShutdownFromTrayAsync([]));
+            var shutdown = controller.ShutdownFromTrayAsync(expected);
+            Assert.Same(shutdown, controller.ShutdownFromTrayAsync(expected));
+            var report = await shutdown.WaitAsync(TimeSpan.FromSeconds(4));
+            Assert.Contains("pending", report, StringComparison.OrdinalIgnoreCase);
+            Assert.Same(shutdown, controller.ShutdownAsync());
+            Assert.Equal(expected, controller.Sessions);
+        });
+
+    [Fact(Timeout = 30000)]
     public async Task Controller_QueryDistinctUrls_AreReservedSeparately()
     {
         var firstStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);

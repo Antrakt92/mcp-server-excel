@@ -489,7 +489,7 @@ internal sealed class Program
                     Args = System.Text.Json.JsonSerializer.Serialize(new { save })
                 }), async prior =>
             {
-                var report = prior.ShutdownReport(await service.ShutdownAsync());
+                var report = prior.ShutdownReport(await service.ShutdownFromTrayAsync(prior.OwnedSessions()));
                 try
                 {
                     if (report is not null)
