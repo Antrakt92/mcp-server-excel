@@ -311,6 +311,7 @@ public partial class ConnectionCommands
         try
         {
             ranges = connection.Ranges;
+            string operation = $"Refresh of legacy connection '{connection.Name}'";
             for (int index = 1; index <= ranges.Count; index++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -320,12 +321,9 @@ public partial class ConnectionCommands
                 {
                     range = ranges.Item[index];
                     query = range.QueryTable;
-                    if (!query.Refresh(false))
-                    {
-                        cancellationToken.ThrowIfCancellationRequested();
-                        throw new InvalidOperationException($"Excel did not complete refresh of legacy connection '{connection.Name}'.");
-                    }
+                    bool refreshed = query.Refresh(false);
                     cancellationToken.ThrowIfCancellationRequested();
+                    QueryTableRefreshHelper.EnsureSucceeded(refreshed, operation);
                 }
                 finally
                 {

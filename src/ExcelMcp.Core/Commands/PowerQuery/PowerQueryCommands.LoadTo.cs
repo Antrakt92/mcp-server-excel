@@ -8,26 +8,9 @@ using Excel = Microsoft.Office.Interop.Excel;
 
 namespace Sbroenne.ExcelMcp.Core.Commands;
 
-/// <summary>
-/// Power Query LoadTo operations - STANDALONE implementation.
-/// Uses ListObjects.Add() pattern (same as Create) for consistency.
-/// Based on Microsoft WorkbookQuery and ListObject API.
-/// </summary>
 public partial class PowerQueryCommands
 {
-    /// <summary>
-    /// Applies load destination to an existing Power Query.
-    /// Uses ListObjects.Add() for worksheet loading (consistent with Create).
-    /// </summary>
-    /// <remarks>
-    /// Microsoft Docs Reference:
-    /// - ListObjects.Add method - Creates Excel Table with external data source
-    /// - QueryTable properties - Configure refresh behavior and formatting
-    /// - Connections.Add2 method - Load to Data Model with CreateModelConnection=true
-    ///
-    /// IMPORTANT: Uses ListObjects.Add() (not QueryTables.Add()) for worksheet loading.
-    /// This is the CORRECT approach per Microsoft docs and matches Create() behavior.
-    /// </remarks>
+    /// <inheritdoc />
     public PowerQueryLoadResult LoadTo(
         IExcelBatch batch,
         string queryName,
@@ -35,17 +18,8 @@ public partial class PowerQueryCommands
         string? targetSheet = null,
         string? targetCellAddress = null)
     {
-        if (!Enum.IsDefined(loadMode))
-            throw new ArgumentOutOfRangeException(nameof(loadMode));
-
-        bool requiresWorksheet = loadMode == PowerQueryLoadMode.LoadToTable || loadMode == PowerQueryLoadMode.LoadToBoth;
-
-        if (requiresWorksheet && string.IsNullOrWhiteSpace(targetSheet))
-        {
-            targetSheet = queryName; // Default to query name
-        }
-
-        if (!string.IsNullOrWhiteSpace(targetCellAddress) && !requiresWorksheet)
+        targetSheet = ResolveLoadWorksheetName(loadMode, queryName, targetSheet);
+        if (!string.IsNullOrWhiteSpace(targetCellAddress) && targetSheet is null)
         {
             throw new ArgumentException("targetCellAddress is only supported when loadMode is 'LoadToTable' or 'LoadToBoth'.", nameof(targetCellAddress));
         }
@@ -64,16 +38,16 @@ public partial class PowerQueryCommands
                 FilePath = batch.WorkbookPath,
                 QueryName = queryName,
                 LoadDestination = loadMode,
-                WorksheetName = requiresWorksheet ? targetSheet : null,
-                TargetCellAddress = requiresWorksheet ? targetCellAddress : null
+                WorksheetName = targetSheet,
+                TargetCellAddress = targetSheet is null ? null : targetCellAddress
             };
 
             try
             {
                 query = RequireQuery(ctx.Book, queryName);
 
-                if (requiresWorksheet)
-                    PreflightWorksheetLoad(ctx.Book, queryName, targetSheet!, targetCellAddress, ct);
+                if (targetSheet is not null)
+                    PreflightWorksheetLoad(ctx.Book, targetSheet, targetCellAddress, ct, replacingQueryName: queryName);
 
                 // Always clean up current destinations before applying the new load mode.
                 // This ensures clean state transitions in all directions:
@@ -84,43 +58,9 @@ public partial class PowerQueryCommands
                 destinationsChanging = true;
                 UnloadFromDestinations(ctx.Book, queryName);
 
-                // Apply load destination based on mode
-                switch (loadMode)
-                {
-                    case PowerQueryLoadMode.LoadToTable:
-                        LoadQueryToWorksheet(ctx.Book, queryName, targetSheet!, targetCellAddress, result, ct);
-                        break;
-
-                    case PowerQueryLoadMode.LoadToDataModel:
-                        LoadQueryToDataModel(ctx.Book, queryName, result, cancellationToken: ct);
-                        break;
-
-                    case PowerQueryLoadMode.LoadToBoth:
-                        // For LoadToBoth, create TWO separate properly-named connections:
-                        // 1. Worksheet connection: "Query - {name}" (created by LoadQueryToWorksheet)
-                        // 2. Data Model connection: "Query - {name} (Data Model)" (with suffix to avoid conflict)
-                        LoadQueryToWorksheet(ctx.Book, queryName, targetSheet!, targetCellAddress, result, ct);
-                        LoadQueryToDataModel(ctx.Book, queryName, result, " (Data Model)", ct);
-                        break;
-
-                    case PowerQueryLoadMode.ConnectionOnly:
-                        // UnloadFromDestinations already called above; just set result properties.
-                        result.DataRefreshed = false;
-                        result.RowsLoaded = 0;
-                        result.TargetCellAddress = null;
-                        result.Success = true;
-                        break;
-                }
-
-                // Set additional result properties
-                if (result.Success)
-                {
-                    result.ConfigurationApplied = true;
-                    result.DataRefreshed = (loadMode != PowerQueryLoadMode.ConnectionOnly);
-                }
-
-                if (loadMode != PowerQueryLoadMode.ConnectionOnly)
-                    ReadLoadMetrics(ctx.Book, queryName, result, ct);
+                ApplyLoadDestination(ctx.Book, result, loadMode, targetSheet, targetCellAddress, ct);
+                result.ConfigurationApplied = true;
+                result.DataRefreshed = loadMode != PowerQueryLoadMode.ConnectionOnly;
                 result.DurationMs = System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
                 return result;
             }
@@ -136,8 +76,17 @@ public partial class PowerQueryCommands
         });
     }
 
-    private static void PreflightWorksheetLoad(Excel.Workbook workbook, string queryName, string sheetName,
-        string targetCellAddress, CancellationToken cancellationToken)
+    private static string? ResolveLoadWorksheetName(PowerQueryLoadMode loadMode, string queryName, string? targetSheet)
+    {
+        if (!Enum.IsDefined(loadMode))
+            throw new ArgumentOutOfRangeException(nameof(loadMode));
+        if (loadMode is not (PowerQueryLoadMode.LoadToTable or PowerQueryLoadMode.LoadToBoth))
+            return null;
+        return string.IsNullOrWhiteSpace(targetSheet) ? queryName : targetSheet;
+    }
+
+    private static void PreflightWorksheetLoad(Excel.Workbook workbook, string sheetName,
+        string targetCellAddress, CancellationToken cancellationToken, string? replacingQueryName = null)
     {
         Excel.Sheets? worksheets = null;
         Excel.Worksheet? sheet = null;
@@ -148,17 +97,31 @@ public partial class PowerQueryCommands
             sheet = FindLoadWorksheet(worksheets, sheetName, cancellationToken);
             if (sheet is null)
             {
-                SheetCommands.ValidateNewSheetName(sheetName);
+                // Excel adds a sheet before assigning its name or resolving the destination.
+                // Check both before creating the query or removing its previous loads.
+                try
+                {
+                    SheetCommands.ValidateNewSheetName(sheetName);
+                    Range.RangeCommands.ParseCellAddress(targetCellAddress);
+                }
+                catch (ArgumentException ex)
+                {
+                    throw new ArgumentException(
+                        $"Cannot load Power Query on new worksheet '{sheetName}' at '{targetCellAddress}'. {ex.Message}", ex);
+                }
                 SheetCommands.EnsureSheetNameAvailable(workbook, sheetName, cancellationToken);
                 if (workbook.ProtectStructure)
                     throw new InvalidOperationException($"Workbook structure is protected. Worksheet '{sheetName}' cannot be added.");
-                // The worksheet does not exist yet, so only a bounded cell address can be resolved on it.
-                Range.RangeCommands.ParseCellAddress(targetCellAddress);
                 return;
             }
 
+            // Create retains the query definition when loading into an existing sheet fails.
+            // Load-to must validate the cell before removing existing destinations.
+            if (replacingQueryName is null)
+                return;
+
             destination = ResolveWorksheetLoadCell(sheet, targetCellAddress);
-            ValidateWorksheetLoadCell(sheet, destination, targetCellAddress, queryName, cancellationToken);
+            ValidateWorksheetLoadCell(sheet, destination, targetCellAddress, replacingQueryName, cancellationToken);
         }
         finally
         {
@@ -294,21 +257,34 @@ public partial class PowerQueryCommands
         }
     }
 
-    /// <summary>
-    /// Loads query data to a worksheet using ListObjects.Add (correct approach for Power Query).
-    /// SHARED IMPLEMENTATION - Used by both Create and LoadTo.
-    /// </summary>
-    /// <remarks>
-    /// This is extracted from Create.cs for reuse. Both Create and LoadTo should use
-    /// the same ListObjects.Add() pattern for consistency.
-    /// Matches Excel UI behavior: Creates worksheet if it doesn't exist, or loads to existing worksheet.
-    /// </remarks>
-    private static bool LoadQueryToWorksheet(
+    private static void ApplyLoadDestination(
+        Excel.Workbook workbook, PowerQueryOperationResult result, PowerQueryLoadMode mode,
+        string? targetSheet, string targetCellAddress, CancellationToken ct)
+    {
+        if (mode == PowerQueryLoadMode.ConnectionOnly)
+        {
+            result.RowsLoaded = 0;
+        }
+        else
+        {
+            if (mode is PowerQueryLoadMode.LoadToTable or PowerQueryLoadMode.LoadToBoth)
+                LoadQueryToWorksheet(workbook, result.QueryName, targetSheet!, targetCellAddress, ct);
+            if (mode is PowerQueryLoadMode.LoadToDataModel or PowerQueryLoadMode.LoadToBoth)
+            {
+                // Both loads need distinct connection names.
+                var suffix = mode == PowerQueryLoadMode.LoadToBoth ? " (Data Model)" : null;
+                LoadQueryToDataModel(workbook, result.QueryName, suffix, ct);
+            }
+            ReadLoadMetrics(workbook, result.QueryName, result, ct);
+        }
+        result.Success = true;
+    }
+
+    private static void LoadQueryToWorksheet(
         Excel.Workbook workbook,
         string queryName,
         string sheetName,
         string targetCellAddress,
-        PowerQueryOperationResult result,
         CancellationToken cancellationToken)
     {
         Excel.Sheets? worksheets = null;
@@ -319,7 +295,6 @@ public partial class PowerQueryCommands
         Excel.ListObjects? listObjects = null;
         Excel.ListObject? listObject = null;
         Excel.QueryTable? queryTable = null;
-        Excel.Range? listObjectRange = null;
 
         try
         {
@@ -398,18 +373,9 @@ public partial class PowerQueryCommands
                     $"Query '{queryName}' loaded into table '{createdTableName}' on worksheet '{sheetName}', " +
                     $"but renaming the table failed: {ex.Message}. The loaded table remains; no changes were rolled back.", ex);
             }
-
-            // Capture results - use ListObject Range for total rows, subtract header
-            listObjectRange = listObject.Range;
-            int totalRows = listObjectRange is not null ? Range.RangeHelpers.GetDimensions(listObjectRange).Rows : 0;
-            result.RowsLoaded = totalRows > 0 ? totalRows - 1 : 0; // Subtract header row
-            result.Success = true;
-
-            return true;
         }
         finally
         {
-            ComUtilities.Release(ref listObjectRange);
             ComUtilities.Release(ref queryTable);
             ComUtilities.Release(ref listObject);
             ComUtilities.Release(ref listObjects);
@@ -421,20 +387,11 @@ public partial class PowerQueryCommands
         }
     }
 
-    /// <summary>
-    /// Loads query data to the Data Model using Connections.Add2.
-    /// SHARED IMPLEMENTATION - Used by both Create and LoadTo.
-    /// </summary>
-    /// <param name="workbook">The workbook to load into.</param>
-    /// <param name="queryName">The Power Query name.</param>
-    /// <param name="result">Result object to populate.</param>
-    /// <param name="connectionNameSuffix">Optional suffix for connection name to avoid conflicts (e.g., " (Data Model)").</param>
-    private static bool LoadQueryToDataModel(
+    private static void LoadQueryToDataModel(
         Excel.Workbook workbook,
         string queryName,
-        PowerQueryOperationResult result,
-        string? connectionNameSuffix = null,
-        CancellationToken cancellationToken = default)
+        string? connectionNameSuffix,
+        CancellationToken cancellationToken)
     {
         Excel.Connections? connections = null;
         Excel.WorkbookConnection? connection = null;
@@ -443,10 +400,7 @@ public partial class PowerQueryCommands
         {
             connections = workbook.Connections;
 
-            // Use suffix if provided (for LoadToBoth to avoid conflict with worksheet connection)
-            string connectionName = string.IsNullOrEmpty(connectionNameSuffix)
-                ? $"Query - {queryName}"
-                : $"Query - {queryName}{connectionNameSuffix}";
+            string connectionName = $"Query - {queryName}{connectionNameSuffix}";
             string description = $"Connection to the '{queryName}' query in the workbook.";
             string connectionString = $"OLEDB;Provider=Microsoft.Mashup.OleDb.1;Data Source=$Workbook$;Location={queryName}";
             string commandText = $"\"{queryName}\"";
@@ -475,9 +429,6 @@ public partial class PowerQueryCommands
             {
                 OleMessageFilter.ClearPendingCancellationToken();
             }
-
-            result.Success = true;
-            return true;
         }
         finally
         {

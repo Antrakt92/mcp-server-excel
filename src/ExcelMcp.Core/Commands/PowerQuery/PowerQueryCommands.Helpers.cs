@@ -29,7 +29,7 @@ public partial class PowerQueryCommands
     {
         // A LoadToBoth query has independent worksheet and Data Model connections.
         // Refresh both before reporting success so neither destination remains stale.
-        var worksheetRefreshed = RefreshQueryTableByName(
+        var worksheetRefreshed = RefreshWorksheetLoads(
             workbook,
             queryName,
             cancellationToken);
@@ -149,106 +149,82 @@ public partial class PowerQueryCommands
         }
     }
 
-    /// <summary>
-    /// Finds and refreshes a QueryTable by searching ListObjects on all worksheets.
-    /// Matches by query name in the QueryTable's connection string (Location=queryName).
-    /// </summary>
-    /// <returns>True if QueryTable was found and refreshed</returns>
-    /// <exception cref="Exception">Thrown if Power Query has formula errors</exception>
-    private static bool RefreshQueryTableByName(Excel.Workbook workbook, string queryName, CancellationToken cancellationToken)
+    private static bool RefreshWorksheetLoads(Excel.Workbook workbook, string queryName, CancellationToken ct)
     {
-        Excel.Sheets? worksheets = null;
+        bool refreshed = false;
+        VisitWorksheetLoads(workbook, ct, location => queryName.Equals(location, StringComparison.OrdinalIgnoreCase),
+            (sheet, _, queryTable) =>
+        {
+            // Repair bindings in tables loaded by older server versions. Keep Excel
+            // callbacks enabled while the synchronous refresh is in progress.
+            queryTable.PreserveColumnInfo = true;
+            if (SessionDiagnostics.IsEnabled)
+                SessionDiagnostics.WriteStdErr($"[DIAG-PQ-QT-REFRESH-ENTER] Query='{queryName}' WorksheetIndex={sheet.Index}");
+            try
+            {
+                QueryTableRefreshHelper.RefreshSynchronously(queryTable, ct, $"Power Query refresh for '{queryName}'");
+                refreshed = true;
+                SessionDiagnostics.WriteStdErr($"[DIAG-PQ-QT-REFRESH-EXIT-SUCCESS] Query='{queryName}'");
+            }
+            catch (Exception ex)
+            {
+                SessionDiagnostics.WriteStdErr($"[DIAG-PQ-QT-REFRESH-EXIT-EXCEPTION] Query='{queryName}' ExceptionType={ex.GetType().Name} Message={ex.Message}");
+                throw;
+            }
+        });
+        return refreshed;
+    }
+
+    // One mashup can have independent worksheet loads. Refresh and counts must
+    // cover the same set. The callback borrows the table references on this STA.
+    private static void VisitWorksheetLoads(Excel.Workbook workbook, CancellationToken ct,
+        Predicate<string> matches, Action<Excel.Worksheet, Excel.ListObject, Excel.QueryTable> visit)
+    {
+        Excel.Sheets? sheets = null;
         try
         {
-            worksheets = workbook.Worksheets;
-
-            for (int ws = 1; ws <= worksheets.Count; ws++)
+            sheets = workbook.Worksheets;
+            for (int i = 1; i <= sheets.Count; i++)
             {
-                Excel.Worksheet? worksheet = null;
-                Excel.ListObjects? listObjects = null;
+                ct.ThrowIfCancellationRequested();
+                Excel.Worksheet? sheet = null;
+                Excel.ListObjects? tables = null;
                 try
                 {
-                    worksheet = (Excel.Worksheet)worksheets[ws];
-                    listObjects = worksheet.ListObjects;
-
-                    for (int lo = 1; lo <= listObjects.Count; lo++)
+                    sheet = (Excel.Worksheet)sheets.Item[i];
+                    tables = sheet.ListObjects;
+                    for (int j = 1; j <= tables.Count; j++)
                     {
-                        Excel.ListObject? listObject = null;
+                        ct.ThrowIfCancellationRequested();
+                        Excel.ListObject? table = null;
                         Excel.QueryTable? queryTable = null;
                         try
                         {
-                            listObject = listObjects[lo];
-
-                            var sourceType = listObject.SourceType;
-                            if (sourceType is not (Excel.XlListObjectSourceType.xlSrcExternal or Excel.XlListObjectSourceType.xlSrcQuery))
+                            table = tables.Item[j];
+                            if (table.SourceType is not (Excel.XlListObjectSourceType.xlSrcExternal or Excel.XlListObjectSourceType.xlSrcQuery))
                                 continue;
-                            queryTable = listObject.QueryTable;
-
-                            if (queryTable == null)
-                            {
-                                continue;
-                            }
-
-                            // Check if this QueryTable is for our query by examining connection string
-                            // Format: "OLEDB;...;Location=QueryName;..."
-                            object? connectionValue = queryTable.Connection;
-                            string? connection = connectionValue?.ToString();
-                            if (PowerQuery.PowerQueryHelpers.MatchesMashupLocation(
-                                connection,
-                                queryName))
-                            {
-                                // Also repair bindings in tables loaded by older server versions.
-                                queryTable.PreserveColumnInfo = true;
-                                // Keep synchronous refresh semantics for worksheet queries.
-                                // QueryTable.Refresh(false) is the only reliable path that propagates
-                                // Power Query formula errors for worksheet-loaded queries.
-                                //
-                                // Do NOT use EnterLongOperation() here. EnterLongOperation sets
-                                // _isInLongOperation=true, causing HandleInComingCall to return
-                                // SERVERCALL_RETRYLATER for all inbound COM calls — including any
-                                // callbacks Excel needs to complete the synchronous refresh.
-                                // This can create a mutual deadlock. Instead, register the
-                                // CancellationToken so MessagePending returns PENDINGMSG_CANCELCALL
-                                // if cancelled, allowing the STA thread to exit cleanly.
-
-                                // INSTRUMENTATION: Trace QueryTable refresh entry and exit
-                                SessionDiagnostics.WriteStdErr($"[DIAG-PQ-QT-REFRESH-ENTER] Query='{queryName}' WorksheetIndex={ws}");
-                                try
-                                {
-                                    QueryTableRefreshHelper.RefreshSynchronously(
-                                        queryTable,
-                                        cancellationToken,
-                                        $"Power Query refresh for '{queryName}'");
-                                    SessionDiagnostics.WriteStdErr($"[DIAG-PQ-QT-REFRESH-EXIT-SUCCESS] Query='{queryName}'");
-                                }
-                                catch (Exception ex)
-                                {
-                                    SessionDiagnostics.WriteStdErr($"[DIAG-PQ-QT-REFRESH-EXIT-EXCEPTION] Query='{queryName}' ExceptionType={ex.GetType().Name} Message={ex.Message}");
-                                    throw;
-                                }
-                                return true;
-                            }
+                            queryTable = table.QueryTable;
+                            if (queryTable is not null && GetWorksheetQueryLocation(queryTable) is { } location && matches(location))
+                                visit(sheet, table, queryTable);
                         }
                         finally
                         {
                             ComUtilities.Release(ref queryTable);
-                            ComUtilities.Release(ref listObject);
+                            ComUtilities.Release(ref table);
                         }
                     }
                 }
                 finally
                 {
-                    ComUtilities.Release(ref listObjects);
-                    ComUtilities.Release(ref worksheet);
+                    ComUtilities.Release(ref tables);
+                    ComUtilities.Release(ref sheet);
                 }
             }
         }
         finally
         {
-            ComUtilities.Release(ref worksheets);
+            ComUtilities.Release(ref sheets);
         }
-
-        return false;
     }
 
     [System.Diagnostics.CodeAnalysis.SuppressMessage("ErrorHandling", "EXL002",

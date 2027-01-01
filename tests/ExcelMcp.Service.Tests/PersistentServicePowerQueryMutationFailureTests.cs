@@ -23,6 +23,59 @@ public sealed class PersistentServicePowerQueryMutationFailureTests : IAsyncLife
     public void Dispose() => _fixture.Dispose();
 
     [Theory]
+    [InlineData("worksheet", "Invalid/Sheet", "A1", "Worksheet names")]
+    [InlineData("worksheet", "NewDestination", "XFE1", "worksheet bounds")]
+    [InlineData("both", null, "A1:B2", "A1 cell reference")]
+    public async Task Create_InvalidNewWorksheetDestination_LeavesSheetsAndQueriesUnchanged(
+        string loadDestination, string? targetSheet, string targetCellAddress, string expectedError)
+    {
+        const string queryName = "InvalidDestination";
+        var sheets = _fixture.CreateCommands<ISheetCommands>();
+        var queries = _fixture.CreateCommands<IPowerQueryCommands>();
+        var before = sheets.List(_fixture.BatchToken);
+        Assert.True(before.Success, before.ErrorMessage);
+        Assert.NotEmpty(before.Worksheets);
+        Assert.DoesNotContain(before.Worksheets, sheet => sheet.Name == (targetSheet ?? queryName));
+        var initialQueries = queries.List(_fixture.BatchToken);
+        Assert.True(initialQueries.Success, initialQueries.ErrorMessage);
+        Assert.Empty(initialQueries.Queries);
+
+        var response = await _fixture.SendForFailureAsync("powerquery.create",
+            new { queryName, mCode = ValidMCode, loadDestination, targetSheet, targetCellAddress });
+
+        var after = sheets.List(_fixture.BatchToken);
+        Assert.True(after.Success, after.ErrorMessage);
+        Assert.Equal(before.Worksheets.Select(sheet => sheet.Name), after.Worksheets.Select(sheet => sheet.Name));
+        var remaining = queries.List(_fixture.BatchToken);
+        Assert.True(remaining.Success, remaining.ErrorMessage);
+        Assert.Empty(remaining.Queries);
+        Assert.Null(response.PartialState);
+        Assert.Equal("InvalidInput", response.ErrorCategory);
+        Assert.Contains(targetSheet ?? queryName, response.ErrorMessage, StringComparison.Ordinal);
+        Assert.Contains(targetCellAddress, response.ErrorMessage, StringComparison.Ordinal);
+        Assert.Contains(expectedError, response.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void Create_EmptySheetName_LoadsAtAbsoluteCellOnNewQueryNamedSheet()
+    {
+        const string queryName = "DefaultDestination";
+        const string address = "$B$3";
+        var queries = _fixture.CreateCommands<IPowerQueryCommands>();
+        var created = queries.Create(_fixture.BatchToken, queryName, ValidMCode,
+            targetSheet: "", targetCellAddress: address);
+
+        Assert.True(created.Success, created.ErrorMessage);
+        Assert.Equal(queryName, created.WorksheetName);
+        Assert.Equal(address, created.TargetCellAddress);
+        AssertStoredDefinition(queryName, ValidMCode, PowerQueryLoadMode.LoadToTable, queryName);
+        var ranges = _fixture.CreateCommands<Sbroenne.ExcelMcp.Core.Commands.Range.IRangeCommands>();
+        var cells = ranges.GetValues(_fixture.BatchToken, queryName, "B3:B4");
+        Assert.True(cells.Success, cells.ErrorMessage);
+        PowerQueryStateAssertions.AssertRows([["X"], [1]], cells.Values);
+    }
+
+    [Theory]
     [InlineData("A1", "occupied")]
     [InlineData("A1", "blank-formula")]
     [InlineData("A1:B2", "multi-cell")]

@@ -1,9 +1,12 @@
 using System.Text.Json;
+using Sbroenne.ExcelMcp.ComInterop;
 using Sbroenne.ExcelMcp.Core.Commands;
 using Sbroenne.ExcelMcp.Core.Commands.PivotTable;
 using Sbroenne.ExcelMcp.Core.Commands.Workbook;
 using Sbroenne.ExcelMcp.Core.Models;
+using Sbroenne.ExcelMcp.Core.PowerQuery;
 using Xunit;
+using Excel = Microsoft.Office.Interop.Excel;
 
 namespace Sbroenne.ExcelMcp.Service.Tests;
 
@@ -150,6 +153,122 @@ public sealed partial class PersistentServicePowerQueryRefreshTests(
         Assert.False(result.HasErrors);
         AssertRefreshMetadata(result, queryName, queryName);
         AssertWorksheetValue(queryName, 42);
+    }
+
+    [Fact]
+    public void Refresh_TwoWorksheetLoadsOfOneQuery_UpdatesBothAndLeavesOtherQueryStale()
+    {
+        var batch = _fixture.BatchToken;
+        var guard = CreateWorksheetQuery("Unrelated");
+        StageWorksheetUpdate(guard, 99);
+        var queryName = CreateWorksheetQuery("TwoLoads");
+        var mirror = _fixture.CreateTestSheet(batch);
+        AddSecondWorksheetLoad(queryName, mirror);
+
+        StageSource(queryName, "#table({\"X\"}, {{42}, {84}})");
+        foreach (var sheet in new[] { queryName, mirror })
+            PowerQueryStateAssertions.AssertRows([["X"], [1]],
+                RequireSuccess(_commands.GetValues(batch, sheet, "A1:A2")).Values);
+
+        var result = RequireSuccess(_queries.Refresh(batch, queryName, TimeSpan.FromMinutes(1)));
+
+        Assert.False(result.HasErrors);
+        Assert.Equal(queryName, result.QueryName);
+        foreach (var sheet in new[] { queryName, mirror })
+            PowerQueryStateAssertions.AssertRows([["X"], [42], [84]],
+                RequireSuccess(_commands.GetValues(batch, sheet, "A1:A3")).Values);
+        Assert.Equal(4, result.WorksheetRowsLoaded);
+        Assert.Null(result.ModelRowsLoaded);
+        AssertWorksheetValue(guard, 1);
+    }
+
+    [Fact]
+    public async Task Update_SecondWorksheetLoadCancelled_ReportsChangedCodeAndKeepsFirstRefresh()
+    {
+        var batch = _fixture.BatchToken;
+        var queryName = CreateWorksheetQuery("CancelSecond");
+        var mirror = _fixture.CreateTestSheet(batch);
+        AddSecondWorksheetLoad(queryName, mirror);
+
+        // Excel can insert a new sheet before the old one. Veto the second load in workbook order.
+        var loads = RequireSuccess(_sheets.List(batch)).Worksheets
+            .Select(sheet => sheet.Name).Where(name => name == queryName || name == mirror).ToArray();
+        Assert.Equal(2, loads.Length);
+        int vetoCount = 0;
+        Excel.RefreshEvents_BeforeRefreshEventHandler veto = (ref bool cancel) =>
+        {
+            vetoCount++;
+            cancel = true;
+        };
+        Excel.QueryTable? watched = null;
+        var failure = await Record.ExceptionAsync(async () =>
+        {
+            _fixture.ExecuteRawVerification((context, _) =>
+            {
+                Excel.Worksheet? sheet = null;
+                Excel.ListObjects? tables = null;
+                Excel.ListObject? table = null;
+                Excel.WorkbookConnection? connection = null;
+                try
+                {
+                    Assert.True(context.App.EnableEvents);
+                    sheet = ComUtilities.FindSheet(context.Book, loads[1]);
+                    Assert.NotNull(sheet);
+                    tables = sheet.ListObjects;
+                    Assert.Equal(1, tables.Count);
+                    table = tables.Item[1];
+                    watched = table.QueryTable;
+                    connection = watched.WorkbookConnection;
+                    Assert.True(PowerQueryHelpers.TryGetMashupLocation(connection, out var location));
+                    Assert.Equal(queryName, location);
+                    watched.BeforeRefresh += veto;
+                    // Confirm this Mashup table honors a native veto before testing the Service response.
+                    Assert.False(watched.Refresh(false));
+                    Assert.Equal(1, vetoCount);
+                    vetoCount = 0;
+                }
+                finally
+                {
+                    ComUtilities.Release(ref connection);
+                    ComUtilities.Release(ref table);
+                    ComUtilities.Release(ref tables);
+                    ComUtilities.Release(ref sheet);
+                }
+            });
+            foreach (var sheet in loads)
+                PowerQueryStateAssertions.AssertRows([["X"], [1]],
+                    RequireSuccess(_commands.GetValues(batch, sheet, "A1:A2")).Values);
+
+            const string mCode = "#table({\"X\"}, {{42}, {84}})";
+            var response = await _fixture.SendForFailureAsync("powerquery.update", new { queryName, mCode, refresh = true });
+
+            Assert.Equal(1, vetoCount);
+            Assert.Equal(mCode, RequireSuccess(_queries.View(batch, queryName)).MCode);
+            PowerQueryStateAssertions.AssertRows([["X"], [42], [84]],
+                RequireSuccess(_commands.GetValues(batch, loads[0], "A1:A3")).Values);
+            PowerQueryStateAssertions.AssertRows([["X"], [1]],
+                RequireSuccess(_commands.GetValues(batch, loads[1], "A1:A2")).Values);
+            Assert.Null(Assert.Single(Assert.Single(RequireSuccess(_commands.GetValues(batch, loads[1], "A3")).Values)));
+            Assert.Equal("Cancelled", response.ErrorCategory);
+            var state = JsonSerializer.Deserialize<JsonElement>(Assert.IsType<string>(response.PartialState));
+            Assert.Equal(queryName, state.GetProperty("queryName").GetString());
+            Assert.True(state.GetProperty("mCodeUpdated").GetBoolean());
+        });
+        var cleanup = Record.Exception(() => _fixture.ExecuteRawVerification((_, _) =>
+        {
+            try
+            {
+                if (watched is not null)
+                    watched.BeforeRefresh -= veto;
+            }
+            finally
+            {
+                ComUtilities.Release(ref watched);
+            }
+        }));
+        PersistentServiceCleanupFailures.ThrowIfFailed(cleanup is null
+            ? failure
+            : PersistentServiceCleanupFailures.Combine(failure, cleanup));
     }
 
     [Fact]
@@ -320,6 +439,56 @@ public sealed partial class PersistentServicePowerQueryRefreshTests(
         AssertWorksheetValue(good, 64);
         AssertWorksheetValue(broken, 1);
     }
+
+    // LoadTo replaces prior destinations. A second native connection lets the same
+    // local query feed another table. The registered query owns both at cleanup.
+    private void AddSecondWorksheetLoad(string queryName, string sheetName) =>
+        _fixture.ExecuteRawVerification((context, _) =>
+        {
+            Excel.Worksheet? sheet = null;
+            Excel.Range? anchor = null;
+            Excel.Connections? connections = null;
+            Excel.WorkbookConnection? connection = null;
+            Excel.ListObjects? tables = null;
+            Excel.ListObject? table = null;
+            Excel.QueryTable? query = null;
+            Excel.WorkbookConnection? bound = null;
+            try
+            {
+                sheet = ComUtilities.FindSheet(context.Book, sheetName);
+                Assert.NotNull(sheet);
+                anchor = sheet.Range["A1"];
+                connections = context.Book.Connections;
+                string sql = $"SELECT * FROM [{queryName}]";
+                string name = UniqueName("SecondConnection");
+                connection = connections.Add2(name, "Second worksheet load",
+                    $"OLEDB;Provider=Microsoft.Mashup.OleDb.1;Data Source=$Workbook$;Location={queryName}",
+                    sql, (int)Excel.XlCmdType.xlCmdSql, false, false);
+                tables = sheet.ListObjects;
+                table = tables.Add(Excel.XlListObjectSourceType.xlSrcExternal, connection,
+                    Type.Missing, Excel.XlYesNoGuess.xlYes, anchor);
+                query = table.QueryTable;
+                query.CommandType = Excel.XlCmdType.xlCmdSql;
+                query.CommandText = sql;
+                query.BackgroundQuery = false;
+                Assert.True(query.Refresh(false));
+                bound = query.WorkbookConnection;
+                Assert.Equal(name, bound.Name);
+                Assert.True(PowerQueryHelpers.TryGetMashupLocation(bound, out var location));
+                Assert.Equal(queryName, location);
+            }
+            finally
+            {
+                ComUtilities.Release(ref bound);
+                ComUtilities.Release(ref query);
+                ComUtilities.Release(ref table);
+                ComUtilities.Release(ref tables);
+                ComUtilities.Release(ref connection);
+                ComUtilities.Release(ref connections);
+                ComUtilities.Release(ref anchor);
+                ComUtilities.Release(ref sheet);
+            }
+        });
 
     private string CreateWorksheetQuery(string prefix)
     {

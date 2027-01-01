@@ -27,7 +27,7 @@ namespace Sbroenne.ExcelMcp.Core.Commands;
 /// M-CODE: Preserved exactly by default. Set formatMCode=true only with explicit user consent;
 /// it sends M code to powerqueryformatter.com.
 ///
-/// TARGET CELL: targetCellAddress places tables without clearing sheet.
+/// TARGET CELL: Worksheet loads start at targetCellAddress, which defaults to A1 even on an existing sheet.
 /// TIMEOUT: Create, load-to, and update-with-refresh use a 30-minute wait; refresh accepts an override. Expiry ends the caller wait, not Excel execution.
 /// READS: list returns compact metadata and exact load state without formula previews.
 /// Use view for one query's full M code.
@@ -41,7 +41,7 @@ namespace Sbroenne.ExcelMcp.Core.Commands;
 [ServiceCategory("PowerQuery")]
 [McpTool("powerquery", Title = "Power Query Operations", Destructive = true, Category = "query",
     Description = "Create, change, evaluate, refresh, and remove Power Query M code and data loads. Prefer evaluate for new or changed M code before saving it; it reports engine errors. " +
-        "LOADING: create loads to its destination (worksheet by default): worksheet, data-model, both, or connection-only. target_cell_address places tables without clearing other content. update refreshes unless refresh=false. load-to changes destinations. Set explicit column types for dates and Data Model relationships. " +
+        "LOADING: create loads to its destination (worksheet by default): worksheet, data-model, both, or connection-only. For worksheet and both, target_cell_address defaults to A1 even on an existing sheet. update refreshes unless refresh=false. load-to changes destinations. Set explicit column types for dates and Data Model relationships. " +
         "REFRESH: refresh updates one query (query_name). refresh-all refreshes every loaded query, skips parameter and connection-only queries (skippedQueries), then dependent PivotTables unless refresh_pivot_tables=false. It continues past failures: success is false, failures are listed in failedQueries/failedPivotTables, and refreshed data is not rolled back. trace=true adds a trace summary; use powerquery_trace_read for detail. Use workbook refresh-all to refresh other workbook connections and all PivotTables, including connections excluded from Excel's Refresh All. " +
         "TIMEOUTS: create, load-to, and update-with-refresh wait up to 30 minutes; refresh accepts a timeout. A timeout or cancellation ends only the wait and Excel work may continue; inspect session status before further work. " +
         "PRIVACY: Formula.Firewall errors can be resolved with set-privacy-settings ignore_privacy_levels=true, which may allow data from different sources to be combined and sent between them; it is stored in the workbook when saved. " +
@@ -118,15 +118,16 @@ public interface IPowerQueryCommands
 
     /// <summary>
     /// Creates a new Power Query and loads its selected destination in one call.
-    /// This is not a transaction: load failure keeps the query and any created destinations.
-    /// The error includes partialState with the inspected query/load state; nothing is rolled back.
+    /// A new sheet requires a valid name and cell address before query creation.
+    /// A later load failure can leave the query and destinations in place, including a connection-only
+    /// query if an existing cell was occupied. Inspect partialState before retrying.
     /// </summary>
     /// <param name="batch">Excel batch session</param>
     /// <param name="queryName">Name for the new query</param>
     /// <param name="mCode">Raw M code. Public callers must supply either inline mCode or a readable mCodeFile, not both.</param>
     /// <param name="loadMode">Load destination mode</param>
-    /// <param name="targetSheet">Target worksheet name (required for LoadToTable and LoadToBoth; defaults to query name when omitted)</param>
-    /// <param name="targetCellAddress">Optional target cell address for worksheet loads (e.g., "B5"). Required when loading to an existing worksheet with other data.</param>
+    /// <param name="targetSheet">Worksheet name for table and both modes. A blank or omitted name defaults to the query name.</param>
+    /// <param name="targetCellAddress">Starting cell for worksheet loads (e.g., "B5"). Defaults to A1 even on an existing sheet. Choose an empty cell with room for the table.</param>
     /// <param name="formatMCode">Whether to send M code to the remote powerqueryformatter.com service before saving. Defaults to false to preserve privacy.</param>
     /// <exception cref="InvalidOperationException">Thrown when query cannot be created, M code is invalid, or load operation fails</exception>
     PowerQueryCreateResult Create(
@@ -151,14 +152,14 @@ public interface IPowerQueryCommands
     PowerQueryOperationResult Update(IExcelBatch batch, [RequiredParameter] string queryName, [RequiredParameter][FileOrValue] string mCode, bool refresh = true, bool formatMCode = false);
 
     /// <summary>
-    /// Atomically sets load destination and refreshes data
-    /// Replaces multi-step workflow (configure + refresh in ONE operation)
+    /// Changes the load destination and refreshes data. A failure can leave previous loads removed
+    /// or new loads partially created. Inspect the current destinations before retrying.
     /// </summary>
     /// <param name="batch">Excel batch session</param>
     /// <param name="queryName">Name of the query</param>
     /// <param name="loadMode">Load destination mode</param>
-    /// <param name="targetSheet">Target worksheet name (required for LoadToTable and LoadToBoth)</param>
-    /// <param name="targetCellAddress">Optional target cell address (e.g., "B5"). Required when loading to an existing worksheet to avoid clearing other content.</param>
+    /// <param name="targetSheet">Worksheet name for table and both modes. A blank or omitted name defaults to the query name.</param>
+    /// <param name="targetCellAddress">Starting cell for worksheet loads (e.g., "B5"). Defaults to A1 even on an existing sheet. Choose an empty cell with room for the table or reuse this query's current location.</param>
     /// <exception cref="InvalidOperationException">Thrown when the query is not found, load destination is invalid, or refresh fails</exception>
     PowerQueryLoadResult LoadTo(
         IExcelBatch batch,

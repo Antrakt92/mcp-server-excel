@@ -44,8 +44,10 @@ See [Data Model](datamodel.md).
 Create, load-to, update, and refresh results include `durationMs`, measured from
 submission to destination inspection (excluding optional remote M formatting).
 `rowsLoaded` reports verified rows without counting a worksheet/model load twice.
-`worksheetRowsLoaded` excludes headers and totals; `modelRowsLoaded` comes from
-Excel's model record count. Unavailable counts are omitted/null, not zero.
+Refresh visits each worksheet table linked to the requested Power Query.
+`worksheetRowsLoaded` sums their data rows, excluding headers and totals. Two
+separate tables with the same two rows count as four rows loaded.
+`modelRowsLoaded` comes from Excel's model record count. Unavailable counts are omitted or null.
 If both destination counts disagree, inspect the separate counts; the combined
 count is unavailable. An explicit connection-only create/load-to reports zero
 loaded rows. Definition-only update does not claim a new row count.
@@ -201,8 +203,10 @@ example, a failed `both` create can report `loadMode: "load-to-table"` with
 If inspection fails, `stateInspectionError` explains that separate failure;
 unknown state fields are omitted rather than reported as false or
 connection-only. Failures before storing a definition have no `partialState`.
-Timeout, cancellation, and lost-Excel errors retain their existing recovery
-behavior and do not attempt unsafe post-failure inspection.
+If Excel cancels a refresh after accepting a definition, the response keeps
+`Cancelled` and the confirmed `queryCreated` or `mCodeUpdated` flag. Earlier
+tables may already show new data. Check each destination before retrying.
+Cancellation, timeout and loss of Excel skip further inspection.
 
 Inspect `list`, `view`, and `get-load-config`; update the surviving query.
 Create only if it is absent. Do not blindly delete/rebuild it.
