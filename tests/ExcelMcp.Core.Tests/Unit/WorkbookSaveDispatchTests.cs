@@ -145,6 +145,27 @@ public sealed class WorkbookSaveDispatchTests
         Assert.Equal(0, writes);
     }
 
+    [Fact]
+    public void TraySelection_OnlyAcceptsTheCloudLocationReportedForTheLocalFile()
+    {
+        var local = Path.Join(AppContext.BaseDirectory, "book.xlsx");
+        const string original = "https://example.sharepoint.com/first/book.xlsx";
+        var reported = original;
+        var book = CreateWorkbook(() => true, () => { }, () => reported);
+        var selected = new SessionDescriptor("selected", local);
+        var locations = new SyncedWorkbookLocations();
+        Assert.Throws<InvalidOperationException>(() => ExcelBatch.VerifySelectedLocation(book, selected));
+        locations.Record(local, original);
+        Assert.Equal(original, locations.RegisteredLocation(local));
+        Assert.Equal(original, ExcelBatch.VerifySelectedLocation(book, locations.ForSelection(selected)!));
+        reported = "https://example.sharepoint.com/other/book.xlsx";
+        Assert.Throws<InvalidOperationException>(() => ExcelBatch.VerifySelectedLocation(book, locations.ForSelection(selected)!));
+        Assert.False(ExcelBatch.MatchesLocation(locations.RegisteredLocation(local), reported));
+        locations.Forget(local);
+        Assert.Same(selected, locations.ForSelection(selected));
+        Assert.Equal(local, locations.RegisteredLocation(local));
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

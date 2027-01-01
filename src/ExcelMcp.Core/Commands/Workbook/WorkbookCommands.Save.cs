@@ -84,10 +84,19 @@ public partial class WorkbookCommands
                     () => context.App.DisplayAlerts = displayAlerts,
                     () =>
                     {
-                        targetAccepted = SaveAsReachedTarget(normalizedPath, batch.WorkbookPath, originalFullName,
-                            context.Book.FullName);
+                        var reported = context.Book.FullName;
+                        targetAccepted = SaveAsReachedTarget(normalizedPath, batch.WorkbookPath, originalFullName, reported);
                         if (targetAccepted)
+                        {
                             batch.UpdateWorkbookPath(normalizedPath);
+                            var synced = batch switch
+                            {
+                                ExcelBatch owned => owned.SyncedLocations,
+                                AttachedWorkbookBatch attached => attached.SyncedLocations,
+                                _ => null
+                            };
+                            synced?.Record(normalizedPath, reported);
+                        }
                     },
                     operationFailure);
             }

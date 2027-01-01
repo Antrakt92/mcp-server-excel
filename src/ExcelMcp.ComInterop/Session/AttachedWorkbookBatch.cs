@@ -10,6 +10,7 @@ internal sealed class AttachedWorkbookBatch(ExcelBatch owner, OpenWorkbookInfo w
     private string _workbookName = workbook.Name;
     private bool _detached;
     private long _locationRevision;
+    internal SyncedWorkbookLocations SyncedLocations { get; } = new();
 
     internal ExcelBatch Owner => owner;
     ExcelNativeProcessObservation? IExcelBatchProcessObservation.ProcessObservation => owner.ProcessObservation;
@@ -59,6 +60,7 @@ internal sealed class AttachedWorkbookBatch(ExcelBatch owner, OpenWorkbookInfo w
             if (!string.Equals(_path, path, StringComparison.Ordinal)
                 || !string.Equals(_workbookName, name, StringComparison.Ordinal))
             {
+                SyncedLocations.Forget(_path);
                 InvalidateLocationSnapshot();
             }
             _path = path;
@@ -109,7 +111,7 @@ internal sealed class AttachedWorkbookBatch(ExcelBatch owner, OpenWorkbookInfo w
             ExcelBusyException.ThrowIfNotReady(
                 WorkbookRefreshProbe.Read(context.App, context.Book), "save");
             ExcelShutdownService.SaveWorkbookWithTimeout(
-                context.Book, context.Book.Name, Logger, token, observeSave, expected: expected);
+                context.Book, context.Book.Name, Logger, token, observeSave, expected: SyncedLocations.ForSelection(expected));
         }, cancellationToken);
     }
 
@@ -122,7 +124,7 @@ internal sealed class AttachedWorkbookBatch(ExcelBatch owner, OpenWorkbookInfo w
         owner.Execute((_, _) =>
         {
             expected?.VerifyRevision(LocationRevision);
-            owner.CloseAttachedWorkbook(workbook.WorkbookId, force, saveChanges, expected);
+            owner.CloseAttachedWorkbook(workbook.WorkbookId, force, saveChanges, SyncedLocations.ForSelection(expected));
         });
         _detached = true;
     }

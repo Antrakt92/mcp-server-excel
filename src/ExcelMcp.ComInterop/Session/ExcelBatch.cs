@@ -35,7 +35,7 @@ internal sealed partial class ExcelBatch : IExcelBatch, IExcelBatchTeardownState
     private string[] _allWorkbookPaths; // All workbook paths (includes primary)
     private readonly string[] _openingLocations;
     // Excel may report a cloud URL for a locally synced transfer file.
-    private Dictionary<string, string>? _syncedTransferLocations;
+    internal SyncedWorkbookLocations SyncedLocations { get; } = new();
     private readonly bool _showExcel; // Whether to show Excel window
     private readonly bool _openReadOnly; // Whether existing workbooks are opened read-only
     private readonly bool _createNewFile; // Whether to create a new file instead of opening existing
@@ -928,10 +928,8 @@ internal sealed partial class ExcelBatch : IExcelBatch, IExcelBatchTeardownState
                                     path, UpdateLinks: 0, ReadOnly: _openReadOnly,
                                     IgnoreReadOnlyRecommended: true, Notify: false, AddToMru: false);
                             tempWorkbooks[normalizedPath] = wb;
-                            if (IsManagedTemporaryBatch && !WorkbookLocation.IsRemote(normalizedPath) &&
-                                wb.FullName is { } reported && WorkbookLocation.IsRemote(reported))
-                                (_syncedTransferLocations ??= new(StringComparer.OrdinalIgnoreCase))[normalizedPath] =
-                                    WorkbookLocation.Normalize(reported);
+                            if (!WorkbookLocation.IsRemote(normalizedPath))
+                                SyncedLocations.Record(normalizedPath, wb.FullName);
                             if (publishedIdentity is not null)
                             {
                                 WorkbookCreationPublication.ConfirmIdentity(normalizedPath, publishedIdentity);
@@ -1315,7 +1313,7 @@ internal sealed partial class ExcelBatch : IExcelBatch, IExcelBatchTeardownState
         return () =>
         {
             workbooks.Remove(previousPath);
-            _syncedTransferLocations?.Remove(previousPath);
+            SyncedLocations.Forget(previousPath);
             workbooks[normalizedPath] = workbook;
             _allWorkbookPaths[index] = normalizedPath;
             if (updatedContext is not null)
@@ -1924,12 +1922,6 @@ internal sealed partial class ExcelBatch : IExcelBatch, IExcelBatchTeardownState
         }
     }
 
-    private string RegisteredLocation(string path)
-    {
-        var registered = WorkbookLocation.Normalize(path);
-        return _syncedTransferLocations?.GetValueOrDefault(registered) ?? registered;
-    }
-
     internal static bool MatchesLocation(string expected, string fullName)
     {
         var current = GetWorkbookLocation(fullName);
@@ -1939,7 +1931,7 @@ internal sealed partial class ExcelBatch : IExcelBatch, IExcelBatchTeardownState
 
     private string VerifyTransferLocation(Excel.Workbook workbook, string path)
     {
-        var expected = RegisteredLocation(path);
+        var expected = SyncedLocations.RegisteredLocation(path);
         string fullName;
         try
         {
@@ -2055,7 +2047,7 @@ internal sealed partial class ExcelBatch : IExcelBatch, IExcelBatchTeardownState
                 }
                 return 0;
             }
-            SaveTrackedWorkbook(_workbook!, _workbookPath, ct, observeSave, expected: expected);
+            SaveTrackedWorkbook(_workbook!, _workbookPath, ct, observeSave, expected: SyncedLocations.ForSelection(expected));
             return 0;
         }, cancellationToken);
     }
@@ -2463,7 +2455,7 @@ internal sealed partial class ExcelBatch : IExcelBatch, IExcelBatchTeardownState
             {
                 ExcelShutdownService.CloseWorkbookAndConfirm(
                     workbook, _excel, onlySaved ? null : saveChanges,
-                    onlySaved ? RegisteredLocation(entry.Key) : entry.Key, _logger, expected);
+                    onlySaved ? SyncedLocations.RegisteredLocation(entry.Key) : entry.Key, _logger, SyncedLocations.ForSelection(expected));
             }
             catch (Exception ex) when (ex is WorkbookSaveIncompleteException || _closedWorkbookPathsDuringShutdown.Count > 0)
             {
@@ -2751,4 +2743,33 @@ internal sealed partial class ExcelBatch : IExcelBatch, IExcelBatchTeardownState
         return true;
     }
 
+}
+
+// Excel can report a SharePoint URL for a file opened from a synced local folder.
+// Keep the observed pair private to this batch. Never infer identity from the file name.
+internal sealed class SyncedWorkbookLocations
+{
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> _locations =
+        new(StringComparer.OrdinalIgnoreCase);
+
+    internal void Record(string path, string fullName)
+    {
+        if (!WorkbookLocation.IsRemote(path) && WorkbookLocation.IsRemote(fullName))
+            _locations[WorkbookLocation.Normalize(path)] = WorkbookLocation.Normalize(fullName);
+        else
+            Forget(path);
+    }
+
+    internal void Forget(string path) => _locations.TryRemove(path, out _);
+
+    internal string RegisteredLocation(string path)
+    {
+        var registered = WorkbookLocation.Normalize(path);
+        return _locations.GetValueOrDefault(registered) ?? registered;
+    }
+
+    internal SessionDescriptor? ForSelection(SessionDescriptor? selected) =>
+        selected?.FilePath is { } path && _locations.TryGetValue(path, out var reported)
+            ? selected with { FilePath = reported }
+            : selected;
 }
