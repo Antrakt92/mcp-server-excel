@@ -301,6 +301,11 @@ public sealed partial class ServiceWorkbookLifecycleTests
                         Assert.True(response.Success, response.ErrorMessage);
                         Assert.Contains("dialog", response.PartialState, StringComparison.OrdinalIgnoreCase);
                         Assert.Contains("Dialog text", response.PartialState, StringComparison.Ordinal);
+                        Assert.Contains(title, response.PartialState, StringComparison.Ordinal);
+                        var automatic = service.RequestShutdown();
+                        Assert.Contains(ExcelBusyException.DialogGuidance, automatic, StringComparison.Ordinal);
+                        Assert.DoesNotContain("Dialog text", automatic, StringComparison.Ordinal);
+                        Assert.DoesNotContain(title, automatic, StringComparison.Ordinal);
                     }
                     else
                     {

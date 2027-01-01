@@ -46,6 +46,7 @@ public sealed class ExcelMcpService : IDisposable
     private bool _disposed;
     private volatile bool _shuttingDown;
     private string? _shutdownReport;
+    internal string? ShutdownDialogDetails { get; private set; }
 
     // Core command instances - use concrete types per CA1859
     private readonly RangeCommands _rangeCommands = new();
@@ -170,6 +171,10 @@ public sealed class ExcelMcpService : IDisposable
         {
             System.Diagnostics.Trace.TraceWarning("Excel shutdown was not confirmed: {0}", ex);
             IEnumerable<Exception> failures = ex is AggregateException aggregate ? aggregate.InnerExceptions : [ex];
+            var dialogs = failures.Select(failure => failure.GetBaseException())
+                .OfType<ExcelBusyException>().Select(error => error.ShutdownDialogDetails).OfType<string>().ToArray();
+            if (dialogs.Length > 0)
+                ShutdownDialogDetails = string.Join(Environment.NewLine, dialogs);
             return _shutdownReport = "The service stopped, but some Excel processes were left as they are; nothing was saved, " +
                 "discarded, or terminated. " +
                 string.Join(" ", failures.Select(failure => failure.Message));
@@ -323,6 +328,8 @@ public sealed class ExcelMcpService : IDisposable
         lock (_shutdownLock)
         {
             var report = ShutDownSessions();
+            if (report is not null && ShutdownDialogDetails is not null)
+                report += Environment.NewLine + ShutdownDialogDetails;
             _daemonHost.RequestShutdownAfterResponse();
             return new ServiceResponse { Success = true, PartialState = report };
         }
@@ -362,7 +369,7 @@ public sealed class ExcelMcpService : IDisposable
             "open" => HandleSessionOpen(request),
             "close" => HandleSessionClose(request),
             "save" => HandleSessionSave(request),
-            "list" => BuildSessionList(_sessionManager.GetActiveSessions(statusOnly: true)),
+            "list" => BuildSessionList(_sessionManager.GetActiveSessions(statusOnly: true), out _),
             "test" => HandleSessionTest(request),
             "discover" => await HandleSessionDiscoverAsync(),
             "attach" => HandleSessionAttach(request),
@@ -865,9 +872,10 @@ public sealed class ExcelMcpService : IDisposable
         ? new("confirmed", process.ProcessId, process.StartedAtUtcFileTime.ToString(System.Globalization.CultureInfo.InvariantCulture))
         : new("unknown");
 
-    internal ServiceResponse BuildSessionList(IReadOnlyList<SessionDescriptor> activeSessions)
+    internal ServiceResponse BuildSessionList(
+        IReadOnlyList<SessionDescriptor> activeSessions, out List<SessionListEntry> sessions)
     {
-        var sessions = activeSessions
+        sessions = activeSessions
             .Select(s =>
             {
                 var validation = _sessionManager.ValidateClose(s.SessionId);

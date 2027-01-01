@@ -5,6 +5,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Nerdbank.Streams;
 using Sbroenne.ExcelMcp.ComInterop.Session;
+using Sbroenne.ExcelMcp.Core.Models;
 using Sbroenne.ExcelMcp.Service.Rpc;
 using StreamJsonRpc;
 
@@ -222,10 +223,22 @@ internal sealed class ExcelWorkerHost : IDisposable
         Revision = ++_snapshotRevision
     };
 
-    private void RefreshSnapshot()
+    private void TryRefreshSnapshot()
     {
         lock (_snapshotLock)
+            RefreshStatusUnderLock();
+    }
+
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("ErrorHandling", "EXL002",
+        Justification = "A stored-status refresh reports its error in subsequent snapshots without replacing a completed Excel result or claiming that stale state is healthy.")]
+    private List<SessionListEntry> RefreshStatusUnderLock()
+    {
+        try
         {
+            lock (_stateLock)
+                if (_releasing)
+                    return [];
+
             for (var attempt = 0; ; attempt++)
             {
                 // Reconcile completed Save As paths without COM work or session cleanup.
@@ -234,7 +247,7 @@ internal sealed class ExcelWorkerHost : IDisposable
                     .ToArray();
                 AfterOperationStatusCaptureForTests?.Invoke();
                 var sessions = _service.SessionManager.GetActiveSessionStatus(RecordObservation);
-                var list = _service.BuildSessionList(sessions);
+                var list = _service.BuildSessionList(sessions, out var rows);
                 if (sessions.Count != operations.Length || operations.Any(observed =>
                     {
                         var current = _service.SessionManager.GetOperationStatus(observed.SessionId, reconcilePaths: false);
@@ -253,18 +266,8 @@ internal sealed class ExcelWorkerHost : IDisposable
                             session => _service.SessionManager.GetOwnedFilePathKeys(session.SessionId)));
                     _statusFailure = null;
                 }
-                return;
+                return rows;
             }
-        }
-    }
-
-    [System.Diagnostics.CodeAnalysis.SuppressMessage("ErrorHandling", "EXL002",
-        Justification = "A stored-status refresh reports its error in subsequent snapshots without replacing a completed Excel result or claiming that stale state is healthy.")]
-    private void TryRefreshSnapshot()
-    {
-        try
-        {
-            RefreshSnapshot();
         }
         catch (Exception ex)
         {
@@ -272,6 +275,7 @@ internal sealed class ExcelWorkerHost : IDisposable
                 _statusFailure = WorkerStatusDiagnostic.Capture("snapshotRefresh",
                     $"Excel status could not be refreshed: {ex.GetType().Name}: {ex.Message}", ex);
             System.Diagnostics.Trace.TraceError("Excel status could not be refreshed: {0}", ex);
+            return [];
         }
     }
 
@@ -458,11 +462,46 @@ internal sealed class ExcelWorkerHost : IDisposable
         };
     }
 
-    private WorkerRelease Released(ServiceResponse response)
+    private WorkerRelease Released(ServiceResponse response, string? dialogDetails = null)
     {
         lock (_stateLock)
-            return new(response, SnapshotCore());
+            return new(response, SnapshotCore(), dialogDetails);
     }
+
+    private WorkerRelease? BeginRelease(string generation, int clientId, bool onlyIfEmpty)
+    {
+        // Keep the final status and release decision together. A delayed poll cannot
+        // replace it, and an abandoned request cannot release a newly claimed worker.
+        lock (_snapshotLock)
+        {
+            var rows = RefreshStatusUnderLock();
+            lock (_stateLock)
+            {
+                Authorize(generation, clientId);
+                if (_releasing)
+                    return Released(Failure(new ServiceRequest { Command = "service.shutdown" },
+                        "SessionUnavailable", "The Excel worker is already being released."));
+                if (_statusFailure is not null)
+                    return RetainForReconnect(_statusFailure.Message);
+                var executing = _service.SessionManager.HasPendingExecution;
+                if (onlyIfEmpty && (rows.Count > 0 || executing))
+                    return Released(Failure(new ServiceRequest { Command = "service.shutdown" },
+                        WorkerRelease.RetainedCategory, "The Excel worker still owns a session or an outstanding operation."));
+                if (rows.FirstOrDefault(row => row.ExcelState == "dialogOpen") is { } dialog)
+                    return RetainForReconnect("Excel is waiting for input in a dialog.", dialog.BlockingMessage);
+                if (rows.Any(row => row.ExcelState == "refreshing"))
+                    return RetainForReconnect("An Excel data refresh is still running.");
+                if (executing || rows.Any(row => row.OperationPending || row.ExcelState == "busy"))
+                    return RetainForReconnect("Excel is busy.");
+                _releasing = true;
+                return null;
+            }
+        }
+    }
+
+    private WorkerRelease RetainForReconnect(string reason, string? dialogDetails = null) =>
+        Released(Failure(new ServiceRequest { Command = "service.shutdown" }, "Busy",
+            $"{reason} The worker remains available for explicit reconnection."), dialogDetails);
 
     private async Task<WorkerRelease> ReleaseAsync(string generation, int clientId, bool onlyIfEmpty)
     {
@@ -473,27 +512,14 @@ internal sealed class ExcelWorkerHost : IDisposable
                 "An Excel request is still running. Its worker was retained without saving or discarding work."));
         try
         {
-            TryRefreshSnapshot();
-            lock (_stateLock)
-            {
-                // The controller's empty snapshot may predate the completion of an open or attach.
-                if (onlyIfEmpty && _statusFailure is null
-                    && (_snapshot.Sessions.Count > 0 || _service.SessionManager.HasPendingExecution))
-                    return Released(Failure(new ServiceRequest { Command = "service.shutdown" },
-                        WorkerRelease.RetainedCategory, "The Excel worker still owns a session or an outstanding operation."));
-                if (_statusFailure is not null
-                    || _snapshot.Sessions.Any(session =>
-                        _service.SessionManager.GetOperationStatus(session.SessionId, reconcilePaths: false)?.ExecutionPending == true))
-                    return Released(Failure(new ServiceRequest { Command = "service.shutdown" }, "Busy",
-                        _statusFailure?.Message ?? "Excel is still executing. Its worker remains available for explicit reconnection."));
-                _releasing = true;
-            }
+            if (BeginRelease(generation, clientId, onlyIfEmpty) is { } refused)
+                return refused;
             var report = await Task.Run(_service.RequestShutdown);
             if (report is null && !_service.SessionManager.HasActiveConnections)
                 CompleteRelease();
             else
                 _server.RequestShutdownAfterResponse();
-            return Released(new ServiceResponse { Success = true, PartialState = report });
+            return Released(new ServiceResponse { Success = true, PartialState = report }, _service.ShutdownDialogDetails);
         }
         finally
         {

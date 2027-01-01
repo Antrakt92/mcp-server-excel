@@ -53,6 +53,7 @@ internal sealed partial class ExcelController : IDisposable
     private readonly Lock _recentExcelExitLock = new();
     private readonly LinkedList<ExcelNativeProcessObservation> _recentExcelExits = new();
     private Task<string?>? _shutdown;
+    private readonly ConcurrentBag<string> _shutdownDialogDetails = [];
     private readonly Task _poll;
     private readonly Lock _utilityLock = new();
     private Task<ExcelWorkerClient>? _utility;
@@ -308,6 +309,10 @@ internal sealed partial class ExcelController : IDisposable
             if (request.Command == "service.shutdown")
             {
                 var report = await ShutdownAsync();
+                // Only an explicit shutdown response may include dialog text. ShutdownAsync
+                // also feeds automatic disposal logs and the tray's local status file.
+                if (report is not null && !_shutdownDialogDetails.IsEmpty)
+                    report += Environment.NewLine + string.Join(Environment.NewLine, _shutdownDialogDetails);
                 _host.RequestShutdownAfterResponse();
                 _controlHost.RequestShutdownAfterResponse();
                 return new ServiceResponse { Success = true, PartialState = report };
@@ -1562,23 +1567,27 @@ internal sealed partial class ExcelController : IDisposable
         var reports = new ConcurrentBag<string>();
         await Task.WhenAll(_workers.Values.Select(async worker =>
         {
+            var workerLabel = $"Worker {worker.Registration.Worker.ProcessId}";
             try
             {
                 var snapshot = await worker.ReadSnapshotAsync();
-                if (HasPendingWork(snapshot))
+                // SnapshotAsync verifies the owner and live request ID, but returns cached session rows.
+                // The worker checks current workbook readiness under its execution gate before release.
+                if (snapshot.PendingOperation is not null)
                     throw new InvalidOperationException("An Excel operation is still pending. Its worker was retained for explicit reconnection.");
-                var response = await worker.ReleaseAsync(CancellationToken.None);
+                var response = await worker.ReleaseAsync(CancellationToken.None, onDialog: details =>
+                    _shutdownDialogDetails.Add($"{workerLabel}: {details}"));
                 var applied = ApplyWorkerSnapshot(worker);
                 if (!response.Success)
                     throw new InvalidOperationException(response.ErrorMessage);
                 if (response.PartialState is not null)
-                    reports.Add(response.PartialState);
+                    reports.Add($"{workerLabel}: {response.PartialState}");
                 else if (applied is { Registration.ReleaseConfirmed: true })
                     RemoveReleasedWorker(worker);
             }
             catch (Exception ex)
             {
-                reports.Add($"Worker {worker.Registration.Worker.ProcessId}, Excel {worker.Registration.Excel?.ProcessId}: {ex.Message} " +
+                reports.Add($"{workerLabel}, Excel {worker.Registration.Excel?.ProcessId}: {ex.Message} " +
                     "Nothing was saved, discarded, or terminated to end this wait.");
             }
         }));
