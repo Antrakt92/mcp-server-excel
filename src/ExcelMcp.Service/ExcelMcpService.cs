@@ -129,8 +129,7 @@ public sealed class ExcelMcpService : IDisposable
 
     internal static bool IsSessionlessCommand(string command) =>
         command.Split('.', 2)[0] is "service" or "diag" or "settings" or "powerquerytrace"
-        || command is "session.open" or "session.create" or "session.test"
-            or "sheet.copy-to-file" or "sheet.move-to-file";
+        || ExcelController.IsSessionlessWorkbookWork(command);
     public SessionManager SessionManager => _sessionManager;
 
     /// <summary>
@@ -719,13 +718,11 @@ public sealed class ExcelMcpService : IDisposable
             if (RecordUnconfirmedCloseAfterExit(request.SessionId, reconciledExit, reconciledFailedClose))
                 return CloseAfterUnconfirmedExit(request, reconciledExit, reconciledFailedClose);
             if (saved)
-            {
                 _knownSessionIds[request.SessionId] = SavedAtClose;
-                return new ServiceResponse { Success = true, Result = """{"saved":true}""" };
-            }
-            if (shouldSave)
+            else if (shouldSave)
                 return AlreadyClosedResponse(request, saved: false);
-            return new ServiceResponse { Success = true };
+            return WithExitObservation(saved ? """{"saved":true}""" : null, GetNativeProcessObservation(closingBatch),
+                exitConfirmed: closingBatch is IExcelBatchProcessObservation { OwnedProcessExitConfirmed: true });
         }
 
         if (_knownSessionIds.TryGetValue(request.SessionId, out var known))
@@ -829,6 +826,7 @@ public sealed class ExcelMcpService : IDisposable
         {
             var timings = new SessionDiagnostics.TimingCollection();
             FileValidationInfo result;
+            ExcelNativeProcessObservation? observation = null;
             using (timings.BeginStage("fileProbe"))
                 result = _fileCommands.Test(args.FilePath);
             if (result.Exists
@@ -837,7 +835,8 @@ public sealed class ExcelMcpService : IDisposable
             {
                 try
                 {
-                    result.ExcelProcessExited = _sessionManager.ValidateWorkbookOpenAndReportExit(result.FilePath, timeout, timings);
+                    (result.ExcelProcessExited, observation) =
+                        _sessionManager.ValidateWorkbookOpenAndReportExit(result.FilePath, timeout, timings);
                     result.IsValid = true;
                     result.CanOpen = true;
                 }
@@ -853,11 +852,8 @@ public sealed class ExcelMcpService : IDisposable
             }
 
             result.TestTimingsMs = timings.Snapshot();
-            return new ServiceResponse
-            {
-                Success = true,
-                Result = JsonSerializer.Serialize(result, ServiceProtocol.JsonOptions)
-            };
+            return WithExitObservation(JsonSerializer.Serialize(result, ServiceProtocol.JsonOptions), observation,
+                exitConfirmed: result.ExcelProcessExited == true, isValidation: true);
         }
         catch (Exception ex)
         {
@@ -918,19 +914,47 @@ public sealed class ExcelMcpService : IDisposable
 
 
 
-    private static ServiceResponse WrapResult(string? dispatchResult)
+    private static ServiceResponse WrapResult(string? dispatchResult) =>
+        new() { Success = true, Result = dispatchResult };
 
+    // Preserve completed writes and close receipts. A nonzero or unreadable exit
+    // code is separate evidence and must not lead callers to repeat the operation.
+    internal static ServiceResponse WithExitObservation(string? result, ExcelNativeProcessObservation? exit,
+        bool exitConfirmed = false, bool isValidation = false)
     {
+        // A retained process handle can report the exit code even if the teardown
+        // guard did not run. An indeterminate sample alone may mean handover.
+        if (!exitConfirmed && exit is not { State: ExcelNativeProcessState.Exited })
+            return WrapResult(result);
+        if (!isValidation && exit is { State: ExcelNativeProcessState.Exited, ExitCode: 0 })
+            return WrapResult(result);
 
-        return dispatchResult == null
-
-            ? new ServiceResponse { Success = true }
-
-            : new ServiceResponse { Success = true, Result = dispatchResult };
-
+        var data = result is null ? new System.Text.Json.Nodes.JsonObject()
+            : System.Text.Json.Nodes.JsonNode.Parse(result)!.AsObject();
+        if (isValidation && exit is not null)
+        {
+            data["nativeExit"] = CloseHistory.NativeDiagnostic(exit);
+            if (exit is { State: ExcelNativeProcessState.Exited, ExitCode: 0 })
+                return WrapResult(data.ToJsonString(ServiceProtocol.JsonOptions));
+        }
+        var nonzeroExit = exit is { State: ExcelNativeProcessState.Exited, ExitCode: not null and not 0 };
+        var warnings = data["warnings"] as System.Text.Json.Nodes.JsonArray;
+        if (warnings is null)
+        {
+            warnings = [];
+            data["warnings"] = warnings;
+        }
+        warnings.Add(new System.Text.Json.Nodes.JsonObject
+        {
+            ["code"] = nonzeroExit ? "ExcelExitAbnormal" : "ExcelExitUnverified",
+            ["message"] = (nonzeroExit ? "Excel exited with a nonzero code." : "Excel's exit code was unavailable.") +
+                (isValidation
+                    ? " Excel opened the workbook for validation. Check the process diagnostics before further work."
+                    : " The operation was confirmed. If you requested a write, check the saved file before making further changes. Do not repeat the operation automatically."),
+            ["nativeProcess"] = exit is null ? null : CloseHistory.NativeDiagnostic(exit)
+        });
+        return WrapResult(data.ToJsonString(ServiceProtocol.JsonOptions));
     }
-
-
 
     private async Task<ServiceResponse> DispatchSimpleAsync<TAction>(
 
@@ -1025,8 +1049,8 @@ public sealed class ExcelMcpService : IDisposable
 
                     var result = ServiceRegistry.Sheet.DispatchToCore(
                         _sheetCommands, sheetAction, null!, request.Args);
-                    temporary.Complete();
-                    return WrapResult(result);
+                    var (exitConfirmed, observation) = temporary.Complete();
+                    return WithExitObservation(result, observation, exitConfirmed);
 
                 }
 
@@ -1513,9 +1537,9 @@ public sealed class ExcelMcpService : IDisposable
             if (save.ObservationError is not null)
                 saveEvidence["observationError"] = save.ObservationError;
             state["save"] = saveEvidence;
-            // Do not dispatch a following close or issue a definitive failure
-            // receipt when Save returned but the workbook state is unknown.
-            if (save.HasUnsavedChanges is null)
+            // A clean flag that never changed cannot prove a write. Stop the batch
+            // when either the final workbook state or that write is unconfirmed.
+            if (save.HasUnsavedChanges != true)
                 state["outcome"] = "unknown";
         }
         if (!found && complete)

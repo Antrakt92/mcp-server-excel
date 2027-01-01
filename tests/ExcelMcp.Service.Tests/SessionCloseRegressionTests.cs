@@ -6,6 +6,7 @@ using System.Text.Json;
 using Microsoft.Extensions.Logging.Abstractions;
 using Sbroenne.ExcelMcp.ComInterop.Session;
 using Sbroenne.ExcelMcp.Core.Commands;
+using Sbroenne.ExcelMcp.Core.Models;
 using Sbroenne.ExcelMcp.Service.Rpc;
 using Sbroenne.ExcelMcp.Service.Workers;
 using Xunit;
@@ -91,6 +92,12 @@ public sealed partial class SessionCloseRegressionTests
 
         Assert.True(close.Success, close.ErrorMessage);
         Assert.Null(close.PartialState);
+        var outcome = close.ReadCommandResult("session.close", requestSessionId: sessionId, closeWithSave: save);
+        Assert.True(outcome.Success);
+        var warning = Assert.Single(outcome.Warnings!.AsArray());
+        Assert.Equal("ExcelExitAbnormal", warning!["code"]!.GetValue<string>());
+        Assert.Equal(42, warning["nativeProcess"]!["exitCode"]!.GetValue<int>());
+        Assert.Equal("5678", warning["nativeProcess"]!["startedAtUtcFileTime"]!.GetValue<string>());
         Assert.DoesNotContain(sessionId, GetSessionManager(service).ActiveSessionIds);
         var retry = await CloseSessionAsync(service, sessionId, save);
         Assert.True(retry.Success, retry.ErrorMessage);
@@ -98,6 +105,152 @@ public sealed partial class SessionCloseRegressionTests
         Assert.Equal(save, replay.RootElement.GetProperty("saved").GetBoolean());
         Assert.Equal(save ? 1 : 0, saveCalls);
         Assert.Equal(1, batch.DisposeCalls);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task Close_IndeterminateObserverWarnsOnlyWhenOwnedExitWasConfirmed(bool save, bool exitConfirmed)
+    {
+        using var service = new ExcelMcpService();
+        const string sessionId = "indeterminate-observer";
+        var batch = new FakeBatch { WorkbookPath = CreateFakeWorkbookPath() };
+        var saveCalls = 0;
+        batch.BeforeSave = () => saveCalls++;
+        batch.BeforeDispose = () =>
+        {
+            // Both a handover and an unreadable final sample can leave the observer indeterminate.
+            batch.IsAlive = !exitConfirmed;
+            batch.OwnedProcessExitConfirmed = exitConfirmed;
+            batch.ProcessObservation = new(new ExcelProcessIdentity(1234, 5678),
+                ExcelNativeProcessState.Indeterminate, null, 6);
+        };
+        RegisterSession(service, sessionId, batch, addKnownSessionId: true);
+
+        var close = await CloseSessionAsync(service, sessionId, save);
+        var outcome = close.ReadCommandResult("session.close", requestSessionId: sessionId, closeWithSave: save);
+
+        Assert.True(outcome.Success, close.ErrorMessage);
+        Assert.Null(outcome.PartialState);
+        Assert.Equal(save, outcome.Data?["saved"]?.GetValue<bool>() == true);
+        Assert.Equal(save ? 1 : 0, saveCalls);
+        Assert.Equal(1, batch.DisposeCalls);
+        Assert.DoesNotContain(sessionId, GetSessionManager(service).ActiveSessionIds);
+        AssertUnverifiedExitOrHandover(outcome, exitConfirmed);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Transfer_IndeterminateObserverWarnsOnlyWhenOwnedExitWasConfirmed(bool exitConfirmed)
+    {
+        const string result = """{"success":true,"targetFile":"copy.xlsx","targetSheetName":"Data (2)"}""";
+        var response = ExcelMcpService.WithExitObservation(result, new(new ExcelProcessIdentity(1234, 5678),
+            ExcelNativeProcessState.Indeterminate, null, 6), exitConfirmed);
+        var outcome = response.ReadCommandResult("sheet.copy-to-file");
+
+        Assert.True(outcome.Success);
+        Assert.Equal("copy.xlsx", outcome.Data!["targetFile"]!.GetValue<string>());
+        Assert.Equal("Data (2)", outcome.Data["targetSheetName"]!.GetValue<string>());
+        AssertUnverifiedExitOrHandover(outcome, exitConfirmed);
+    }
+
+    private static void AssertUnverifiedExitOrHandover(ResultJson outcome, bool exitConfirmed)
+    {
+        if (!exitConfirmed)
+        {
+            Assert.Null(outcome.Warnings);
+            return;
+        }
+
+        Assert.NotNull(outcome.Warnings);
+        var warning = Assert.Single(outcome.Warnings.AsArray())!;
+        Assert.Equal("ExcelExitUnverified", warning["code"]!.GetValue<string>());
+        Assert.DoesNotContain("validation", warning["message"]!.GetValue<string>(), StringComparison.OrdinalIgnoreCase);
+        var process = warning["nativeProcess"]!;
+        Assert.Equal(1234, process["processId"]!.GetValue<int>());
+        Assert.Equal("5678", process["startedAtUtcFileTime"]!.GetValue<string>());
+        Assert.Equal(6, process["nativeError"]!.GetValue<int>());
+        Assert.Null(process["exitCode"]);
+    }
+
+    [Theory]
+    [InlineData(0, null)]
+    [InlineData(-1073741819, "ExcelExitAbnormal")]
+    [InlineData(null, "ExcelExitUnverified")]
+    public void FileTest_SeparatesOpenResultFromNativeExit(int? code, string? expected)
+    {
+        const string result = """{"canOpen":true,"excelProcessExited":true}""";
+        var response = ExcelMcpService.WithExitObservation(result, new(new ExcelProcessIdentity(1234, 5678),
+            ExcelNativeProcessState.Exited, unchecked((uint?)code), null), exitConfirmed: true, isValidation: true);
+        var outcome = response.ReadCommandResult("session.test");
+        Assert.True(outcome.Success);
+        Assert.True(outcome.Data!["canOpen"]!.GetValue<bool>());
+        var exit = outcome.Data["nativeExit"]!;
+        Assert.Equal(1234, exit["processId"]!.GetValue<int>());
+        Assert.Equal("5678", exit["startedAtUtcFileTime"]!.GetValue<string>());
+        Assert.Equal(unchecked((uint?)code), exit["exitCode"]?.GetValue<uint>());
+        if (expected is null)
+            Assert.Null(outcome.Warnings);
+        else
+        {
+            var warning = Assert.Single(outcome.Warnings!.AsArray());
+            Assert.Equal(expected, warning!["code"]!.GetValue<string>());
+            Assert.Equal(exit.ToJsonString(), warning["nativeProcess"]!.ToJsonString());
+        }
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void FileTest_SeparatesHandoverFromAnUnverifiedExitCode(bool confirmedExit, bool hasObserver)
+    {
+        var result = JsonSerializer.Serialize(new { canOpen = true, excelProcessExited = confirmedExit });
+        var response = ExcelMcpService.WithExitObservation(result,
+            hasObserver ? new(new ExcelProcessIdentity(1234, 5678), ExcelNativeProcessState.Indeterminate, null, 6) : null,
+            exitConfirmed: confirmedExit, isValidation: true);
+        var outcome = response.ReadCommandResult("session.test");
+        Assert.True(outcome.Success);
+        Assert.Equal(confirmedExit, outcome.Data!["excelProcessExited"]!.GetValue<bool>());
+        if (confirmedExit)
+        {
+            var warning = Assert.Single(outcome.Warnings!.AsArray());
+            Assert.Equal("ExcelExitUnverified", warning!["code"]!.GetValue<string>());
+            Assert.Equal(hasObserver ? "Indeterminate" : null, outcome.Data["nativeExit"]?["state"]?.GetValue<string>());
+            Assert.Null(outcome.Data["nativeExit"]?["exitCode"]);
+        }
+        else
+        {
+            Assert.Null(outcome.Warnings);
+            Assert.Null(outcome.Data["nativeExit"]);
+        }
+    }
+
+    [Theory]
+    [InlineData(0, null)]
+    [InlineData(-1073741819, "ExcelExitAbnormal")]
+    [InlineData(null, "ExcelExitUnverified")]
+    public void Transfer_ExitDiagnosticDoesNotOverwriteTheConfirmedCopyOrExistingWarnings(int? code, string? expected)
+    {
+        const string result = """{"success":true,"targetFile":"copy.xlsx","targetSheetName":"Data (2)","warnings":[{"code":"Original"}]}""";
+        var response = ExcelMcpService.WithExitObservation(result, new(new ExcelProcessIdentity(1234, 5678),
+            ExcelNativeProcessState.Exited, unchecked((uint?)code), null));
+        var outcome = response.ReadCommandResult("sheet.copy-to-file");
+        Assert.True(outcome.Success);
+        Assert.Equal("Data (2)", outcome.Data!["targetSheetName"]!.GetValue<string>());
+        var warnings = outcome.Warnings!.AsArray();
+        Assert.Equal("Original", warnings[0]!["code"]!.GetValue<string>());
+        Assert.Equal(expected is null ? 1 : 2, warnings.Count);
+        if (expected is not null)
+        {
+            var diagnostic = warnings[1]!;
+            Assert.Equal(expected, diagnostic["code"]!.GetValue<string>());
+            Assert.Equal(code.HasValue ? "0xC0000005" : null, diagnostic["nativeProcess"]!["exitCodeHex"]?.GetValue<string>());
+        }
     }
 
     [Theory]
@@ -1043,6 +1196,7 @@ public sealed partial class SessionCloseRegressionTests
         public Exception? SaveException { get; set; }
         public bool IsAlive { get; set; } = true;
         public bool TeardownConfirmed { get; set; }
+        public bool OwnedProcessExitConfirmed { get; set; }
         public ExcelNativeProcessObservation? ProcessObservation { get; set; }
         public int DisposeCalls { get; private set; }
         public int ExecuteCalls { get; private set; }

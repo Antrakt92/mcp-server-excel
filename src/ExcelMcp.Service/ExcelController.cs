@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Sbroenne.ExcelMcp.ComInterop;
 using Sbroenne.ExcelMcp.ComInterop.Session;
+using Sbroenne.ExcelMcp.Core.Models;
 using Sbroenne.ExcelMcp.Core.Utilities;
 using Sbroenne.ExcelMcp.Generated;
 using Sbroenne.ExcelMcp.Service.Rpc;
@@ -255,6 +256,10 @@ internal sealed partial class ExcelController : IDisposable
     internal static bool SelectsWorkbookWithoutSession(string command) =>
         StartsWorkbookWorker(command) || command == "session.attach";
 
+    // Discovery can visit existing workers, but it never targets a particular workbook session.
+    internal static bool IsSessionlessWorkbookWork(string command) =>
+        StartsWorkbookWorker(command) || command == "session.discover";
+
     private static bool StartsWorkbookWorker(string command) =>
         command is "session.open" or "session.create" or "session.test" or "sheet.copy-to-file" or "sheet.move-to-file";
 
@@ -494,14 +499,13 @@ internal sealed partial class ExcelController : IDisposable
                 foreach (var path in reservedPaths)
                     _paths.TryRemove(new KeyValuePair<string, PathReservation>(path, reservation));
             if (execution.Accepted && request.Command == "workbook.save-as" && reservedPaths.Count > 0
-                && CanReconcileSaveAsClaim(response))
+                && CanReconcileSaveAsClaim(response, out var requireLocation))
             {
                 // A dialog, pending native work, or a failed status capture can defer reconciliation.
                 // Wait for a settled snapshot at or after this reply before dropping the claim.
-                // A native wait may have given an untitled workbook a path before Excel could report it.
+                // An interrupted save still needs a location. A completed veto can leave a book untitled.
                 lock (_shutdownLock)
-                    reservation.SaveAsReply = (execution.Snapshot.Revision,
-                        response.PartialState is not null && response.ErrorCategory is "Timeout" or "Cancelled");
+                    reservation.SaveAsReply = (execution.Snapshot.Revision, requireLocation);
             }
             var applied = ApplyWorkerSnapshot(worker);
             lock (_shutdownLock)
@@ -546,7 +550,10 @@ internal sealed partial class ExcelController : IDisposable
                         _paths.TryRemove(path);
                     _sessions.TryRemove(closed, out _);
                 }
-                if (worker.StatusError is null && worker.Snapshot is { StatusError: null } snapshot
+                // Save As claims are reconciled by ApplyWorkerSnapshot against the accepted reply revision.
+                // A missing partial state alone cannot settle an unconfirmed save.
+                if (request.Command != "workbook.save-as" && worker.StatusError is null
+                    && worker.Snapshot is { StatusError: null } snapshot
                     && !HasPendingWork(snapshot) && (response.Success || response.PartialState is null))
                 {
                     var retainedPaths = snapshot.Sessions.SelectMany(session => RecordedPaths(snapshot, session.SessionId))
@@ -685,10 +692,35 @@ internal sealed partial class ExcelController : IDisposable
         || JsonNode.Parse(snapshot.SessionList.Result!)!["sessions"]!.AsArray()
             .Any(session => session?["operationPending"]?.GetValue<bool>() == true);
 
-    private static bool CanReconcileSaveAsClaim(ServiceResponse response)
+    private static bool CanReconcileSaveAsClaim(ServiceResponse response, out bool requireLocation)
     {
-        if (response.Success || response.PartialState is null || response.ErrorCategory is "Timeout" or "Cancelled")
+        requireLocation = false;
+        if (response.Success)
             return true;
+
+        // A veto can leave Saved unchanged on a clean book or false after edits.
+        // Reconcile only the path, from a settled snapshot. Neither outcome proves a save.
+        if (response.ExceptionType is nameof(WorkbookSaveIncompleteException) or nameof(OperationCompletionUnconfirmedException))
+        {
+            if (response.ErrorCategory is not null || response.InnerError is not null || response.PartialState is null ||
+                JsonNode.Parse(response.PartialState) is not JsonObject { Count: 1 } report)
+                return false;
+            if (response.ExceptionType == nameof(OperationCompletionUnconfirmedException))
+                return report["outcome"] is JsonValue outcome && outcome.TryGetValue<string>(out var value) && value == "unknown";
+            return report["save"] is JsonObject { Count: 2 } save
+                && save["hasUnsavedChanges"]?.GetValueKind() == JsonValueKind.True
+                && save.TryGetPropertyValue("excelReportedSaveSucceeded", out var written)
+                && (written is null || written.GetValueKind() == JsonValueKind.False);
+        }
+
+        if (response.PartialState is null)
+            return true;
+
+        if (response.ErrorCategory is "Timeout" or "Cancelled")
+        {
+            requireLocation = true;
+            return true;
+        }
 
         // Input or readiness checks can fail before the new callback starts. Only
         // legacy wait diagnostics from a finished callback may accompany that failure.

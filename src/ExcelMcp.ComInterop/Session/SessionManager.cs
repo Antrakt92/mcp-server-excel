@@ -473,15 +473,16 @@ public sealed class SessionManager : IDisposable
             return batch;
         }
 
-        internal void Complete()
+        internal (bool Exited, ExcelNativeProcessObservation? Observation) Complete()
         {
-            if (SessionId is not { } sessionId)
-                return;
-            if (_manager._activeSessions.TryGetValue(sessionId, out var batch))
-            {
-                ((ExcelBatch)batch).Close();
-                _manager.RemoveSessionTracking(sessionId);
-            }
+            if (SessionId is not { } sessionId || !_manager._activeSessions.TryGetValue(sessionId, out var batch))
+                return default;
+
+            var owned = (ExcelBatch)batch;
+            owned.Close();
+            _manager.RemoveSessionTracking(sessionId);
+            SessionId = null;
+            return (owned.OwnedProcessExitConfirmed, owned.ProcessObservation);
         }
 
         internal void RetainFailure()
@@ -842,7 +843,7 @@ public sealed class SessionManager : IDisposable
                     lock (_filePathReservationLock)
                     {
                         ValidateOwnedWorkbookLocations(ownedCandidates);
-                        reserved = ReserveSessionFilePath(ownedSessionId, currentPath);
+                        reserved = ReserveSessionFilePath(ownedSessionId, currentPath, previousPath);
                     }
                     var updateGate = new Lock();
                     var acceptingPathUpdate = true;
@@ -1207,7 +1208,8 @@ public sealed class SessionManager : IDisposable
     public void ValidateWorkbookOpen(string filePath, TimeSpan? operationTimeout = null)
         => _ = ValidateWorkbookOpenAndReportExit(filePath, operationTimeout);
 
-    internal bool ValidateWorkbookOpenAndReportExit(string filePath, TimeSpan? operationTimeout,
+    internal (bool Exited, ExcelNativeProcessObservation? Observation) ValidateWorkbookOpenAndReportExit(
+        string filePath, TimeSpan? operationTimeout,
         SessionDiagnostics.TimingCollection? timings = null)
     {
         ThrowIfClosedToNewSessions();
@@ -1237,7 +1239,7 @@ public sealed class SessionManager : IDisposable
             batch.WaitForStartup();
             using (timings?.BeginStage("excelCleanup"))
                 batch.Close();
-            return !batch.OwnedProcessLeftOpen;
+            return (batch.OwnedProcessExitConfirmed, batch.ProcessObservation);
         }
         catch (ExcelStartupPendingException ex)
         {
@@ -2394,7 +2396,10 @@ public sealed class SessionManager : IDisposable
     /// <param name="sessionId">Active session ID</param>
     /// <param name="filePath">Prospective workbook path</param>
     /// <returns>The normalized reserved path.</returns>
-    public string ReserveSessionFilePath(string sessionId, string filePath)
+    public string ReserveSessionFilePath(string sessionId, string filePath) =>
+        ReserveSessionFilePath(sessionId, filePath, previousPath: null);
+
+    private string ReserveSessionFilePath(string sessionId, string filePath, string? previousPath)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         var normalizedPath = WorkbookLocation.Normalize(filePath);
@@ -2409,6 +2414,17 @@ public sealed class SessionManager : IDisposable
             {
                 throw new InvalidOperationException(
                     $"Session '{sessionId}' already has a Save As operation in progress.");
+            }
+
+            // A retained transfer owns both workbooks. Do not convert the other
+            // workbook's live claim into a reservation released by a failed Save As.
+            if (session is ExcelBatch { IsManagedTemporaryBatch: true }
+                && _activeFilePaths.TryGetValue(WorkbookLocation.GetOwnershipKey(normalizedPath), out var owner)
+                && owner == sessionId
+                && !WorkbookLocation.MatchesReportedLocation(previousPath ?? session.WorkbookPath, normalizedPath))
+            {
+                throw new InvalidOperationException(
+                    "The Save As destination belongs to another open workbook in this transfer session.");
             }
 
             if (!TryClaimFilePath(normalizedPath, sessionId))

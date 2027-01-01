@@ -1,14 +1,10 @@
-using System.Collections.Concurrent;
 using System.ComponentModel;
-using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Microsoft.Win32.SafeHandles;
 using Sbroenne.ExcelMcp.ComInterop;
-using Sbroenne.ExcelMcp.ComInterop.Session;
-using Sbroenne.ExcelMcp.Service.Workers;
 using Xunit;
 
 namespace Sbroenne.ExcelMcp.Service.Tests;
@@ -128,35 +124,16 @@ public sealed partial class ServiceWorkbookLifecycleTests
             sessions.TryRemove(seed, out _);
             CreatePhysicalJunction(junction, actual);
             var starts = 0;
-            var observed = new ConcurrentDictionary<ExcelProcessIdentity, byte>();
-            var executable = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,
-                @"..\..\..\..\..\src\ExcelMcp.CLI\bin\Release\net10.0-windows\excelcli.exe"));
-            var controller = new ExcelController(launcher: new ProductProcessLauncher(executable, []), initializeWorker: async worker =>
-            {
-                Interlocked.Increment(ref starts);
-                await worker.InitializeAsync();
-            });
-            controller.ExcelProcessObserved += identity => observed.TryAdd(identity, 0);
-            Exception? failure = await Record.ExceptionAsync(() => body(controller, path, junction, () => Volatile.Read(ref starts)));
-            foreach (var session in controller.Sessions)
-            {
-                var cleanup = await Record.ExceptionAsync(async () => RequireSuccess(await controller.ProcessAsync(new ServiceRequest
+            var failure = await Record.ExceptionAsync(() => RunWithWorkerControllerAsync(
+                (controller, _) => body(controller, path, junction, () => Volatile.Read(ref starts)),
+                initializeWorker: async worker =>
                 {
-                    Command = "session.close",
-                    SessionId = session.SessionId,
-                    Args = "{\"save\":false}"
-                })));
-                if (cleanup is not null) failure = PersistentServiceCleanupFailures.Combine(failure, cleanup);
-            }
-            var shutdown = await Record.ExceptionAsync(async () => Assert.Null(await controller.RequestShutdownAsync()));
-            if (shutdown is not null) failure = PersistentServiceCleanupFailures.Combine(failure, shutdown);
-            var disposal = Record.Exception(controller.Dispose);
-            if (disposal is not null) failure = PersistentServiceCleanupFailures.Combine(failure, disposal);
-            if (TestExcelProcessScope.FindLeftovers(observed.Keys.ToArray()) is { } leftover)
-                failure = PersistentServiceCleanupFailures.Combine(failure, leftover);
+                    Interlocked.Increment(ref starts);
+                    await worker.InitializeAsync();
+                }));
             var unlink = Record.Exception(() => Directory.Delete(junction));
             if (unlink is not null) failure = PersistentServiceCleanupFailures.Combine(failure, unlink);
-            if (failure is not null) ExceptionDispatchInfo.Capture(failure).Throw();
+            PersistentServiceCleanupFailures.ThrowIfFailed(failure);
         });
     }
 

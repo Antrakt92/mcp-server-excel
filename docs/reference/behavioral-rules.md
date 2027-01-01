@@ -338,10 +338,12 @@ full connection strings. Generic failures do not prove a missing provider.
 
 ## Python in Excel
 
-Python in Excel runs in Microsoft's cloud, not local Python. It needs licensed
-Microsoft 365 Python in Excel and network access. `#NAME?` means unavailable,
-not pending. A successful formula write does not establish cloud completion;
-inspect the result through the supported waiting operation.
+Python in Excel runs in Microsoft's cloud and requires a licensed Microsoft 365
+account with network access. Use `get-result` on a single cell containing a
+`PY` formula after writing it. A native `#NAME?` error there means the function
+is unavailable. A literal string such as `"#NAME?"` or `"#BUSY!"` can be a
+valid result. If Excel asks for a license, stop and check the account before
+trying again.
 
 Its wait must fit within the session's operation timeout; use current help for
 the inputs. Cloud startup can take time, but policy or connection failures

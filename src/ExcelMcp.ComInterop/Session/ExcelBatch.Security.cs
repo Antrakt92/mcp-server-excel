@@ -262,8 +262,8 @@ internal sealed partial class ExcelBatch
             };
         if (FindProtectedViewAndRelease(book))
             throw new InvalidOperationException("The workbook is in Protected View. Macro approval does not also approve enabling editing.");
-        if (book.ReadOnly || !book.Saved)
-            throw new InvalidOperationException("Macro enabling cannot reopen a read-only workbook or one with unsaved changes. Nothing was saved, discarded, or closed.");
+        if (book.ReadOnly || NeedsSave(book))
+            throw new InvalidOperationException("Macro enabling cannot reopen a read-only workbook or one with unsaved changes or an unconfirmed save. Nothing was saved, discarded, or closed.");
         if (!book.HasVBProject)
             throw new InvalidOperationException("The selected workbook has no VBA project. Nothing was reopened.");
         if (WorkbookLocation.IsRemote(_workbookPath))

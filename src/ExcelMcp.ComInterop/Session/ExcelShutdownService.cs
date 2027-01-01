@@ -120,18 +120,25 @@ public static class ExcelShutdownService
                 try
                 {
                     Excel.Application? application = null;
+                    bool requireSaveEvent;
                     try
                     {
                         application = workbook.Application;
                         ExcelBusyException.ThrowIfNotReady(
                             WorkbookRefreshProbe.Read(application, workbook), "save");
+                        // A BeforeSave handler can cancel and set Saved to true itself.
+                        // Only with events disabled can a dirty-to-clean transition stand alone.
+                        requireSaveEvent = observeSave && (application.EnableEvents || workbook.Saved);
                     }
                     finally
                     {
                         ComUtilities.Release(ref application);
                     }
                     BeforeSaveHookForTests?.Invoke();
-                    SaveAndObserve(workbook, fileName, logger, observeSave);
+                    var (reported, observationError) = SaveAndObserve(
+                        workbook, () => workbook.Save(), fileName, logger, observeSave);
+                    if (reported == false || requireSaveEvent && reported is null)
+                        throw new WorkbookSaveIncompleteException(fileName, reported, observationError, hasUnsavedChanges: false);
                     logger.LogDebug("Workbook {FileName} saved successfully", fileName);
                     return; // Success — exit method
                 }
@@ -156,21 +163,22 @@ public static class ExcelShutdownService
         // All other exceptions propagate; no generic catch block.
     }
 
-    private static void SaveAndObserve(Excel.Workbook workbook, string fileName, ILogger logger, bool observeSave)
+    internal static (bool? Reported, string? ObservationError) SaveAndObserve(
+        Excel.Workbook workbook, Action save, string? fileName, ILogger logger, bool observeSave = true)
     {
         Excel.WorkbookEvents_AfterSaveEventHandler? afterSave = null;
-        SaveAndObserve(callback =>
+        return SaveAndObserve(callback =>
         {
             afterSave = new Excel.WorkbookEvents_AfterSaveEventHandler(callback);
             workbook.AfterSave += afterSave;
-        }, () => workbook.AfterSave -= afterSave, () => workbook.Save(), () => workbook.Saved, fileName, logger, observeSave);
+        }, () => workbook.AfterSave -= afterSave, save, () => workbook.Saved, fileName, logger, observeSave);
     }
 
     [System.Diagnostics.CodeAnalysis.SuppressMessage("ErrorHandling", "EXL002",
         Justification = "The optional AfterSave event sink can fail to attach or detach. Report that diagnostic separately, retain the existing Save and Saved checks, and let every workbook operation failure propagate.")]
-    internal static void SaveAndObserve(
+    internal static (bool? Reported, string? ObservationError) SaveAndObserve(
         Action<Action<bool>> subscribe, Action unsubscribe,
-        Action save, Func<bool> readSaved, string fileName, ILogger logger, bool observeSave = true)
+        Action save, Func<bool> readSaved, string? fileName, ILogger logger, bool observeSave = true)
     {
         bool? reported = null;
         string? observationError = null;
@@ -235,6 +243,7 @@ public static class ExcelShutdownService
             throw new WorkbookSaveIncompleteException(fileName, reported, observationError,
                 hasUnsavedChanges: saved == false ? true : null, innerException: verificationFailure);
         }
+        return (reported, observationError);
     }
 
     private static string ReportSaveObservationError(ILogger logger, string verb, Exception error)

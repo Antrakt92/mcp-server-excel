@@ -121,6 +121,8 @@ internal sealed partial class ExcelBatch : IExcelBatch, IExcelBatchTeardownState
     private Excel.Application? _excel;
     private Excel.Workbook? _workbook; // Primary workbook
     private Dictionary<string, Excel.Workbook>? _workbooks; // All workbooks keyed by normalized path
+    // Borrowed from _workbooks on the STA. A veto can set Saved=true without writing anything.
+    private readonly HashSet<Excel.Workbook> _unconfirmedSaves = new(ReferenceEqualityComparer.Instance);
     private ExcelContext? _context;
 
     private interface IExcelWorkItem
@@ -1268,7 +1270,7 @@ internal sealed partial class ExcelBatch : IExcelBatch, IExcelBatchTeardownState
     public int? ExcelProcessId => _excelProcessId;
 
     internal ExcelProcessIdentity? ProcessIdentity => _excelProcessIdentity;
-    internal bool OwnedProcessLeftOpen => _ownedProcessLeftOpen;
+    public bool OwnedProcessExitConfirmed { get; private set; }
 
     // Observation is diagnostic only; the ownership guard still controls teardown.
     internal ExcelNativeProcessObservation? ProcessObservation =>
@@ -1304,6 +1306,7 @@ internal sealed partial class ExcelBatch : IExcelBatch, IExcelBatchTeardownState
 
     private void RecordAndRetireNativeExit()
     {
+        OwnedProcessExitConfirmed = true;
         var observer = Volatile.Read(ref _nativeProcessObserver);
         if (observer is null)
             return;
@@ -1859,6 +1862,46 @@ internal sealed partial class ExcelBatch : IExcelBatch, IExcelBatchTeardownState
         }
     }
 
+    internal void SaveTrackedWorkbook(Excel.Workbook workbook, string path, CancellationToken token,
+        bool observeSave = true)
+    {
+        // A transfer can fail even before Excel accepts the destination save. Do not skip
+        // that workbook on a later recovery save or discard it during service shutdown.
+        if (IsManagedTemporaryBatch)
+            MarkSavePending(workbook);
+        try
+        {
+            ExcelShutdownService.SaveWorkbookWithTimeout(workbook, Path.GetFileName(path), _logger, token, observeSave);
+        }
+        catch (WorkbookSaveIncompleteException)
+        {
+            MarkSavePending(workbook);
+            throw;
+        }
+        ConfirmSave(workbook);
+    }
+
+    private bool NeedsSave(Excel.Workbook workbook) => _unconfirmedSaves.Contains(workbook) || !workbook.Saved;
+
+    internal void MarkSavePending(Excel.Workbook workbook)
+    {
+        if (_attachedApplication is null)
+            _unconfirmedSaves.Add(workbook);
+    }
+
+    internal void ConfirmSave(Excel.Workbook workbook) => _unconfirmedSaves.Remove(workbook);
+
+    internal void EnsureTransferDestinationSaved(Excel.Workbook workbook)
+    {
+        if (IsManagedTemporaryBatch && _allWorkbookPaths.Length == 2 && ReferenceEquals(workbook, _workbook)
+            && (!_workbooks!.TryGetValue(_allWorkbookPaths[1], out var destination) || NeedsSave(destination)))
+        {
+            throw new InvalidOperationException(
+                "Cannot use Save As on the source before the transfer destination is saved. Inspect both workbooks, " +
+                "then use a session save to write the destination first.");
+        }
+    }
+
     public void Save(CancellationToken cancellationToken = default) => Save(cancellationToken, observeSave: false);
 
     internal void Save(CancellationToken cancellationToken, bool observeSave)
@@ -1890,18 +1933,12 @@ internal sealed partial class ExcelBatch : IExcelBatch, IExcelBatchTeardownState
                 {
                     var path = _allWorkbookPaths[i];
                     var workbook = _workbooks[path];
-                    if (!workbook.Saved)
-                        ExcelShutdownService.SaveWorkbookWithTimeout(
-                            workbook, Path.GetFileName(path), _logger, ct);
+                    if (NeedsSave(workbook))
+                        SaveTrackedWorkbook(workbook, path, ct);
                 }
                 return 0;
             }
-            ExcelShutdownService.SaveWorkbookWithTimeout(
-                _workbook!,
-                Path.GetFileName(_workbookPath),
-                _logger,
-                ct,
-                observeSave);
+            SaveTrackedWorkbook(_workbook!, _workbookPath, ct, observeSave);
             return 0;
         }, cancellationToken);
     }
@@ -2285,15 +2322,20 @@ internal sealed partial class ExcelBatch : IExcelBatch, IExcelBatchTeardownState
         foreach (var entry in _workbooks.ToArray())
         {
             var workbook = entry.Value;
-            if (onlySaved && !workbook.Saved)
+            if (onlySaved && NeedsSave(workbook))
                 continue;
             try
             {
                 ExcelShutdownService.CloseWorkbookAndConfirm(
                     workbook, _excel, onlySaved ? null : saveChanges, entry.Key, _logger);
             }
-            catch (Exception ex) when (_closedWorkbookPathsDuringShutdown.Count > 0)
+            catch (Exception ex) when (ex is WorkbookSaveIncompleteException || _closedWorkbookPathsDuringShutdown.Count > 0)
             {
+                // A late edit can trigger another save inside CloseWorkbookAndConfirm.
+                if (ex is WorkbookSaveIncompleteException)
+                    MarkSavePending(workbook);
+                if (_closedWorkbookPathsDuringShutdown.Count == 0)
+                    throw;
                 var closedNames = _closedWorkbookPathsDuringShutdown
                     .Select(Path.GetFileName)
                     .ToArray();
@@ -2353,6 +2395,7 @@ internal sealed partial class ExcelBatch : IExcelBatch, IExcelBatchTeardownState
 
     private void ForgetTrackedWorkbook(Excel.Workbook workbook, ExcelCapabilities? capabilities)
     {
+        _unconfirmedSaves.Remove(workbook);
         if (ReferenceEquals(_workbook, workbook))
         {
             _workbook = null;

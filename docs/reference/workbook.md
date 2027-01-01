@@ -653,9 +653,12 @@ MCP report `InvalidResponse` with an unknown outcome. A batch stops even if
 `stop_on_error` is off. Check the original session before closing or retrying.
 
 If a save returns `partialState.save`, `hasUnsavedChanges: true` means Excel
-still reports changes in the open workbook. `null` means the saved state could
-not be confirmed, even if the save call returned normally. The response marks
-the outcome as `unknown`, so a batch stops before the next command.
+still reports changes in the open workbook. `false` means Excel shows no
+pending edits but did not confirm the requested write. A save handler can
+cancel a save on an already clean workbook. A `null` flag means Excel's
+final state could not be confirmed. In both the `false` and `null` cases,
+the outcome is `unknown`. A failed save with `partialState.save` always stops
+the batch. This includes a successful disk write followed by new unsaved edits.
 `excelReportedSaveSucceeded`
 records what the target workbook's `AfterSave` event reported during the call,
 including a save from a nested Excel callback. `true` records a success report,
@@ -663,8 +666,9 @@ including a save from a nested Excel callback. `true` records a success report,
 means no result was observed. After a successful event or a normal return from
 Save, a failure to read the saved state does not trigger a repeat write. Check
 the actual saved file before retrying when its contents matter. A successful
-response with `saved: true` continues to report that Excel marked the workbook
-as saved after the call.
+response with `saved: true` requires a clean workbook and a positive save
+event. With Excel events already disabled, a change from dirty to clean can
+also confirm the save. An unchanged clean flag alone cannot.
 
 Power BI/MSOLAP (OLAP) connections always refresh synchronously. Their unsupported
 background setting is reported as false; enabling it is rejected before changing
@@ -677,6 +681,21 @@ unchanged. PDF/XPS output is a published view, not an editable workbook.
 
 Saved `.xlsx`, `.xlsm`, `.xlsb`, and `.xls` workbooks can be reopened with
 `file(action: 'open', file_path: ...)` (MCP) or `excelcli session open <FILE>` (CLI).
+
+With `workbook save-as` in the CLI or `workbook` action `save-as` in MCP,
+overwriting the current path needs a successful `AfterSave` event.
+A `Workbook_BeforeSave` handler can cancel the request while the path and
+`Saved` flag stay unchanged. Disabling events also prevents confirmation
+when overwriting the current path.
+
+A failed Save As stops the batch, even when the destination is rejected
+before Excel writes the file. If Excel still reports unsaved
+changes, look for `partialState.save.hasUnsavedChanges` set to `true`.
+When the location or a clean save cannot be confirmed, `partialState.outcome`
+can be `unknown` and the response can omit `partialState.save`.
+Use CLI `session discover` or MCP `file_read` action
+`discover` to check `location` and `saved` for the open workbook. Inspect the
+destination file before retrying.
 
 Replacing an output needs authorization. A format conversion can remove
 features: saving a macro-enabled workbook as `.xlsx` removes its VBA content.
@@ -740,7 +759,10 @@ Read these fields at both workbook and sheet level.
 - `reasonCodes` lists distinct causes of incomplete diagnostics. Scope and
   coverage codes are `noVisibleWorksheets`, `hiddenSheet`, `noPrintArea`,
   `unsupportedPrintArea`, `defaultHiddenRows`, `alternateMarkup`,
-  `missingCellAddress`, `missingSheetData`, `arrayFormula` and `arrayFormulaLimit`. Further codes are
+  `missingCellAddress`, `missingSheetData`, `arrayFormula`, `arrayFormulaLimit`
+  and `dataTableFormula`. A What-If Data Table that intersects the requested
+  cells makes `scanComplete` false, even when its anchor lies outside the
+  range. The same applies if its extent cannot be determined. Further codes are
   `unresolvedReference`, `sharedGroupLimit`, `missingErrorCache` and
   `detailsTruncated`. The latter means the detail limit was reached.
 

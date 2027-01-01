@@ -1280,8 +1280,10 @@ public sealed partial class ServiceWorkbookLifecycleTests
         });
     }
 
-    [Fact]
-    public async Task SaveAs_AttachedUnsavedWorkbook_PublishesPathAndPreservesNeighbor()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SaveAs_AttachedUnsavedWorkbook_PublishesPathAndPreservesNeighbor(bool vetoFirst)
     {
         await RunWithCleanupAsync(async (service, directory, sessions) =>
         {
@@ -1302,12 +1304,42 @@ public sealed partial class ServiceWorkbookLifecycleTests
                 var attached = Assert.IsType<AttachedWorkbookBatch>(service.SessionManager.GetSession(attachedId));
                 Assert.Null(attached.FilePath);
                 Assert.Equal(name, attached.WorkbookPath);
-                var saved = await service.ProcessAsync(new ServiceRequest
+                Task<ServiceResponse> SaveAsAsync() => service.ProcessAsync(new ServiceRequest
                 {
                     Command = "workbook.save-as",
                     SessionId = attachedId,
                     Args = JsonSerializer.Serialize(new { targetPath }, ServiceProtocol.JsonOptions)
                 });
+                if (vetoFirst)
+                {
+                    var callbacks = 0;
+                    Excel.AppEvents_WorkbookBeforeSaveEventHandler veto =
+                        (Excel.Workbook book, bool _, ref bool cancel) =>
+                        {
+                            if (book.Name == name)
+                            {
+                                callbacks++;
+                                cancel = true;
+                            }
+                        };
+                    attached.Execute((context, _) => context.App.WorkbookBeforeSave += veto);
+                    try
+                    {
+                        var refused = await SaveAsAsync();
+                        Assert.False(refused.Success);
+                        Assert.Equal(1, callbacks);
+                        Assert.Null(attached.FilePath);
+                        Assert.Equal(name, attached.WorkbookPath);
+                        Assert.False(File.Exists(targetPath));
+                        Assert.Equal("persist selected edits", await ReadMarkerAsync(service, attachedId));
+                        Assert.Equal("keep neighboring unsaved edits", await ReadMarkerAsync(service, ownedId));
+                    }
+                    finally
+                    {
+                        attached.Execute((context, _) => context.App.WorkbookBeforeSave -= veto);
+                    }
+                }
+                var saved = await SaveAsAsync();
                 RequireSuccess(saved);
                 Assert.True(File.Exists(targetPath));
                 var actual = attached.Execute((context, _) => (context.Book.FullName, context.Book.Saved));
@@ -1729,6 +1761,7 @@ public sealed partial class ServiceWorkbookLifecycleTests
             using var result = JsonDocument.Parse(response.Result!);
             Assert.True(result.RootElement.GetProperty("canOpen").GetBoolean());
             Assert.False(result.RootElement.GetProperty("excelProcessExited").GetBoolean());
+            Assert.False(result.RootElement.TryGetProperty("nativeExit", out _));
             Assert.Equal(originalBytes, File.ReadAllBytes(path));
         });
     }

@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Text.Json;
 using Sbroenne.ExcelMcp.ComInterop.Session;
+using Sbroenne.ExcelMcp.Core.Models;
 using Sbroenne.ExcelMcp.Service.Rpc;
 using Sbroenne.ExcelMcp.Service.Workers;
 using StreamJsonRpc;
@@ -22,8 +23,82 @@ public sealed partial class ExcelControllerTests
     [InlineData("InvalidInput", true, false, false, false)]
     [InlineData("InvalidInput", true, false, false, true)]
     [InlineData("ExcelDisconnected", false, false, false, true)]
-    public async Task Controller_ReconcilesSaveAsDestinationWithoutLosingUncertainOutcomes(
+    public Task Controller_ReconcilesSaveAsDestinationWithoutLosingUncertainOutcomes(
         string errorCategory, bool statusUnavailable, bool dialogOpen, bool unsaved, bool includeWaitDiagnostics)
+    {
+        const string settledWait = """{"operation":{"state":"completed","waitExpired":true,"executionPending":false}}""";
+        var partialState = errorCategory switch
+        {
+            "ExcelDisconnected" => """{"outcome":"unknown","operation":{"state":"completed","waitExpired":true,"executionPending":false}}""",
+            "Timeout" or "Cancelled" when includeWaitDiagnostics =>
+                """{"operation":{"command":"workbook.save-as","state":"running","waitExpired":true,"executionPending":true}}""",
+            _ => includeWaitDiagnostics ? settledWait : null
+        };
+        return CheckSaveAsReservationAsync(new ServiceResponse { Success = false, ErrorCategory = errorCategory, PartialState = partialState },
+            statusUnavailable, dialogOpen, unsaved, retainClaim: errorCategory == "ExcelDisconnected",
+            requireLocation: includeWaitDiagnostics && errorCategory is "Timeout" or "Cancelled");
+    }
+
+    [Theory(Timeout = 15000)]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public Task Controller_ReconcilesSaveAsDestinationWhenCleanWorkbookKeepsItsLocation(bool dialogOpen, bool unsaved) =>
+        CheckSaveAsReservationAsync(new ServiceResponse
+        {
+            Success = false,
+            ExceptionType = nameof(OperationCompletionUnconfirmedException),
+            PartialState = """{"outcome":"unknown"}"""
+        }, statusUnavailable: false, dialogOpen, unsaved, retainClaim: false, requireLocation: false);
+
+    private const string NoSaveEvent = """{"save":{"hasUnsavedChanges":true,"excelReportedSaveSucceeded":null}}""";
+
+    [Theory(Timeout = 15000)]
+    [InlineData(NoSaveEvent, false, false, false)]
+    [InlineData(NoSaveEvent, true, false, false)]
+    [InlineData(NoSaveEvent, false, true, false)]
+    [InlineData(NoSaveEvent, false, false, true)]
+    [InlineData("""{"save":{"hasUnsavedChanges":true,"excelReportedSaveSucceeded":false}}""", false, false, false)]
+    public Task Controller_ReconcilesSaveAsDestinationAfterVeto(
+        string partialState, bool statusUnavailable, bool dialogOpen, bool unsaved) =>
+        CheckSaveAsReservationAsync(new ServiceResponse
+        {
+            Success = false,
+            ExceptionType = nameof(WorkbookSaveIncompleteException),
+            PartialState = partialState
+        }, statusUnavailable, dialogOpen, unsaved, retainClaim: false, requireLocation: false);
+
+    [Theory(Timeout = 15000)]
+    [InlineData("""{"save":{"hasUnsavedChanges":null,"excelReportedSaveSucceeded":true},"outcome":"unknown"}""")]
+    [InlineData("""{"save":{"hasUnsavedChanges":true,"excelReportedSaveSucceeded":null},"outcome":"unknown"}""")]
+    [InlineData("""{"save":{"hasUnsavedChanges":true,"excelReportedSaveSucceeded":true}}""")]
+    [InlineData("""{"save":{"hasUnsavedChanges":null,"excelReportedSaveSucceeded":null}}""")]
+    [InlineData("""{"save":{"hasUnsavedChanges":true,"other":null}}""")]
+    [InlineData("""{"save":{"hasUnsavedChanges":true,"excelReportedSaveSucceeded":null,"observationError":"unavailable"}}""")]
+    [InlineData("""{"outcome":"unknown","diagnostics":{}}""", nameof(OperationCompletionUnconfirmedException))]
+    [InlineData("""{"outcome":"unknown"}""", nameof(OperationCompletionUnconfirmedException), "Busy")]
+    [InlineData("""{"outcome":"failed"}""", nameof(OperationCompletionUnconfirmedException))]
+    [InlineData("""{"outcome":"unknown"}""", nameof(InvalidOperationException))]
+    [InlineData(NoSaveEvent, nameof(InvalidOperationException))]
+    [InlineData(NoSaveEvent, nameof(WorkbookSaveIncompleteException), "Busy")]
+    [InlineData(NoSaveEvent, nameof(WorkbookSaveIncompleteException), "Timeout")]
+    [InlineData("""{"outcome":"unknown"}""", nameof(OperationCompletionUnconfirmedException), null, "Could not read the workbook location.")]
+    [InlineData(null, nameof(OperationCompletionUnconfirmedException))]
+    [InlineData(null, nameof(WorkbookSaveIncompleteException))]
+    public Task Controller_KeepsSaveAsDestinationForUncertainSaveEvidence(
+        string? partialState, string exceptionType = nameof(WorkbookSaveIncompleteException), string? errorCategory = null,
+        string? innerError = null) =>
+        CheckSaveAsReservationAsync(new ServiceResponse
+        {
+            Success = false,
+            ErrorCategory = errorCategory,
+            ExceptionType = exceptionType,
+            InnerError = innerError,
+            PartialState = partialState
+        }, statusUnavailable: false, dialogOpen: false, unsaved: false, retainClaim: true, requireLocation: false);
+
+    private static async Task CheckSaveAsReservationAsync(ServiceResponse response,
+        bool statusUnavailable, bool dialogOpen, bool unsaved, bool retainClaim, bool requireLocation)
     {
         const string sessionId = "save-as-session";
         var directory = Directory.CreateTempSubdirectory("excelmcp-save-as-reservation-");
@@ -53,15 +128,7 @@ public sealed partial class ExcelControllerTests
             var before = Snapshot(original, 1);
             var failure = Snapshot(original, 3, statusUnavailable ? "Excel status could not be refreshed." : null, dialogOpen);
             var completed = Snapshot(destination, 5);
-            const string settledWait = """{"operation":{"state":"completed","waitExpired":true,"executionPending":false}}""";
-            var partialState = errorCategory switch
-            {
-                "ExcelDisconnected" => """{"outcome":"unknown","operation":{"state":"completed","waitExpired":true,"executionPending":false}}""",
-                "Timeout" or "Cancelled" when includeWaitDiagnostics =>
-                    """{"operation":{"command":"workbook.save-as","state":"running","waitExpired":true,"executionPending":true}}""",
-                _ => includeWaitDiagnostics ? settledWait : null
-            };
-            var target = new SaveAsReservationWorker(errorCategory, partialState, failure, completed);
+            var target = new SaveAsReservationWorker(response, failure, completed);
             using var host = new DaemonHost(registration.PipeName, pipe => new JsonRpc(pipe, pipe, target),
                 maximumConnections: 8);
             var listener = host.RunAsync(registration.PipeName);
@@ -100,9 +167,10 @@ public sealed partial class ExcelControllerTests
 
                 var failed = await save;
                 Assert.False(failed.Success);
-                Assert.Equal(errorCategory, failed.ErrorCategory);
-                Assert.Equal(partialState, failed.PartialState);
-                if (errorCategory == "ExcelDisconnected")
+                Assert.Equal(response.ErrorCategory, failed.ErrorCategory);
+                Assert.Equal(response.ExceptionType, failed.ExceptionType);
+                Assert.Equal(response.PartialState, failed.PartialState);
+                if (retainClaim)
                 {
                     worker.RecordSnapshot(Snapshot(original, 4));
                     apply.Invoke(controller, [worker]);
@@ -110,7 +178,7 @@ public sealed partial class ExcelControllerTests
                     Assert.Equal(1, target.Calls);
                     return;
                 }
-                if (unsaved && includeWaitDiagnostics && errorCategory is "Timeout" or "Cancelled")
+                if (unsaved && requireLocation)
                 {
                     worker.RecordSnapshot(Snapshot(original, 4));
                     apply.Invoke(controller, [worker]);
@@ -152,7 +220,7 @@ public sealed partial class ExcelControllerTests
     }
 
     private sealed class SaveAsReservationWorker(
-        string errorCategory, string? partialState, WorkerSnapshot failure, WorkerSnapshot completed) : IExcelWorkerRpc
+        ServiceResponse response, WorkerSnapshot failure, WorkerSnapshot completed) : IExcelWorkerRpc
     {
         internal TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -166,12 +234,7 @@ public sealed partial class ExcelControllerTests
             {
                 Entered.TrySetResult();
                 await Release.Task.WaitAsync(cancellationToken);
-                return new(new ServiceResponse
-                {
-                    Success = false,
-                    ErrorCategory = errorCategory,
-                    PartialState = partialState
-                }, Accepted: true, failure);
+                return new(response, Accepted: true, failure);
             }
             return new(new ServiceResponse { Success = true }, Accepted: true, completed);
         }

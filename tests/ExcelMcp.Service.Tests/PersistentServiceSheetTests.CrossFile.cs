@@ -1,4 +1,6 @@
 using System.Collections.Concurrent;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using Sbroenne.ExcelMcp.ComInterop;
 using Sbroenne.ExcelMcp.ComInterop.Session;
@@ -13,6 +15,10 @@ public sealed partial class PersistentServiceSheetTests
 {
     private static readonly ConcurrentDictionary<(string? Sheet, bool DuplicateGuard), SavedWorkbookTemplateStore>
         MarkedWorkbookTemplates = new();
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true, EntryPoint = "CreateHardLinkW")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool CreateTransferHardLink(string alias, string original, IntPtr security);
 
     [Theory]
     [InlineData(false, ".csv")]
@@ -52,13 +58,27 @@ public sealed partial class PersistentServiceSheetTests
     [InlineData(true, false)]
     [InlineData(true, false, "session.save")]
     [InlineData(true, false, "session.close")]
-    public void CrossFile_CancelledSave_ReportsExactPersistedState(bool move, bool cancelSource, string? retry = null)
+    [InlineData(true, false, "session.save", true)]
+    [InlineData(true, false, "session.close", true)]
+    [InlineData(true, true, "session.close", true)]
+    [InlineData(true, true, "session.save", true)]
+    [InlineData(false, false, "session.save", true)]
+    [InlineData(false, false, "session.close", true)]
+    [InlineData(true, false, "session.save", true, true)]
+    [InlineData(true, true, "session.save", true, true)]
+    [InlineData(false, false, "session.save", true, true)]
+    public void CrossFile_CancelledSave_ReportsExactPersistedState(
+        bool move, bool cancelSource, string? retry = null, bool markSaved = false, bool confirmOnRetry = false)
     {
         var (sourceFile, targetFile) = CreateMarkedWorkbookPair(
             nameof(CrossFile_CancelledSave_ReportsExactPersistedState), "TransferSheet");
         var sourceBytes = File.ReadAllBytes(sourceFile);
         var targetBytes = File.ReadAllBytes(targetFile);
         var cancelledPath = cancelSource ? sourceFile : targetFile;
+        var targetAlias = move && !cancelSource && confirmOnRetry ? Path.ChangeExtension(targetFile, ".alias.xlsx") : null;
+        if (targetAlias is not null && !CreateTransferHardLink(targetAlias, targetFile, IntPtr.Zero))
+            throw new Win32Exception(Marshal.GetLastWin32Error());
+        var attempts = new List<string>();
         var eventCount = 0;
         var originalHook = ExcelBatch.AfterWorkbookOpenHookForTests;
         try
@@ -75,13 +95,19 @@ public sealed partial class PersistentServiceSheetTests
                 Excel.AppEvents_WorkbookBeforeSaveEventHandler? cancelSave = null;
                 cancelSave = (Excel.Workbook savingWorkbook, bool _, ref bool cancel) =>
                 {
+                    attempts.Add(savingWorkbook.FullName);
                     if (string.Equals(savingWorkbook.FullName, cancelledPath, StringComparison.OrdinalIgnoreCase))
                     {
                         eventCount++;
-                        cancel = true;
-                        if (retry is null || eventCount == 2)
-                            app.WorkbookBeforeSave -= cancelSave;
+                        if (!confirmOnRetry || eventCount == 1)
+                        {
+                            cancel = true;
+                            if (markSaved)
+                                savingWorkbook.Saved = true;
+                        }
                     }
+                    if (retry is null && eventCount == 1 || attempts.Count == (move && (cancelSource || confirmOnRetry) ? 3 : 2))
+                        app.WorkbookBeforeSave -= cancelSave;
                 };
                 app.WorkbookBeforeSave += cancelSave;
             };
@@ -94,7 +120,12 @@ public sealed partial class PersistentServiceSheetTests
                     ExcelBatch.AfterWorkbookOpenHookForTests = originalHook;
                     Assert.Equal(1, eventCount);
                     Assert.Contains("save was not confirmed", response.ErrorMessage, StringComparison.Ordinal);
-                    Assert.Contains("was not saved", response.InnerError, StringComparison.Ordinal);
+                    using var state = JsonDocument.Parse(Assert.IsType<string>(response.PartialState));
+                    var save = state.RootElement.GetProperty("save");
+                    Assert.Equal(!markSaved, save.GetProperty("hasUnsavedChanges").GetBoolean());
+                    Assert.True(save.GetProperty("excelReportedSaveSucceeded").ValueKind is JsonValueKind.Null or JsonValueKind.False);
+                    if (markSaved)
+                        Assert.Equal("unknown", state.RootElement.GetProperty("outcome").GetString());
                     Assert.Contains(Path.GetFileName(cancelledPath), response.InnerError, StringComparison.Ordinal);
                     if (move)
                     {
@@ -105,28 +136,68 @@ public sealed partial class PersistentServiceSheetTests
                     }
                     AssertRetainedCrossFileState(service, response, sessionId, command,
                         sourceFile, move ? ["Sheet1"] : ["TransferSheet", "Sheet1"],
-                        sourceSaved: !move,
-                        targetFile, ["Sheet1", "TransferSheet"], targetSaved);
+                        sourceSaved: !move || cancelSource && markSaved,
+                        targetFile, ["Sheet1", "TransferSheet"], targetSaved || !cancelSource && markSaved);
 
                     if (retry is not null)
                     {
-                        // A second veto must keep the original sheet on disk even on a recovery save.
+                        if (targetAlias is not null)
+                        {
+                            // A rejected Save As must not release the session's existing destination claim.
+                            var renamed = Path.ChangeExtension(sourceFile, ".renamed.xlsx");
+                            foreach (var targetPath in new[] { sourceFile, renamed, targetFile, targetAlias })
+                            {
+                                var overwritten = service.ProcessAsync(new ServiceRequest
+                                {
+                                    Command = "workbook.save-as",
+                                    SessionId = sessionId,
+                                    Args = JsonSerializer.Serialize(new { targetPath, overwrite = true })
+                                }).GetAwaiter().GetResult();
+                                Assert.False(overwritten.Success);
+                                Assert.Contains("destination", overwritten.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+                                Assert.Equal(new[] { sourceFile, targetFile }, service.SessionManager.GetOwnedFilePaths(sessionId));
+                            }
+                            foreach (var filePath in new[] { targetFile, targetAlias })
+                            {
+                                var duplicate = service.ProcessAsync(new ServiceRequest
+                                {
+                                    Command = "session.open",
+                                    Args = JsonSerializer.Serialize(new { filePath, readOnly = true })
+                                }).GetAwaiter().GetResult();
+                                Assert.False(duplicate.Success);
+                                Assert.Contains("already open", duplicate.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+                                Assert.Equal(targetBytes, ServiceWorkbookLifecycleTests.ReadSharedWorkbookBytes(filePath));
+                            }
+                            Assert.Equal(sessionId, Assert.Single(service.SessionManager.ActiveSessionIds));
+                            Assert.False(File.Exists(renamed));
+                            Assert.Equal(sourceBytes, ServiceWorkbookLifecycleTests.ReadSharedWorkbookBytes(sourceFile));
+                        }
                         var retried = service.ProcessAsync(new ServiceRequest
                         {
                             Command = retry,
                             SessionId = sessionId,
                             Args = retry == "session.close" ? """{"save":true}""" : "{}"
                         }).GetAwaiter().GetResult();
-                        Assert.False(retried.Success);
+                        Assert.Equal(confirmOnRetry, retried.Success);
                         Assert.Equal(2, eventCount);
-                        Assert.Contains(Path.GetFileName(targetFile), retried.ErrorMessage, StringComparison.Ordinal);
+                        string[] expected = cancelSource ? [targetFile, sourceFile, sourceFile]
+                            : confirmOnRetry && move ? [targetFile, targetFile, sourceFile] : [targetFile, targetFile];
+                        Assert.Equal(expected, attempts);
+                        Assert.NotNull(service.SessionManager.GetSession(sessionId));
+                        if (!confirmOnRetry)
+                            Assert.Contains(Path.GetFileName(cancelledPath), retried.ErrorMessage, StringComparison.Ordinal);
                     }
                 });
+            var sourceSaved = confirmOnRetry && move;
+            targetSaved |= confirmOnRetry;
             AssertWorkbookStates(
-                sourceFile, ["TransferSheet", "Sheet1"], "TransferSheet",
+                sourceFile, sourceSaved ? ["Sheet1"] : ["TransferSheet", "Sheet1"], sourceSaved ? null : "TransferSheet",
                 targetFile, targetSaved ? ["Sheet1", "TransferSheet"] : ["Sheet1"],
                 targetSaved ? "TransferSheet" : null);
-            Assert.Equal(sourceBytes, File.ReadAllBytes(sourceFile));
+            if (sourceSaved)
+                Assert.NotEqual(sourceBytes, File.ReadAllBytes(sourceFile));
+            else
+                Assert.Equal(sourceBytes, File.ReadAllBytes(sourceFile));
             if (targetSaved)
             {
                 Assert.NotEqual(targetBytes, File.ReadAllBytes(targetFile));
@@ -196,8 +267,8 @@ public sealed partial class PersistentServiceSheetTests
                         targetFile, ["Sheet1"], targetSaved: true,
                         sourceReadOnly: readOnlySource, targetReadOnly: !readOnlySource);
                 }, nameof(OperationFailureException), "Permissions");
-            AssertWorkbookState(sourceFile, ["TransferSheet", "Sheet1"], "TransferSheet");
-            AssertWorkbookState(targetFile, ["Sheet1"]);
+            AssertWorkbookStates(sourceFile, ["TransferSheet", "Sheet1"], "TransferSheet",
+                targetFile, ["Sheet1"]);
             Assert.Equal(sourceBytes, File.ReadAllBytes(sourceFile));
             Assert.Equal(targetBytes, File.ReadAllBytes(targetFile));
         }
@@ -259,7 +330,10 @@ public sealed partial class PersistentServiceSheetTests
         var (sourceFile, targetFile) = CreateMarkedWorkbookPair(
             nameof(CopyToFile_WithTargetName_CopiesAndRenames), "SourceSheet");
 
-        RequireSuccess(_sheetCommands.CopyToFile(sourceFile, "SourceSheet", targetFile, "CopiedSheet"));
+        var result = RequireSuccess(_sheetCommands.CopyToFile(sourceFile, "SourceSheet", targetFile, "CopiedSheet"));
+        Assert.Equal(sourceFile, result.FilePath);
+        Assert.Equal(targetFile, result.TargetFile);
+        Assert.Equal("CopiedSheet", result.TargetSheetName);
 
         AssertWorkbookStates(
             sourceFile, ["SourceSheet", "Sheet1"], "SourceSheet",
@@ -272,11 +346,66 @@ public sealed partial class PersistentServiceSheetTests
         var (sourceFile, targetFile) = CreateMarkedWorkbookPair(
             nameof(CopyToFile_NoTargetName_CopiesWithOriginalName), "SourceSheet");
 
-        RequireSuccess(_sheetCommands.CopyToFile(sourceFile, "SourceSheet", targetFile));
+        var result = RequireSuccess(_sheetCommands.CopyToFile(sourceFile, "SourceSheet", targetFile));
+        Assert.Equal(sourceFile, result.FilePath);
+        Assert.Equal(targetFile, result.TargetFile);
+        Assert.Equal("SourceSheet", result.TargetSheetName);
 
         AssertWorkbookStates(
             sourceFile, ["SourceSheet", "Sheet1"], "SourceSheet",
             targetFile, ["Sheet1", "SourceSheet"], "SourceSheet");
+    }
+
+    [Fact]
+    public void CopyToFile_NameCollisionReportsTheSavedCopyWithoutRenamingTheOriginal()
+    {
+        const string sourceSheet = "TransferSheet";
+        var (sourceFile, targetFile) = CreateMarkedWorkbookPair(
+            nameof(CopyToFile_NameCollisionReportsTheSavedCopyWithoutRenamingTheOriginal),
+            sourceSheet, sourceSheet, targetDuplicateGuard: true);
+        var sourceBytes = File.ReadAllBytes(sourceFile);
+        JsonElement receipt;
+        using (var service = new ExcelMcpService())
+        {
+            using var response = ReadCrossFileServiceResult(service, "sheet.copy-to-file", null,
+                new { sourceFile, sourceSheet, targetFile });
+            receipt = response.RootElement.Clone();
+            Assert.Equal(0, service.SessionCount);
+        }
+
+        Assert.Equal(sourceBytes, File.ReadAllBytes(sourceFile));
+        using var reopened = ExcelSession.BeginBatch(sourceFile, targetFile);
+        var savedName = reopened.Execute((_, _) =>
+        {
+            AssertWorkbookState(reopened.GetWorkbook(sourceFile), [sourceSheet, "Sheet1"], sourceSheet);
+            var target = reopened.GetWorkbook(targetFile);
+            Excel.Sheets? worksheets = null;
+            Excel.Worksheet? copied = null;
+            try
+            {
+                worksheets = target.Worksheets;
+                Assert.Equal(3, worksheets.Count);
+                // Observe Excel's choice after reopening instead of assuming a suffix.
+                copied = (Excel.Worksheet)worksheets[3];
+                string name = copied.Name;
+                Assert.NotEqual(sourceSheet, name);
+                AssertWorkbookState(target, [sourceSheet, "Sheet1", name], name);
+                AssertSheetCells(worksheets, sourceSheet, "duplicate guard", 12, 15, "=B1+3");
+                return name;
+            }
+            finally
+            {
+                ComUtilities.Release(ref copied);
+                ComUtilities.Release(ref worksheets);
+            }
+        });
+
+        Assert.True(receipt.GetProperty("success").GetBoolean());
+        Assert.Equal(sourceFile, receipt.GetProperty("filePath").GetString());
+        Assert.True(receipt.TryGetProperty("targetSheetName", out var reportedName),
+            $"Excel saved the copied worksheet as '{savedName}', but the result omitted its name.");
+        Assert.Equal(savedName, reportedName.GetString());
+        Assert.Equal(targetFile, receipt.GetProperty("targetFile").GetString());
     }
 
     [Fact]

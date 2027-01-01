@@ -1,4 +1,6 @@
 using System.Text.Json;
+using Sbroenne.ExcelMcp.Core.Models;
+using Sbroenne.ExcelMcp.Service;
 using Xunit;
 
 namespace Sbroenne.ExcelMcp.McpServer.Tests.Integration.Tools;
@@ -54,6 +56,13 @@ public sealed class WorksheetCopyToFileProtocolTests(
     [Fact]
     public async Task WorksheetCopyToFile_WithoutSessionId_DispatchesWithoutSession()
     {
+        var receipt = new SheetCopyToFileResult
+        {
+            Success = true,
+            FilePath = @"C:\work\source.xlsx",
+            TargetFile = @"C:\work\target.xlsx",
+            TargetSheetName = "CopiedSheet"
+        };
         var call = await fixture.CallToolAsync(
             "worksheet",
             new Dictionary<string, object?>
@@ -64,11 +73,17 @@ public sealed class WorksheetCopyToFileProtocolTests(
                 ["target_file"] = "target.xlsx",
                 ["target_sheet_name"] = "CopiedSheet"
             },
-            RecordingToolTest.Success("""{"success":true}"""),
+            RecordingToolTest.Success(ServiceProtocol.Serialize(receipt)),
             "sheet.copy-to-file",
             string.Empty,
             """{"sourceFile":"source.xlsx","sourceSheet":"Sheet1","targetFile":"target.xlsx","targetSheetName":"CopiedSheet"}""");
 
         Assert.False(call.Result.IsError);
+        using var text = JsonDocument.Parse(call.JsonResult);
+        var result = text.RootElement;
+        Assert.True(JsonElement.DeepEquals(result, call.Result.StructuredContent!.Value));
+        Assert.Equal(receipt.TargetFile, result.GetProperty("targetFile").GetString());
+        Assert.Equal(receipt.TargetSheetName, result.GetProperty("targetSheetName").GetString());
+        Assert.False(result.TryGetProperty("filePath", out _));
     }
 }

@@ -169,6 +169,9 @@ internal interface IExcelBatchTeardownState
 internal interface IExcelBatchProcessObservation
 {
     ExcelNativeProcessObservation? ProcessObservation { get; }
+
+    // Only the ownership guard confirms exit. A missing observation can also mean handover.
+    bool OwnedProcessExitConfirmed => false;
 }
 
 internal interface IExcelBatchCloseState

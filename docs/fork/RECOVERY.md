@@ -113,7 +113,11 @@ reports `controllerBuild.host`, `version` and `sourceCommit` (null when unavaila
 A claim about the active connection needs that controller's own reply. The binary
 on disk, projected client help and another chat can differ. The same build can
 serve multiple controllers. Compare `controllerId` across calls. A stopped daemon
-has no running build, and a closed channel has no list result.
+has no running build, and a closed channel has no list result. When a CLI probe
+connects but the response times out, the request outcome is unknown even if the
+controller has since stopped. Check the original controller before taking further
+action. A malformed inventory or a count that disagrees with the sessions is
+reported as `InvalidResponse`.
 
 ### Optional operation history
 
@@ -259,6 +263,17 @@ keeps up to 16 session/process pairs in the current controller.
 When you request `close(save=true)`, the CLI and MCP require an explicit
 `saved: true` in a successful response. If confirmation is missing, check
 the session list, close history and saved file before retrying.
+
+`session.test` (MCP `file_read` action `test`) separates `canOpen` from
+`excelProcessExited`. If Excel kept another workbook open, `excelProcessExited`
+is false. For a confirmed exit, `nativeExit` includes the observed process
+identity and exit details when available.
+
+When Excel exits during validation, a confirmed close or a cross-file sheet transfer, a
+nonzero exit code produces `ExcelExitAbnormal` in `warnings`. A confirmed exit
+with no readable code produces `ExcelExitUnverified`. Check the warning's
+`nativeProcess` when present. For writes, also check the saved file.
+Do not repeat a save or transfer just because Excel exited abnormally.
 
 - `closeConfirmed` records a successful close response from the session's worker.
 - `sessionReleased` records that the controller removed the session and its path claims.

@@ -9,6 +9,49 @@ namespace Sbroenne.ExcelMcp.Service.Tests;
 public sealed partial class ServiceWorkbookLifecycleTests
 {
     [Fact]
+    public async Task NativeObservation_FileTestSeparatesOpenResultFromObservedExit()
+    {
+        await RunWithCleanupAsync(async (service, directory, _) =>
+        {
+            var path = Path.Join(directory, "validation.xlsx");
+            File.Copy(Path.Join(AppContext.BaseDirectory, "TestFiles", "batch-test-static.xlsx"), path);
+            var baseline = await HashPhysicalWorkbookAsync(path);
+            var observed = new ConcurrentQueue<ExcelNativeProcessObservation>();
+            ServiceResponse response;
+            SessionManager.ExcelProcessObservationRecorded += observed.Enqueue;
+            try
+            {
+                response = await service.ProcessAsync(new ServiceRequest
+                {
+                    Command = "session.test",
+                    Args = JsonSerializer.Serialize(new { filePath = path })
+                });
+            }
+            finally
+            {
+                SessionManager.ExcelProcessObservationRecorded -= observed.Enqueue;
+            }
+
+            RequireSuccess(response);
+            Assert.Empty(service.SessionManager.ActiveSessionIds);
+            Assert.Equal(baseline, await HashPhysicalWorkbookAsync(path));
+            using var result = JsonDocument.Parse(response.Result!);
+            var data = result.RootElement;
+            Assert.True(data.GetProperty("canOpen").GetBoolean());
+            Assert.True(data.GetProperty("excelProcessExited").GetBoolean());
+            var exit = Assert.Single(observed);
+            Assert.Equal(ExcelNativeProcessState.Exited, exit.State);
+            var report = data.GetProperty("nativeExit");
+            Assert.Equal(exit.Identity.ProcessId, report.GetProperty("processId").GetInt32());
+            Assert.Equal(exit.Identity.StartedAtUtcFileTime.ToString(CultureInfo.InvariantCulture),
+                report.GetProperty("startedAtUtcFileTime").GetString());
+            Assert.Equal("Exited", report.GetProperty("state").GetString());
+            Assert.Equal(exit.ExitCode, report.GetProperty("exitCode").GetUInt32());
+            Assert.Equal(0u, exit.ExitCode);
+        });
+    }
+
+    [Fact]
     public async Task NativeObservation_AlreadyExitedNormalWorkbookDoesNotReportSuccessfulSave()
     {
         await RunWithCleanupAsync(async (service, directory, sessions) =>

@@ -121,6 +121,7 @@ public partial class SheetCommands
             Excel.Worksheet? sourceSheet = null;
             Excel.Sheets? sheets = null;
             Excel.Worksheet? lastSheet = null;
+            Excel.Worksheet? copied = null;
             try
             {
                 sourceSheet = ComUtilities.FindSheet(ctx.Book, sourceName);
@@ -132,11 +133,12 @@ public partial class SheetCommands
                 EnsureSheetNameAvailable(ctx.Book, targetName, ct);
                 sheets = ctx.Book.Worksheets;
                 lastSheet = (Excel.Worksheet)sheets.Item[sheets.Count];
-                CopyWorksheet(sourceSheet, ctx.Book, lastSheet, before: false, targetName, ct);
+                copied = CopyWorksheet(sourceSheet, ctx.Book, lastSheet, before: false, targetName, ct);
                 return new OperationResult { Success = true, FilePath = batch.WorkbookPath };
             }
             finally
             {
+                ComUtilities.Release(ref copied);
                 ComUtilities.Release(ref lastSheet);
                 ComUtilities.Release(ref sheets);
                 ComUtilities.Release(ref sourceSheet);
@@ -144,7 +146,8 @@ public partial class SheetCommands
         });
     }
 
-    private static void CopyWorksheet(
+    // The caller owns the returned worksheet and must release it on this STA.
+    private static Excel.Worksheet CopyWorksheet(
         Excel.Worksheet source, Excel.Workbook destination, object anchor,
         bool before, string? targetName, CancellationToken cancellationToken)
     {
@@ -155,23 +158,20 @@ public partial class SheetCommands
         {
             worksheets = destination.Worksheets;
             int count = worksheets.Count;
-            if (targetName is not null)
+            // Excel can insert after the last visible tab when the requested anchor is hidden.
+            // Keep the original worksheet identities alive even if Excel chooses the copy's name.
+            for (int index = 1; index <= count; index++)
             {
-                // Excel can insert after the last visible tab when the requested anchor is hidden.
-                // Keep the original worksheet identities alive across the native copy.
-                for (int index = 1; index <= count; index++)
+                cancellationToken.ThrowIfCancellationRequested();
+                Excel.Worksheet? worksheet = null;
+                try
                 {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    Excel.Worksheet? worksheet = null;
-                    try
-                    {
-                        worksheet = (Excel.Worksheet)worksheets[index];
-                        if (!existing.Add(worksheet))
-                            throw new InvalidOperationException("Excel returned a worksheet twice while preparing the copy.");
-                        worksheet = null;
-                    }
-                    finally { ComUtilities.Release(ref worksheet); }
+                    worksheet = (Excel.Worksheet)worksheets[index];
+                    if (!existing.Add(worksheet))
+                        throw new InvalidOperationException("Excel returned a worksheet twice while preparing the copy.");
+                    worksheet = null;
                 }
+                finally { ComUtilities.Release(ref worksheet); }
             }
 
             cancellationToken.ThrowIfCancellationRequested();
@@ -180,25 +180,23 @@ public partial class SheetCommands
             else
                 source.Copy(After: anchor);
 
-            if (targetName is null)
+            string copiedName;
+            try
             {
-                VerifyWorksheetCount(worksheets, count + 1, "destination");
+                copied = FindCopiedWorksheet(worksheets, existing);
+                copiedName = copied.Name;
             }
-            else
+            catch (Exception ex)
             {
-                string copiedName;
-                try
-                {
-                    copied = FindCopiedWorksheet(worksheets, existing);
-                    copiedName = copied.Name;
-                }
-                catch (Exception ex)
-                {
-                    throw new OperationCompletionUnconfirmedException(
-                        "Could not identify the copied worksheet. Inspect the destination workbook before retrying.", ex);
-                }
+                throw new OperationCompletionUnconfirmedException(
+                    "Could not identify the copied worksheet. Inspect the destination workbook before retrying.", ex);
+            }
+            if (targetName is not null)
                 SetSheetNameWithContext(copied, targetName, copiedName, isNewSheet: true);
-            }
+
+            var result = copied;
+            copied = null;
+            return result;
         }
         finally
         {
@@ -532,7 +530,7 @@ public partial class SheetCommands
     }
 
     /// <inheritdoc />
-    public OperationResult CopyToFile(string sourceFile, string sourceSheet, string targetFile, string? targetSheetName = null, string? beforeSheet = null, string? afterSheet = null)
+    public SheetCopyToFileResult CopyToFile(string sourceFile, string sourceSheet, string targetFile, string? targetSheetName = null, string? beforeSheet = null, string? afterSheet = null)
     {
         if (targetSheetName is not null)
         {
@@ -552,7 +550,7 @@ public partial class SheetCommands
         }
 
         // Create a batch with both files open in the same Excel instance
-        using var batch = ExcelSession.BeginBatch(normalizedSource, normalizedTarget);
+        using var batch = ExcelSession.BeginWorksheetTransfer(normalizedSource, normalizedTarget);
         WorkbookAccessGuard.EnsureWritable(batch, normalizedTarget);
 
         return batch.Execute((ctx, ct) =>
@@ -562,6 +560,7 @@ public partial class SheetCommands
             Excel.Worksheet? sourceSheetObj = null;
             Excel.Sheets? targetSheets = null;
             object? targetPositionSheet = null;
+            Excel.Worksheet? copied = null;
 
             try
             {
@@ -601,13 +600,13 @@ public partial class SheetCommands
                     targetPositionSheet = targetSheets[targetSheets.Count];
                 }
 
-                CopyWorksheet(sourceSheetObj, targetWb, targetPositionSheet, before, targetSheetName, ct);
+                var originalTarget = WorkbookLocation.Normalize(targetWb.FullName);
+                copied = CopyWorksheet(sourceSheetObj, targetWb, targetPositionSheet, before, targetSheetName, ct);
 
                 // Save the target workbook (source unchanged, only target modified)
                 try
                 {
-                    ExcelShutdownService.SaveWorkbookWithTimeout(
-                        targetWb, Path.GetFileName(targetFile), batch.Logger, ct);
+                    batch.SaveTrackedWorkbook(targetWb, targetFile, ct);
                 }
                 catch (InvalidOperationException ex)
                 {
@@ -617,10 +616,40 @@ public partial class SheetCommands
                         ex.Message, ex);
                 }
 
-                return new OperationResult { Success = true, FilePath = batch.WorkbookPath };
+                try
+                {
+                    var savedTarget = WorkbookLocation.Normalize(targetWb.FullName);
+                    // For a synced local workbook Excel may consistently report a cloud URL.
+                    bool remote = WorkbookLocation.IsRemote(savedTarget);
+                    bool sameTarget = string.Equals(
+                        remote ? originalTarget : normalizedTarget, savedTarget, StringComparison.OrdinalIgnoreCase)
+                        || !remote && WorkbookLocation.MatchesReportedLocation(normalizedTarget, savedTarget);
+                    if (!sameTarget || !ContainsWorksheet(targetWb, copied))
+                        throw new InvalidOperationException("The destination workbook or copied worksheet changed.");
+
+                    string savedName = copied.Name;
+                    if (string.IsNullOrWhiteSpace(savedName) ||
+                        targetSheetName is not null && !string.Equals(savedName, targetSheetName, StringComparison.Ordinal))
+                        throw new InvalidOperationException("Excel did not confirm the copied worksheet name.");
+
+                    return new SheetCopyToFileResult
+                    {
+                        Success = true,
+                        FilePath = batch.WorkbookPath,
+                        TargetFile = remote ? normalizedTarget : savedTarget,
+                        TargetSheetName = savedName
+                    };
+                }
+                catch (Exception ex)
+                {
+                    throw new OperationCompletionUnconfirmedException(
+                        "Excel reported a successful save, but the copied worksheet or destination could not be confirmed. " +
+                        "Inspect the destination workbook before retrying.", ex);
+                }
             }
             finally
             {
+                ComUtilities.Release(ref copied);
                 ComUtilities.Release(ref targetPositionSheet);
                 ComUtilities.Release(ref targetSheets);
                 ComUtilities.Release(ref sourceSheetObj);
@@ -644,7 +673,7 @@ public partial class SheetCommands
         }
 
         // Create a batch with both files open in the same Excel instance
-        using var batch = ExcelSession.BeginBatch(normalizedSource, normalizedTarget);
+        using var batch = ExcelSession.BeginWorksheetTransfer(normalizedSource, normalizedTarget);
         WorkbookAccessGuard.EnsureWritable(batch, normalizedSource);
         WorkbookAccessGuard.EnsureWritable(batch, normalizedTarget);
 
@@ -722,11 +751,9 @@ public partial class SheetCommands
                 var targetSaveCompleted = false;
                 try
                 {
-                    ExcelShutdownService.SaveWorkbookWithTimeout(
-                        targetWb, Path.GetFileName(targetFile), batch.Logger, ct);
+                    batch.SaveTrackedWorkbook(targetWb, targetFile, ct);
                     targetSaveCompleted = true;
-                    ExcelShutdownService.SaveWorkbookWithTimeout(
-                        sourceWb, Path.GetFileName(sourceFile), batch.Logger, ct);
+                    batch.SaveTrackedWorkbook(sourceWb, sourceFile, ct);
                 }
                 catch (InvalidOperationException ex)
                 {

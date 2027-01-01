@@ -92,6 +92,9 @@ public static class ExcelSession
         params string[] filePaths)
         => CreateBatch(show, operationTimeout, startupTimeout, false, filePaths);
 
+    internal static ExcelBatch BeginWorksheetTransfer(string source, string destination) =>
+        CreateBatch(false, null, null, false, source, destination);
+
     internal static ExcelBatch BeginOwnedBatch(
         bool show, TimeSpan? operationTimeout, TimeSpan? startupTimeout, string filePath)
         => CreateBatch(show, operationTimeout, startupTimeout, true, filePath);

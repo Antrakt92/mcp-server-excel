@@ -533,7 +533,7 @@ public sealed partial class ServiceWorkbookLifecycleTests
         }
     }
 
-    private static byte[] ReadSharedWorkbookBytes(string path)
+    internal static byte[] ReadSharedWorkbookBytes(string path)
     {
         using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
         var bytes = new byte[stream.Length];

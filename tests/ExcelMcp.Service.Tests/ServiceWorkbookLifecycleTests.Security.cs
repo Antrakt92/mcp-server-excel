@@ -6,7 +6,6 @@ using Sbroenne.ExcelMcp.Tests.Infrastructure;
 using Xunit;
 using Office = Microsoft.Office.Core;
 using Excel = Microsoft.Office.Interop.Excel;
-using Vbe = Microsoft.Vbe.Interop;
 
 namespace Sbroenne.ExcelMcp.Service.Tests;
 
@@ -138,6 +137,18 @@ public sealed partial class ServiceWorkbookLifecycleTests
             var refused = await SendSecurityAsync(service, id, "enable-macros", new { approved = true, allowReopen = true });
             Assert.False(refused.Success);
             Assert.Contains("unsaved", refused.ErrorMessage!, StringComparison.Ordinal);
+            Assert.Equal("unsaved", await ReadMarkerAsync(service, id));
+
+            // A save handler can hide pending edits from the native Saved flag.
+            var vetoes = 0;
+            before.Execute((context, _) => CancelSaveAndMarkCleanOnce(context.App, path, () => vetoes++));
+            var cancelled = await service.ProcessAsync(new ServiceRequest { Command = "session.save", SessionId = id });
+            Assert.Equal(1, vetoes);
+            Assert.False(cancelled.Success);
+            Assert.True(before.Execute((context, _) => context.Book.Saved));
+            var refusedAfterVeto = await SendSecurityAsync(service, id, "enable-macros", new { approved = true, allowReopen = true });
+            Assert.False(refusedAfterVeto.Success);
+            Assert.Contains("unsaved", refusedAfterVeto.ErrorMessage!, StringComparison.Ordinal);
             Assert.Equal("unsaved", await ReadMarkerAsync(service, id));
             RequireSuccess(await service.ProcessAsync(new ServiceRequest { Command = "session.save", SessionId = id }));
 
@@ -733,34 +744,11 @@ public sealed partial class ServiceWorkbookLifecycleTests
                   $"ThisWorkbook.SaveAs Filename:=\"{retargetOnOpen.Replace("\"", "\"\"", StringComparison.Ordinal)}\", FileFormat:=52\r\n" +
                   "ThisWorkbook.Worksheets(1).Range(\"A1\").Value = \"opening-unsaved\"\r\n"
                 : "ThisWorkbook.Worksheets(1).Range(\"A1\").Value = \"opening-ran\"\r\n";
-        AddWorkbookEventCode(ctx,
+        PersistentServiceVbaFixture.AddEventCode(ctx.Book,
             "Private Sub Workbook_Open()\r\n" +
             openingCode +
             "End Sub\r\n" +
             "Public Sub SecurityMarker()\r\n" +
             "ThisWorkbook.Worksheets(1).Range(\"A1\").Value = \"explicit-ran-\" & CStr(Application.AutomationSecurity)\r\nEnd Sub");
-    }
-
-    private static void AddWorkbookEventCode(ExcelContext ctx, string source)
-    {
-        Vbe.VBProject? project = null;
-        Vbe.VBComponents? components = null;
-        Vbe.VBComponent? component = null;
-        Vbe.CodeModule? code = null;
-        try
-        {
-            project = ctx.Book.VBProject;
-            components = project.VBComponents;
-            component = components.Item(ctx.Book.CodeName);
-            code = component.CodeModule;
-            code.AddFromString(source.ReplaceLineEndings("\r\n"));
-        }
-        finally
-        {
-            ComUtilities.Release(ref code);
-            ComUtilities.Release(ref component);
-            ComUtilities.Release(ref components);
-            ComUtilities.Release(ref project);
-        }
     }
 }
