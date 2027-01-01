@@ -248,6 +248,7 @@ public partial class NamedRangeCommands
                     out var preview))
             {
                 info.Value = preview.Value;
+                info.CellErrors = preview.Errors;
                 info.ValueType = preview.Type;
                 info.ValueOmittedReason = null;
             }
@@ -259,21 +260,28 @@ public partial class NamedRangeCommands
         }
     }
 
-    private static (object? Value, string Type) ReadPreview(ExcelContext context, Excel.Range range, long? cellCount,
-        RangeReadBudget budget, CancellationToken cancellationToken)
+    private static (object? Value, string Type, List<TableDataCellError>? Errors) ReadPreview(
+        ExcelContext context, Excel.Range range, long? cellCount, RangeReadBudget budget, CancellationToken cancellationToken)
     {
         if (cellCount != 1)
-        {
-            var size = RangeHelpers.GetDimensions(range);
-            var rows = BoundedRangeValueReader.Read(context, range, size, budget, cancellationToken,
-                convertValue: ConvertValueForJson);
-            return (rows, "Array");
-        }
+            return ReadArrayValue(context, range, RangeHelpers.GetDimensions(range), budget, cancellationToken);
 
         var (value, type) = ReadScalarValue(context, range);
         budget.AddScalar(value);
         budget.AddScalar(type);
-        return (value, type);
+        return (value, type, null);
+    }
+
+    private static (object Value, string Type, List<TableDataCellError>? Errors) ReadArrayValue(
+        ExcelContext context, Excel.Range range, (int Rows, int Columns) size, RangeReadBudget budget, CancellationToken token)
+    {
+        // Keep the sidecar local until the whole preview fits in the response budget.
+        List<TableDataCellError> errors = [];
+        var rows = BoundedRangeValueReader.Read(context, range, size, budget, token,
+            convertValue: ConvertValueForJson, errors: errors);
+        if (errors.Count != 0)
+            budget.ReserveRecord(1);
+        return (rows, "Array", errors.Count == 0 ? null : errors);
     }
 
     private static (object? Value, string Type) ReadScalarValue(ExcelContext context, Excel.Range? range)
@@ -402,13 +410,14 @@ public partial class NamedRangeCommands
                     var size = RangeHelpers.GetDimensions(refersToRange);
                     if (size != (1, 1))
                     {
+                        var grid = ReadArrayValue(ctx, refersToRange, size, budget, ct);
                         return new NamedRangeValue
                         {
                             Name = name,
                             RefersTo = refersTo,
-                            Value = BoundedRangeValueReader.Read(ctx, refersToRange, size, budget, ct,
-                                convertValue: ConvertValueForJson),
-                            ValueType = "Array"
+                            Value = grid.Value,
+                            ValueType = grid.Type,
+                            CellErrors = grid.Errors
                         };
                     }
                 }

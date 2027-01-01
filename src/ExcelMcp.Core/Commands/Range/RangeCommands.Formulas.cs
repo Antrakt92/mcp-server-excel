@@ -100,7 +100,7 @@ public partial class RangeCommands
     {
         cellErrors.Add(new RangeCellError
         {
-            CellAddress = $"{GetColumnLetter(column)}{row}",
+            CellAddress = $"{RangeHelpers.ColumnLetters(column)}{row}",
             ErrorName = error.Name,
             Formula = string.IsNullOrEmpty(formula) ? null : formula,
             Row = row,
@@ -112,21 +112,6 @@ public partial class RangeCommands
         });
 
         return error.Name;
-    }
-
-    /// <summary>
-    /// Converts 1-based column index to Excel column letter (1=A, 26=Z, 27=AA)
-    /// </summary>
-    private static string GetColumnLetter(int columnIndex)
-    {
-        string columnName = string.Empty;
-        while (columnIndex > 0)
-        {
-            columnIndex--;
-            columnName = Convert.ToChar('A' + (columnIndex % 26)) + columnName;
-            columnIndex /= 26;
-        }
-        return columnName;
     }
 
     /// <inheritdoc />

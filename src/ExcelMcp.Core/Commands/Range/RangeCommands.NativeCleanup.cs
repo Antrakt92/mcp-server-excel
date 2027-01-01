@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Runtime.ExceptionServices;
+using System.Runtime.InteropServices;
 using Sbroenne.ExcelMcp.ComInterop;
 using Sbroenne.ExcelMcp.ComInterop.Session;
 using Excel = Microsoft.Office.Interop.Excel;
@@ -34,7 +35,7 @@ public partial class RangeCommands
                     throw new ArgumentException("The selection must contain at least one data row.", nameof(rangeAddress));
 
                 int retainedRows = WithNativeCleanupWorksheet(ctx, ct, (scratch, token) =>
-                    CountNativeUniqueRows(source, scratch, size.Rows, keyColumns, hasHeaders, token));
+                    CountNativeUniqueRows(ctx, source, scratch, size.Rows, keyColumns, hasHeaders, token));
                 ct.ThrowIfCancellationRequested();
                 source.RemoveDuplicates(keyColumns.Select(column => (object)column).ToArray(),
                     hasHeaders ? Excel.XlYesNoGuess.xlYes : Excel.XlYesNoGuess.xlNo);
@@ -91,7 +92,7 @@ public partial class RangeCommands
                 if (decimalSeparator == thousandsSeparator)
                     throw new ArgumentException("Decimal and thousands separators must differ.");
                 int width = WithNativeCleanupWorksheet(ctx, ct, (scratch, token) =>
-                    MeasureNativeTextWidth(scratch, sourceValues, size.Rows, options,
+                    MeasureNativeTextWidth(scratch, PrepareScratchValues(ctx, source, sourceValues, size.Rows, token), options,
                         decimalSeparator, thousandsSeparator, token));
                 if ((long)anchor.Row + size.Rows - 1 > 1_048_576 || (long)anchor.Column + width - 1 > 16_384)
                     throw new ArgumentException("The complete parsed output exceeds worksheet boundaries.");
@@ -196,7 +197,7 @@ public partial class RangeCommands
             ? new InvalidOperationException("Native cleanup preflight could not restore its temporary workbook/window state.", cleanup)
             : new AggregateException("Native cleanup preflight and its cleanup both failed.", primary, cleanup);
 
-    private static int CountNativeUniqueRows(Excel.Range source, Excel.Worksheet scratch, int rows,
+    private static int CountNativeUniqueRows(ExcelContext context, Excel.Range source, Excel.Worksheet scratch, int rows,
         List<int> keys, bool hasHeaders, CancellationToken token)
     {
         Excel.Range? sourceColumns = null;
@@ -213,8 +214,9 @@ public partial class RangeCommands
                 try
                 {
                     sourceColumn = sourceColumns[keys[key]];
-                    target = scratch.Range[$"{GetColumnLetter(key + 1)}1:{GetColumnLetter(key + 1)}{rows}"];
-                    CopyNativeCleanupValuesAndFormats(sourceColumn, target, rows, token);
+                    string column = RangeHelpers.ColumnLetters(key + 1);
+                    target = scratch.Range[$"{column}1:{column}{rows}"];
+                    CopyNativeCleanupValuesAndFormats(context, sourceColumn, target, rows, token);
                 }
                 finally
                 {
@@ -222,7 +224,8 @@ public partial class RangeCommands
                     ComUtilities.Release(ref sourceColumn);
                 }
             }
-            identity = scratch.Range[$"{GetColumnLetter(keys.Count + 1)}1:{GetColumnLetter(keys.Count + 1)}{rows}"];
+            string identityColumn = RangeHelpers.ColumnLetters(keys.Count + 1);
+            identity = scratch.Range[$"{identityColumn}1:{identityColumn}{rows}"];
             var ids = new object[rows, 1];
             for (int row = 0; row < rows; row++)
             {
@@ -230,7 +233,7 @@ public partial class RangeCommands
                 ids[row, 0] = row + 1;
             }
             identity.Value2 = ids;
-            records = scratch.Range[$"A1:{GetColumnLetter(keys.Count + 1)}{rows}"];
+            records = scratch.Range[$"A1:{identityColumn}{rows}"];
             records.RemoveDuplicates(Enumerable.Range(1, keys.Count).Select(column => (object)column).ToArray(),
                 hasHeaders ? Excel.XlYesNoGuess.xlYes : Excel.XlYesNoGuess.xlNo);
             object? retained = identity.Value2;
@@ -251,11 +254,11 @@ public partial class RangeCommands
         }
     }
 
-    private static void CopyNativeCleanupValuesAndFormats(Excel.Range source, Excel.Range target,
+    private static void CopyNativeCleanupValuesAndFormats(ExcelContext context, Excel.Range source, Excel.Range target,
         int rows, CancellationToken token)
     {
         target.NumberFormat = "@";
-        target.Value2 = PreserveNativeTextValues((object)source.Value2, rows, token);
+        target.Value2 = PrepareScratchValues(context, source, (object?)source.Value2, rows, token);
         object? numberFormat = source.NumberFormat;
         if (numberFormat is string uniform)
         {
@@ -293,20 +296,37 @@ public partial class RangeCommands
         }
     }
 
-    private static object?[,] PreserveNativeTextValues(object? values, int rows, CancellationToken token)
+    private static object?[,] PrepareScratchValues(ExcelContext context, Excel.Range source,
+        object? values, int rows, CancellationToken token)
     {
         var preserved = new object?[rows, 1];
-        for (int row = 0; row < rows; row++)
+        Excel.Range? cells = null;
+        Excel.WorksheetFunction? functions = null;
+        try
         {
-            token.ThrowIfCancellationRequested();
-            object? value = GetInspectionCell(values, rows, 1, row, 0);
-            // A native entry prefix prevents Excel from consuming a leading quote or evaluating text as a formula.
-            preserved[row, 0] = value is string text ? "'" + text : value;
+            for (int row = 0; row < rows; row++)
+            {
+                token.ThrowIfCancellationRequested();
+                object? value = GetInspectionCell(values, rows, 1, row, 0);
+                // Preserve both literal text and native VT_ERROR. Writing the raw HRESULT as
+                // a number would collapse two distinct duplicate keys in the scratch sheet.
+                if (value is string text)
+                    preserved[row, 0] = "'" + text;
+                else if (ReadNativeError(context, source, row + 1, 1, value, ref cells, ref functions) is not null)
+                    preserved[row, 0] = new ErrorWrapper(Convert.ToInt32(value, CultureInfo.InvariantCulture));
+                else
+                    preserved[row, 0] = value;
+            }
+            return preserved;
         }
-        return preserved;
+        finally
+        {
+            ComUtilities.Release(ref functions);
+            ComUtilities.Release(ref cells);
+        }
     }
 
-    private static int MeasureNativeTextWidth(Excel.Worksheet scratch, object? values, int rows,
+    private static int MeasureNativeTextWidth(Excel.Worksheet scratch, object?[,] values,
         TextToColumnsOptions options, string decimalSeparator, string thousandsSeparator, CancellationToken token)
     {
         Excel.Range? input = null;
@@ -314,9 +334,10 @@ public partial class RangeCommands
         Excel.Range? firstRow = null;
         try
         {
+            int rows = values.GetLength(0);
             input = scratch.Range[$"A1:A{rows}"];
             input.NumberFormat = "@";
-            input.Value2 = PreserveNativeTextValues(values, rows, token);
+            input.Value2 = values;
             string marker;
             do
             {
@@ -324,8 +345,7 @@ public partial class RangeCommands
                 token.ThrowIfCancellationRequested();
             }
             while (Enumerable.Range(0, rows).Any(row =>
-                Convert.ToString(GetInspectionCell(values, rows, 1, row, 0), CultureInfo.InvariantCulture)?
-                    .Contains(marker, StringComparison.Ordinal) == true));
+                values[row, 0] is string text && text.Contains(marker, StringComparison.Ordinal)));
             markers = scratch.Range["B1:XFD1"];
             markers.Value2 = marker;
             ParseNativeText(input, input, options, decimalSeparator, thousandsSeparator);

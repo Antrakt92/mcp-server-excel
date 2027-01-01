@@ -120,7 +120,9 @@ public sealed partial class PersistentServiceNamedRangeTests
         string longValue = new('"', 12_000);
         var values = Enumerable.Range(0, 25)
             .Select(_ => new List<object?> { longValue }).ToList();
+        values[0][0] = null;
         RequireSuccess(_commands.SetValues(batch, sheetName, "A1:A25", values));
+        RequireSuccess(_commands.SetFormulas(batch, sheetName, "A1", [["=1/0"]]));
         RequireSuccess(_commands.SetValues(batch, sheetName, "B1", [["small preview"]]));
         _fixture.RegisterNamedRangeForCleanup(longName);
         _fixture.RegisterNamedRangeForCleanup(smallName);
@@ -132,6 +134,7 @@ public sealed partial class PersistentServiceNamedRangeTests
         Assert.True(listed.Success, listed.ErrorMessage);
         var large = Assert.Single(listed.NamedRanges, namedRange => namedRange.Name == longName);
         Assert.True(large.Value is null, "The oversized preview should be omitted.");
+        Assert.Null(large.CellErrors);
         Assert.Contains("byte budget", large.ValueOmittedReason, StringComparison.OrdinalIgnoreCase);
         Assert.Equal(25, large.CellCount);
         Assert.Equal($"={sheetName}!$A$1:$A$25", large.RefersTo);

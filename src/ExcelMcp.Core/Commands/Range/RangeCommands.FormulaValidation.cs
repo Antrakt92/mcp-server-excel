@@ -92,7 +92,7 @@ public partial class RangeCommands
                         continue;
                     }
 
-                    string cellAddress = $"{GetColumnLetter(currentCol)}{currentRow}";
+                    string cellAddress = $"{RangeHelpers.ColumnLetters(currentCol)}{currentRow}";
                     var validationErrors = ValidateSingleFormula(formula, cellAddress, currentRow, currentCol, sheetNames);
                     if (validationErrors.Count == 0)
                     {

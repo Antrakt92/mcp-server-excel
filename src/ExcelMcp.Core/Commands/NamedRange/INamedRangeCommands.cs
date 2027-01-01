@@ -20,6 +20,7 @@ public interface INamedRangeCommands
     /// <summary>
     /// Lists visible user-defined named ranges in the workbook. Hidden Excel internal names are omitted before value inspection.
     /// Large ranges and ranges in other workbooks return metadata without values.
+    /// For a single cell, valueType ExcelError distinguishes a native error from literal text. Array previews list native errors in cellErrors.
     /// </summary>
     /// <returns>Structured result containing the list of named range information</returns>
     /// <exception cref="InvalidOperationException">If workbook access fails</exception>
@@ -41,6 +42,7 @@ public interface INamedRangeCommands
 
     /// <summary>
     /// Reads one named range by exact name. Value reads require one rectangular range in the selected workbook and are bounded. Metadata reads include hidden names, the original formula and whether Excel resolved it to a range.
+    /// A single-cell error has valueType ExcelError. For arrays, cellErrors identifies native errors by cell address and code.
     /// </summary>
     /// <param name="batch">Excel batch session</param>
     /// <param name="name">Exact name, with a sheet qualifier for a sheet-scoped name</param>

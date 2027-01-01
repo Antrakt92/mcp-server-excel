@@ -176,7 +176,7 @@ public partial class RangeCommands
                                 ThrowOccupiedDestination(sheetName, conflicts, truncated: true);
                             }
 
-                            conflicts.Add($"${GetColumnLetter(firstColumn + column)}${firstRow + rowOffset + row}");
+                            conflicts.Add(RangeHelpers.AbsoluteAddress(firstColumn + column, firstRow + rowOffset + row));
                         }
                     }
                 }

@@ -134,6 +134,52 @@ public sealed class RangeFindProtocolTests(RecordingProgramTransportFixture fixt
     }
 
     [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task Sort_MisspelledDirectionCannotSilentlyChangeTheOrder(bool table, bool batch)
+    {
+        var columns = table
+            ? new[] { new { columnName = "Priority", ascendig = false } } as object
+            : new[] { new { columnIndex = 2, ascendig = false } };
+        var arguments = new Dictionary<string, object?>
+        {
+            ["workbook_session_id"] = "session-1"
+        };
+        if (batch)
+        {
+            arguments["action"] = "run";
+            arguments["commands"] = new[] { new
+            {
+                command = table ? "tablecolumn.sort-multi" : "rangeedit.sort",
+                args = table
+                    ? new { tableName = "Records", sortColumns = columns } as object
+                    : new { sheetName = "Sheet1", rangeAddress = "A1:B3", sortColumns = columns }
+            } };
+        }
+        else
+        {
+            arguments["action"] = table ? "sort-multi" : "sort";
+            arguments["sort_columns"] = columns;
+            if (table)
+                arguments["table_name"] = "Records";
+            else
+            {
+                arguments["sheet_name"] = "Sheet1";
+                arguments["range_address"] = "A1:B3";
+            }
+        }
+
+        var call = await fixture.CallSequenceAsync(batch ? "batch" : table ? "table_column" : "range_edit",
+            arguments, RecordingToolTest.Success("""{"success":true}"""));
+        Assert.Empty(call.Requests);
+        Assert.True(call.Result.IsError);
+        var text = Assert.IsType<ModelContextProtocol.Protocol.TextContentBlock>(Assert.Single(call.Result.Content)).Text;
+        Assert.Contains("ascendig", text, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Theory]
     [InlineData(false, "replaceAl", false)]
     [InlineData(false, "match_case", true)]
     [InlineData(false, "replace_all", false)]

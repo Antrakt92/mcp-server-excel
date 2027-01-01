@@ -257,20 +257,8 @@ public partial class TableCommands
                         includeRow = row => IsWorksheetRowVisible(rows, row + 1);
                     }
 
-                    (string SheetName, int Row, int Column)? origin = null;
                     result.Data = BoundedRangeValueReader.Read(ctx, body, size, budget, ct, includeRow,
-                        reportError: error =>
-                        {
-                            // Resolve the source once, only when a returned row has an actual error.
-                            var (sheetName, firstRow, firstColumn) = origin ??= GetDataOrigin(body);
-                            string address = GetAbsoluteAddress(firstColumn + error.ColumnOffset, firstRow + error.SourceRowOffset);
-                            budget.ReserveRecord(6);
-                            budget.AddScalar(sheetName);
-                            budget.AddScalar(address);
-                            budget.AddScalar(error.ErrorName);
-                            result.CellErrors.Add(new(error.OutputRowOffset + 1, error.ColumnOffset + 1,
-                                sheetName, address, error.ErrorCode, error.ErrorName));
-                        });
+                        errors: result.CellErrors);
                 }
 
                 for (int i = 1; i <= columnCount; i++)
@@ -305,20 +293,6 @@ public partial class TableCommands
                 ComUtilities.Release(ref table);
             }
         });
-    }
-
-    private static (string SheetName, int Row, int Column) GetDataOrigin(Excel.Range body)
-    {
-        Excel.Worksheet? sheet = null;
-        try
-        {
-            sheet = body.Worksheet;
-            return (sheet.Name, body.Row, body.Column);
-        }
-        finally
-        {
-            ComUtilities.Release(ref sheet);
-        }
     }
 
     private static bool IsWorksheetRowVisible(Excel.Range rows, int index)

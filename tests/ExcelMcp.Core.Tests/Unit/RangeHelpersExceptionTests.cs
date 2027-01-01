@@ -15,6 +15,24 @@ namespace Sbroenne.ExcelMcp.Core.Tests.Unit;
 public class RangeHelpersExceptionTests
 {
     [Fact]
+    public void AbsoluteAddress_RoundTripsEveryExcelColumn()
+    {
+        Assert.Equal("$A$1", RangeHelpers.AbsoluteAddress(1, 1));
+        Assert.Equal("$AA$42", RangeHelpers.AbsoluteAddress(27, 42));
+        Assert.Equal("$XFD$1048576", RangeHelpers.AbsoluteAddress(16_384, 1_048_576));
+        for (int column = 1; column <= 16_384; column++)
+        {
+            string address = RangeHelpers.AbsoluteAddress(column, 17);
+            Assert.True(RangeHelpers.TryParseCellReference(address, out var actual, out var row), address);
+            Assert.Equal(column, actual);
+            Assert.Equal(17, row);
+        }
+
+        Assert.Throws<ArgumentOutOfRangeException>(() => RangeHelpers.ColumnLetters(0));
+        Assert.Throws<ArgumentOutOfRangeException>(() => RangeHelpers.ColumnLetters(16_385));
+    }
+
+    [Fact]
     public void ResolveRange_WhenNamedRangeLookupThrowsUnexpectedError_PropagatesError()
     {
         var expected = new InvalidOperationException("Unexpected lookup failure.");

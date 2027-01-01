@@ -488,6 +488,96 @@ public sealed class PersistentServiceNativeCleanupTests(PersistentServiceWorkboo
         Assert.Equal([null, null, "protected"], Assert.Single(read.Values));
     }
 
+    [Fact]
+    public async Task TextToColumns_NativeErrorAndNumberBeforeWiderRowProtectLastColumn()
+    {
+        const int errorCode = -2146826281;
+        var sheet = _fixture.CreateTestSheet(_fixture.BatchToken);
+        RequireSuccess(_commands.SetValues(_fixture.BatchToken, sheet, "A2:A3", [[(double)errorCode], ["a,b,c"]]));
+        RequireSuccess(_commands.SetValues(_fixture.BatchToken, sheet, "F3", [["occupied"]]));
+        _fixture.ExecuteRawVerification((context, _) =>
+        {
+            Excel.Worksheet? worksheet = null;
+            Excel.Range? first = null;
+            try
+            {
+                worksheet = ComUtilities.FindSheet(context.Book, sheet);
+                Assert.NotNull(worksheet);
+                first = worksheet.Range["A1"];
+                first.Value2 = new System.Runtime.InteropServices.ErrorWrapper(errorCode);
+            }
+            finally
+            {
+                ComUtilities.Release(ref first);
+                ComUtilities.Release(ref worksheet);
+            }
+        });
+        var before = ReadCleanupRows(sheet, runNativeControl: false);
+        Assert.Equal(errorCode, Assert.IsType<int>(before.Values[1, 1]));
+        Assert.Equal((double)errorCode, Assert.IsType<double>(before.Values[2, 1]));
+
+        var response = await _fixture.SendForFailureAsync("rangeedit.text-to-columns", new
+        {
+            sheetName = sheet,
+            sourceRange = "A1:A3",
+            destinationCell = "D1",
+            options = new { comma = true }
+        });
+
+        Assert.Equal("Conflict", response.ErrorCategory);
+        Assert.Contains("$F$3", response.ErrorMessage);
+        var after = ReadCleanupRows(sheet, runNativeControl: false);
+        Assert.Equal(before.Values, after.Values);
+        Assert.Equal(before.Formulas, after.Formulas);
+        var target = _commands.GetValues(_fixture.BatchToken, sheet, "D1:F3");
+        RequireSuccess(target);
+        Assert.All(target.Values.Take(2), row => Assert.All(row, Assert.Null));
+        Assert.Equal([null, null, "occupied"], target.Values[2]);
+    }
+
+    [Fact]
+    public void RemoveDuplicates_ErrorAndNumericTwinMatchNativeSurvivorsAndCounts()
+    {
+        const int errorCode = -2146826281;
+        var sheet = _fixture.CreateTestSheet(_fixture.BatchToken);
+        var control = _fixture.CreateTestSheet(_fixture.BatchToken);
+        foreach (var target in new[] { sheet, control })
+        {
+            RequireSuccess(_commands.SetFormulas(_fixture.BatchToken, target, "A1:B3",
+                [["=1/0", "error"], [(double)errorCode, "number"], ["=1/0", "duplicate"]]));
+            var initial = ReadCleanupRows(target, runNativeControl: false);
+            Assert.Equal(errorCode, Assert.IsType<int>(initial.Values[1, 1]));
+            Assert.Equal((double)errorCode, Assert.IsType<double>(initial.Values[2, 1]));
+            Assert.Equal(errorCode, Assert.IsType<int>(initial.Values[3, 1]));
+        }
+
+        // The labels reveal how many records Excel kept independently of the key types.
+        var expected = ReadCleanupRows(control, runNativeControl: true);
+        int retained = Enumerable.Range(1, 3).Count(row => expected.Values[row, 2] is not null);
+        Assert.Equal("error", expected.Values[1, 2]);
+        int[] keyColumns = [1];
+        var response = _fixture.Send("rangeedit.remove-duplicates", new
+        {
+            sheetName = sheet,
+            rangeAddress = "A1:B3",
+            keyColumns,
+            hasHeaders = false
+        });
+        var actual = ReadCleanupRows(sheet, runNativeControl: false);
+        for (int row = 1; row <= 3; row++)
+        {
+            Assert.Equal(expected.Values[row, 2], actual.Values[row, 2]);
+            Assert.Equal(expected.Values[row, 1]?.GetType(), actual.Values[row, 1]?.GetType());
+            Assert.Equal(expected.Values[row, 1], actual.Values[row, 1]);
+            Assert.Equal(expected.Formulas[row, 1], actual.Formulas[row, 1]);
+        }
+        using var result = JsonDocument.Parse(response.Result!);
+        Assert.True(result.RootElement.GetProperty("success").GetBoolean());
+        Assert.Equal(retained, result.RootElement.GetProperty("remainingRows").GetInt32());
+        Assert.Equal(3 - retained, result.RootElement.GetProperty("removedRows").GetInt32());
+        Assert.Equal($"$A$1:$B${retained}", result.RootElement.GetProperty("remainingRange").GetString());
+    }
+
     [Theory]
     [InlineData("quoted")]
     [InlineData("numeric-text")]
@@ -618,29 +708,35 @@ public sealed class PersistentServiceNativeCleanupTests(PersistentServiceWorkboo
 
     private void AssertNativeDuplicateSurvivors(string sheetName, params string?[] expectedLabels)
     {
+        var rows = ReadCleanupRows(sheetName, runNativeControl: true);
+        for (int index = 0; index < expectedLabels.Length; index++)
+            Assert.Equal(expectedLabels[index], rows.Values[index + 1, 2]);
+    }
+
+    private (object[,] Values, object[,] Formulas) ReadCleanupRows(string sheetName, bool runNativeControl) =>
         _fixture.ExecuteRawVerification((context, _) =>
         {
             Excel.Worksheet? sheet = null;
             Excel.Range? records = null;
-            Excel.Range? labels = null;
             try
             {
                 sheet = ComUtilities.FindSheet(context.Book, sheetName);
                 Assert.NotNull(sheet);
+                if (runNativeControl)
+                {
+                    records = sheet.Range["A1:B3"];
+                    object[] columns = [1];
+                    records.RemoveDuplicates(columns, Excel.XlYesNoGuess.xlNo);
+                    ComUtilities.Release(ref records);
+                }
                 records = sheet.Range["A1:B3"];
-                object[] columns = [1];
-                records.RemoveDuplicates(columns, Excel.XlYesNoGuess.xlNo);
-                labels = sheet.Range["B1:B3"];
-                var values = Assert.IsType<object[,]>(((object)labels.Value2));
-                for (int index = 0; index < expectedLabels.Length; index++)
-                    Assert.Equal(expectedLabels[index], values[index + 1, 1]);
+                return (Assert.IsType<object[,]>((object)records.Value2),
+                    Assert.IsType<object[,]>((object)records.Formula));
             }
             finally
             {
-                ComUtilities.Release(ref labels);
                 ComUtilities.Release(ref records);
                 ComUtilities.Release(ref sheet);
             }
         });
-    }
 }

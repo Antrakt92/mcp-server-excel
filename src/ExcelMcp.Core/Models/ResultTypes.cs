@@ -571,7 +571,7 @@ public class PowerQueryPrivacySettingsResult : ResultBase
 
 /// <summary>
 /// Result for Power Query create operations
-/// Atomic operation: Import M code + Load data to destination in ONE call
+/// Creating a definition can succeed before a load fails.
 /// </summary>
 public class PowerQueryCreateResult : PowerQueryOperationResult
 {
@@ -606,7 +606,7 @@ public class PowerQueryCreateResult : PowerQueryOperationResult
 
 /// <summary>
 /// Result for Power Query load operations
-/// Atomic operation: Set destination + Refresh data in ONE call
+/// A failed refresh can leave load destinations partially changed.
 /// </summary>
 public class PowerQueryLoadResult : PowerQueryOperationResult
 {
@@ -676,6 +676,10 @@ public class NamedRangeInfo
     /// </summary>
     public string ValueType { get; set; } = string.Empty;
 
+    /// <summary>Native errors in the returned array, omitted for scalars, unreturned values and arrays without errors.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<TableDataCellError>? CellErrors { get; set; }
+
     /// <summary>
     /// Number of cells referenced by the named range, when available
     /// </summary>
@@ -734,6 +738,10 @@ public class NamedRangeValue
     /// Type of the value
     /// </summary>
     public string ValueType { get; set; } = string.Empty;
+
+    /// <summary>Native errors in the returned array, omitted for scalars, unreturned values and arrays without errors.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<TableDataCellError>? CellErrors { get; set; }
 }
 
 /// <summary>
@@ -2339,13 +2347,13 @@ public class TableDataResult : ResultBase
     public int ColumnCount { get; set; }
 }
 
-/// <summary>One native Excel error and its position in the table result and source worksheet.</summary>
-/// <param name="DataRow">One-based row in Data after any visibility filtering.</param>
-/// <param name="DataColumn">One-based column in Data.</param>
+/// <summary>One native Excel error and its position in the returned grid and source worksheet.</summary>
+/// <param name="DataRow">One-based row in the returned grid after any visibility filtering.</param>
+/// <param name="DataColumn">One-based column in the returned grid.</param>
 /// <param name="SheetName">Name of the source worksheet.</param>
 /// <param name="CellAddress">Absolute A1 address on the source worksheet.</param>
 /// <param name="ErrorCode">Signed native error code returned by Excel.</param>
-/// <param name="ErrorName">Canonical Excel error name displayed in Data.</param>
+/// <param name="ErrorName">Canonical Excel error name displayed in the returned grid.</param>
 public sealed record TableDataCellError(
     int DataRow, int DataColumn, string SheetName, string CellAddress, int ErrorCode, string ErrorName);
 
@@ -2487,6 +2495,7 @@ public class TableStructuredReferenceResult : ResultBase
 /// <summary>
 /// Sort column specification for table sorting
 /// </summary>
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public class TableSortColumn
 {
     /// <summary>
