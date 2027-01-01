@@ -1,3 +1,4 @@
+using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
 using Xunit;
 
@@ -66,53 +67,37 @@ public class OleMessageFilterTests
     {
         nint registeredVtable = 0;
         nint messageFilterVtable = 0;
-        Exception? threadException = null;
-        var thread = new Thread(() =>
+
+        RunOnSta(() =>
         {
-            try
+            OleMessageFilter.RegisterMessageFilterForTests = pointer =>
             {
-                OleMessageFilter.RegisterMessageFilterForTests = pointer =>
+                if (pointer == 0)
+                    return (0, 0); // Restore the empty registration.
+
+                // This local generated COM class has a fixed vtable per interface.
+                // Compare tables without calling any filter slot on the supplied pointer.
+                var iid = new Guid("00000016-0000-0000-C000-000000000046");
+                var result = Marshal.QueryInterface(pointer, in iid, out var filter);
+                try
                 {
-                    if (pointer == 0)
-                        return (0, 0); // Restore the empty registration.
+                    Assert.Equal(0, result);
+                    Assert.NotEqual(nint.Zero, filter);
+                    messageFilterVtable = Marshal.ReadIntPtr(filter);
+                    registeredVtable = Marshal.ReadIntPtr(pointer);
+                }
+                finally
+                {
+                    if (filter != 0)
+                        Marshal.Release(filter);
+                }
+                return (0, 0);
+            };
 
-                    // This local generated COM class has a fixed vtable per interface.
-                    // Compare tables without calling any filter slot on the supplied pointer.
-                    var iid = new Guid("00000016-0000-0000-C000-000000000046");
-                    var result = Marshal.QueryInterface(pointer, in iid, out var filter);
-                    try
-                    {
-                        Assert.Equal(0, result);
-                        Assert.NotEqual(nint.Zero, filter);
-                        messageFilterVtable = Marshal.ReadIntPtr(filter);
-                        registeredVtable = Marshal.ReadIntPtr(pointer);
-                    }
-                    finally
-                    {
-                        if (filter != 0)
-                            Marshal.Release(filter);
-                    }
-                    return (0, 0);
-                };
-
-                OleMessageFilter.Register();
-                OleMessageFilter.Revoke();
-            }
-            catch (Exception ex)
-            {
-                threadException = ex;
-            }
-            finally
-            {
-                OleMessageFilter.ResetNativeHooksForTests();
-            }
+            OleMessageFilter.Register();
+            OleMessageFilter.Revoke();
         });
 
-        thread.SetApartmentState(ApartmentState.STA);
-        thread.Start();
-        thread.Join();
-
-        Assert.Null(threadException);
         Assert.NotEqual(nint.Zero, messageFilterVtable);
         Assert.Equal(messageFilterVtable, registeredVtable);
     }
@@ -121,39 +106,22 @@ public class OleMessageFilterTests
     public void RegisterAndRevoke_ReleasesEveryOwnedNativePointer()
     {
         var released = new List<nint>();
-        Exception? threadException = null;
         var registrations = new Queue<(int Result, nint Previous)>(
         [
             (0, (nint)22),
             (0, (nint)33)
         ]);
 
-        var thread = new Thread(() =>
+        RunOnSta(() =>
         {
-            try
-            {
-                OleMessageFilter.CreateInterfacePointerForTests = _ => (nint)11;
-                OleMessageFilter.RegisterMessageFilterForTests = _ => registrations.Dequeue();
-                OleMessageFilter.ReleasePointerForTests = pointer => released.Add(pointer);
+            OleMessageFilter.CreateInterfacePointerForTests = _ => (nint)11;
+            OleMessageFilter.RegisterMessageFilterForTests = _ => registrations.Dequeue();
+            OleMessageFilter.ReleasePointerForTests = pointer => released.Add(pointer);
 
-                OleMessageFilter.Register();
-                OleMessageFilter.Revoke();
-            }
-            catch (Exception ex)
-            {
-                threadException = ex;
-            }
-            finally
-            {
-                OleMessageFilter.ResetNativeHooksForTests();
-            }
+            OleMessageFilter.Register();
+            OleMessageFilter.Revoke();
         });
 
-        thread.SetApartmentState(ApartmentState.STA);
-        thread.Start();
-        thread.Join();
-
-        Assert.Null(threadException);
         Assert.Equal([(nint)33, (nint)11, (nint)22], released);
     }
 
@@ -161,34 +129,17 @@ public class OleMessageFilterTests
     public void Register_WhenNativeRegistrationFails_ReleasesGeneratedAndReturnedPointers()
     {
         var released = new List<nint>();
-        Exception? threadException = null;
 
-        var thread = new Thread(() =>
+        RunOnSta(() =>
         {
-            try
-            {
-                OleMessageFilter.CreateInterfacePointerForTests = _ => (nint)41;
-                OleMessageFilter.RegisterMessageFilterForTests = _ => (unchecked((int)0x80004005), (nint)42);
-                OleMessageFilter.ReleasePointerForTests = pointer => released.Add(pointer);
+            OleMessageFilter.CreateInterfacePointerForTests = _ => (nint)41;
+            OleMessageFilter.RegisterMessageFilterForTests = _ => (unchecked((int)0x80004005), (nint)42);
+            OleMessageFilter.ReleasePointerForTests = pointer => released.Add(pointer);
 
-                Assert.Throws<InvalidOperationException>(OleMessageFilter.Register);
-                Assert.False(OleMessageFilter.IsRegistered);
-            }
-            catch (Exception ex)
-            {
-                threadException = ex;
-            }
-            finally
-            {
-                OleMessageFilter.ResetNativeHooksForTests();
-            }
+            Assert.Throws<InvalidOperationException>(OleMessageFilter.Register);
+            Assert.False(OleMessageFilter.IsRegistered);
         });
 
-        thread.SetApartmentState(ApartmentState.STA);
-        thread.Start();
-        thread.Join();
-
-        Assert.Null(threadException);
         Assert.Equal([(nint)42, (nint)41], released);
     }
 
@@ -196,7 +147,6 @@ public class OleMessageFilterTests
     public void Revoke_WhenNativeRestorationFails_PreservesStateForRetry()
     {
         var released = new List<nint>();
-        Exception? threadException = null;
         var registrations = new Queue<(int Result, nint Previous)>(
         [
             (0, (nint)62),
@@ -204,25 +154,104 @@ public class OleMessageFilterTests
             (0, (nint)64)
         ]);
 
+        RunOnSta(() =>
+        {
+            OleMessageFilter.CreateInterfacePointerForTests = _ => (nint)61;
+            OleMessageFilter.RegisterMessageFilterForTests = _ => registrations.Dequeue();
+            OleMessageFilter.ReleasePointerForTests = pointer => released.Add(pointer);
+
+            OleMessageFilter.Register();
+            Assert.Throws<InvalidOperationException>(OleMessageFilter.Revoke);
+            Assert.True(OleMessageFilter.IsRegistered);
+            Assert.Equal([(nint)63], released);
+
+            OleMessageFilter.Revoke();
+            Assert.False(OleMessageFilter.IsRegistered);
+        });
+
+        Assert.Equal([(nint)63, (nint)64, (nint)61, (nint)62], released);
+    }
+
+    [Fact]
+    public void Register_OnStaThread_DoesNotThrow() =>
+        RunOnSta(() =>
+        {
+            OleMessageFilter.Register();
+            Assert.True(OleMessageFilter.IsRegistered);
+            OleMessageFilter.Revoke();
+            Assert.False(OleMessageFilter.IsRegistered);
+        });
+
+    [Fact]
+    public void RegisterAndRevoke_MultipleTimes_DoesNotThrow() =>
+        RunOnSta(() =>
+        {
+            for (int i = 0; i < 2; i++)
+            {
+                OleMessageFilter.Register();
+                Assert.True(OleMessageFilter.IsRegistered);
+                OleMessageFilter.Revoke();
+                Assert.False(OleMessageFilter.IsRegistered);
+            }
+        });
+
+    [Fact]
+    public void Revoke_WithoutRegister_DoesNotThrow() =>
+        RunOnSta(OleMessageFilter.Revoke);
+
+    // Normal calls queue messages to avoid re-entering Excel. During long operations
+    // OLE dispatches callbacks through HandleInComingCall, which requests a retry.
+    [Fact]
+    public void MessagePending_NormalOperation_ReturnsWaitNoProcess() =>
+        WithRegisteredFilter(filter => Assert.Equal(1, filter.MessagePending(nint.Zero, 1000, 1)));
+
+    [Fact]
+    public void MessagePending_DuringLongOperation_ReturnsWaitDefProcess() =>
+        WithRegisteredFilter(filter =>
+        {
+            OleMessageFilter.EnterLongOperation();
+            try
+            {
+                Assert.Equal(2, filter.MessagePending(nint.Zero, 1000, 1));
+            }
+            finally
+            {
+                OleMessageFilter.ExitLongOperation();
+            }
+        });
+
+    // A rejected call during an enterprise sign-in prompt gets a longer retry window.
+    [Fact]
+    public void RetryRejectedCall_ServerCallRejected_BelowTimeout_RetriesInsteadOfCancelling() =>
+        WithRegisteredFilter(filter => Assert.Equal(1000, filter.RetryRejectedCall(nint.Zero, 5000, 1)));
+
+    [Fact]
+    public void RetryRejectedCall_ServerCallRejected_AboveTimeout_Cancels() =>
+        WithRegisteredFilter(filter => Assert.Equal(-1, filter.RetryRejectedCall(nint.Zero, 130000, 1)));
+
+    [Fact]
+    public void RetryRejectedCall_ServerCallRetryLater_StillRetriesWithBackoff() =>
+        WithRegisteredFilter(filter => Assert.Equal(100, filter.RetryRejectedCall(nint.Zero, 500, 2)));
+
+    private static void WithRegisteredFilter(Action<IOleMessageFilter> verify) =>
+        RunOnSta(() =>
+        {
+            OleMessageFilter.Register();
+            Assert.True(OleMessageFilter.IsRegistered);
+            verify(new OleMessageFilter());
+        });
+
+    private static void RunOnSta(Action test)
+    {
+        Exception? failure = null;
         var thread = new Thread(() =>
         {
             try
             {
-                OleMessageFilter.CreateInterfacePointerForTests = _ => (nint)61;
-                OleMessageFilter.RegisterMessageFilterForTests = _ => registrations.Dequeue();
-                OleMessageFilter.ReleasePointerForTests = pointer => released.Add(pointer);
-
-                OleMessageFilter.Register();
-                Assert.Throws<InvalidOperationException>(OleMessageFilter.Revoke);
-                Assert.True(OleMessageFilter.IsRegistered);
-                Assert.Equal([(nint)63], released);
-
-                OleMessageFilter.Revoke();
-                Assert.False(OleMessageFilter.IsRegistered);
-            }
-            catch (Exception ex)
-            {
-                threadException = ex;
+                failure = Record.Exception(test);
+                // The registration and hooks belong to this STA. Keep both errors if cleanup fails.
+                if (OleMessageFilter.IsRegistered && Record.Exception(OleMessageFilter.Revoke) is { } cleanup)
+                    failure = failure is null ? cleanup : new AggregateException(failure, cleanup);
             }
             finally
             {
@@ -233,315 +262,7 @@ public class OleMessageFilterTests
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
         thread.Join();
-
-        Assert.Null(threadException);
-        Assert.Equal([(nint)63, (nint)64, (nint)61, (nint)62], released);
-    }
-
-    [Fact]
-    public void Register_OnStaThread_DoesNotThrow()
-    {
-        // Arrange & Act & Assert
-        var thread = new Thread(() =>
-        {
-            try
-            {
-                OleMessageFilter.Register();
-                OleMessageFilter.Revoke();
-            }
-            catch (Exception ex)
-            {
-                throw new InvalidOperationException($"Filter registration failed: {ex.Message}", ex);
-            }
-        });
-
-        thread.SetApartmentState(ApartmentState.STA);
-        thread.Start();
-        thread.Join();
-    }
-
-    [Fact]
-    public void RegisterAndRevoke_MultipleTimes_DoesNotThrow()
-    {
-        // Arrange & Act & Assert
-        var thread = new Thread(() =>
-        {
-            // First registration
-            OleMessageFilter.Register();
-            OleMessageFilter.Revoke();
-
-            // Second registration (simulates reuse)
-            OleMessageFilter.Register();
-            OleMessageFilter.Revoke();
-        });
-
-        thread.SetApartmentState(ApartmentState.STA);
-        thread.Start();
-        thread.Join();
-    }
-
-    [Fact]
-    public void Revoke_WithoutRegister_DoesNotThrow()
-    {
-        // Revoke without prior Register should not crash
-        // Arrange & Act & Assert - Should handle gracefully
-        var thread = new Thread(OleMessageFilter.Revoke);
-
-        thread.SetApartmentState(ApartmentState.STA);
-        thread.Start();
-        thread.Join();
-    }
-
-    /// <summary>
-    /// REGRESSION TEST: MessagePending behavior depends on operation mode.
-    /// - Normal operations: WAITNOPROCESS (1) — queue messages, don't dispatch
-    /// - Long operations: WAITDEFPROCESS (2) — dispatch through HandleInComingCall
-    ///
-    /// For normal operations, WAITNOPROCESS is correct because dispatching causes
-    /// re-entrant COM execution that hangs Data Model operations. The ScreenUpdating
-    /// guard in ExcelWriteGuard reduces callbacks, and the deadlock case (FormatConditions.Add
-    /// with formula cells) is handled by explicitly wrapping those operations with
-    /// EnterLongOperation.
-    /// </summary>
-    [Fact]
-    public void MessagePending_NormalOperation_ReturnsWaitNoProcess()
-    {
-        const int PENDINGMSG_WAITNOPROCESS = 1;
-
-        var returnValue = -1;
-        Exception? threadException = null;
-
-        var thread = new Thread(() =>
-        {
-            try
-            {
-                OleMessageFilter.Register();
-
-                Assert.True(OleMessageFilter.IsRegistered, "Filter must be registered to have any effect");
-
-                var filterType = typeof(OleMessageFilter);
-                var iOleMsgFilterType = filterType.Assembly.GetType(
-                    "Sbroenne.ExcelMcp.ComInterop.IOleMessageFilter");
-                Assert.NotNull(iOleMsgFilterType);
-
-                var filterInstance = Activator.CreateInstance(filterType);
-                Assert.NotNull(filterInstance);
-                var method = iOleMsgFilterType.GetMethod("MessagePending");
-                Assert.NotNull(method);
-
-                // Normal operation (not in long operation mode)
-                returnValue = (int)method.Invoke(filterInstance, [IntPtr.Zero, 1000, 1])!;
-                OleMessageFilter.Revoke();
-            }
-            catch (Exception ex)
-            {
-                threadException = ex;
-            }
-        });
-
-        thread.SetApartmentState(ApartmentState.STA);
-        thread.Start();
-        thread.Join();
-
-        if (threadException != null) throw new InvalidOperationException($"Thread exception: {threadException.Message}", threadException);
-
-        Assert.Equal(PENDINGMSG_WAITNOPROCESS, returnValue);
-    }
-
-    /// <summary>
-    /// Verifies that during long operations, MessagePending returns WAITDEFPROCESS (2)
-    /// to dispatch callbacks through HandleInComingCall (which rejects with retry).
-    /// </summary>
-    [Fact]
-    public void MessagePending_DuringLongOperation_ReturnsWaitDefProcess()
-    {
-        const int PENDINGMSG_WAITDEFPROCESS = 2;
-
-        var returnValue = -1;
-        Exception? threadException = null;
-
-        var thread = new Thread(() =>
-        {
-            try
-            {
-                OleMessageFilter.Register();
-                OleMessageFilter.EnterLongOperation();
-
-                var filterType = typeof(OleMessageFilter);
-                var iOleMsgFilterType = filterType.Assembly.GetType(
-                    "Sbroenne.ExcelMcp.ComInterop.IOleMessageFilter");
-                Assert.NotNull(iOleMsgFilterType);
-
-                var filterInstance = Activator.CreateInstance(filterType);
-                Assert.NotNull(filterInstance);
-                var method = iOleMsgFilterType.GetMethod("MessagePending");
-                Assert.NotNull(method);
-
-                returnValue = (int)method.Invoke(filterInstance, [IntPtr.Zero, 1000, 1])!;
-
-                OleMessageFilter.ExitLongOperation();
-                OleMessageFilter.Revoke();
-            }
-            catch (Exception ex)
-            {
-                threadException = ex;
-            }
-        });
-
-        thread.SetApartmentState(ApartmentState.STA);
-        thread.Start();
-        thread.Join();
-
-        if (threadException != null) throw new InvalidOperationException($"Thread exception: {threadException.Message}", threadException);
-
-        Assert.Equal(PENDINGMSG_WAITDEFPROCESS, returnValue);
-    }
-
-    /// <summary>
-    /// REGRESSION TEST for enterprise auth popup fix:
-    /// RetryRejectedCall with SERVERCALL_REJECTED should retry (return > 0)
-    /// when dwTickCount is below the rejection timeout, giving the user time
-    /// to dismiss authentication dialogs.
-    /// Previously returned -1 (cancel immediately).
-    /// </summary>
-    [Fact]
-    public void RetryRejectedCall_ServerCallRejected_BelowTimeout_RetriesInsteadOfCancelling()
-    {
-        const int SERVERCALL_REJECTED = 1;
-
-        var returnValue = -999;
-        Exception? threadException = null;
-
-        var thread = new Thread(() =>
-        {
-            try
-            {
-                OleMessageFilter.Register();
-
-                var filterInstance = Activator.CreateInstance<OleMessageFilter>();
-                Assert.NotNull(filterInstance);
-
-                var iOleMsgFilterType = typeof(OleMessageFilter).Assembly.GetType(
-                    "Sbroenne.ExcelMcp.ComInterop.IOleMessageFilter");
-                Assert.NotNull(iOleMsgFilterType);
-
-                var method = iOleMsgFilterType.GetMethod("RetryRejectedCall");
-                Assert.NotNull(method);
-
-                // dwTickCount=5000 (5 seconds elapsed) — well below timeout
-                returnValue = (int)method.Invoke(filterInstance, [IntPtr.Zero, 5000, SERVERCALL_REJECTED])!;
-
-                OleMessageFilter.Revoke();
-            }
-            catch (Exception ex)
-            {
-                threadException = ex;
-            }
-        });
-
-        thread.SetApartmentState(ApartmentState.STA);
-        thread.Start();
-        thread.Join();
-
-        if (threadException != null) throw new InvalidOperationException($"Thread exception: {threadException.Message}", threadException);
-
-        // Should return a positive retry delay (> 0), not -1 (cancel)
-        Assert.True(returnValue > 0, $"Expected retry delay > 0 but got {returnValue}. SERVERCALL_REJECTED should retry to allow auth dialog dismissal.");
-    }
-
-    /// <summary>
-    /// RetryRejectedCall with SERVERCALL_REJECTED should cancel (-1)
-    /// when dwTickCount exceeds the rejection timeout (120s).
-    /// </summary>
-    [Fact]
-    public void RetryRejectedCall_ServerCallRejected_AboveTimeout_Cancels()
-    {
-        const int SERVERCALL_REJECTED = 1;
-
-        var returnValue = -999;
-        Exception? threadException = null;
-
-        var thread = new Thread(() =>
-        {
-            try
-            {
-                OleMessageFilter.Register();
-
-                var filterInstance = Activator.CreateInstance<OleMessageFilter>();
-                Assert.NotNull(filterInstance);
-
-                var iOleMsgFilterType = typeof(OleMessageFilter).Assembly.GetType(
-                    "Sbroenne.ExcelMcp.ComInterop.IOleMessageFilter");
-                Assert.NotNull(iOleMsgFilterType);
-
-                var method = iOleMsgFilterType.GetMethod("RetryRejectedCall");
-                Assert.NotNull(method);
-
-                // dwTickCount=130000 (130 seconds) — above the 120s rejection timeout
-                returnValue = (int)method.Invoke(filterInstance, [IntPtr.Zero, 130000, SERVERCALL_REJECTED])!;
-
-                OleMessageFilter.Revoke();
-            }
-            catch (Exception ex)
-            {
-                threadException = ex;
-            }
-        });
-
-        thread.SetApartmentState(ApartmentState.STA);
-        thread.Start();
-        thread.Join();
-
-        if (threadException != null) throw new InvalidOperationException($"Thread exception: {threadException.Message}", threadException);
-
-        Assert.Equal(-1, returnValue);
-    }
-
-    /// <summary>
-    /// SERVERCALL_RETRYLATER still works as before — exponential backoff up to 30s.
-    /// Ensures the new REJECTED handling didn't break RETRYLATER.
-    /// </summary>
-    [Fact]
-    public void RetryRejectedCall_ServerCallRetryLater_StillRetriesWithBackoff()
-    {
-        const int SERVERCALL_RETRYLATER = 2;
-
-        var returnValue = -999;
-        Exception? threadException = null;
-
-        var thread = new Thread(() =>
-        {
-            try
-            {
-                OleMessageFilter.Register();
-
-                var filterInstance = Activator.CreateInstance<OleMessageFilter>();
-                Assert.NotNull(filterInstance);
-
-                var iOleMsgFilterType = typeof(OleMessageFilter).Assembly.GetType(
-                    "Sbroenne.ExcelMcp.ComInterop.IOleMessageFilter");
-                Assert.NotNull(iOleMsgFilterType);
-
-                var method = iOleMsgFilterType.GetMethod("RetryRejectedCall");
-                Assert.NotNull(method);
-
-                // 500ms elapsed — should get 100ms retry (exponential backoff < 1s tier)
-                returnValue = (int)method.Invoke(filterInstance, [IntPtr.Zero, 500, SERVERCALL_RETRYLATER])!;
-
-                OleMessageFilter.Revoke();
-            }
-            catch (Exception ex)
-            {
-                threadException = ex;
-            }
-        });
-
-        thread.SetApartmentState(ApartmentState.STA);
-        thread.Start();
-        thread.Join();
-
-        if (threadException != null) throw new InvalidOperationException($"Thread exception: {threadException.Message}", threadException);
-
-        Assert.Equal(100, returnValue);
+        if (failure is not null)
+            ExceptionDispatchInfo.Capture(failure).Throw();
     }
 }
