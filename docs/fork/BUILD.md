@@ -173,6 +173,16 @@ output directory. The [publication workflow](OVERVIEW.md#build-and-verify) check
 the receipt against the tagged tree and the public bundle before publishing to
 the Registry. The local gate itself has no publishing step.
 
+## Building code that references Core
+
+If your own .NET project references `Sbroenne.ExcelMcp.Core` directly, rebuild
+it with the matching sources. `ISheetCommands.CopyToFile` returns
+`SheetCopyToFileResult` and `IChartConfigCommands.SetAxisScale` has a new
+optional `resetToAuto` parameter. Update implementations of those interfaces
+too. The generator no longer emits unused `ServiceRegistry` request records.
+For example, callers constructing those records can use the typed command
+methods directly. The CLI and MCP still accept the same command names.
+
 ## Toolchain compatibility
 
 Use the .NET 11 SDK selected by `global.json` (11.0.101). For tests and

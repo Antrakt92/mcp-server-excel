@@ -10,6 +10,7 @@ internal sealed class AttachedWorkbookBatch(ExcelBatch owner, OpenWorkbookInfo w
     private string _workbookName = workbook.Name;
     private bool _detached;
     private long _locationRevision;
+    internal SyncedWorkbookLocations SyncedLocations { get; } = new();
 
     internal ExcelBatch Owner => owner;
     ExcelNativeProcessObservation? IExcelBatchProcessObservation.ProcessObservation => owner.ProcessObservation;
@@ -59,6 +60,7 @@ internal sealed class AttachedWorkbookBatch(ExcelBatch owner, OpenWorkbookInfo w
             if (!string.Equals(_path, path, StringComparison.Ordinal)
                 || !string.Equals(_workbookName, name, StringComparison.Ordinal))
             {
+                SyncedLocations.Forget(_path);
                 InvalidateLocationSnapshot();
             }
             _path = path;
@@ -98,27 +100,32 @@ internal sealed class AttachedWorkbookBatch(ExcelBatch owner, OpenWorkbookInfo w
 
     public void Save(CancellationToken cancellationToken = default) => Save(cancellationToken, observeSave: false);
 
-    internal void Save(CancellationToken cancellationToken, bool observeSave)
+    internal void Save(CancellationToken cancellationToken, bool observeSave, SessionDescriptor? expected = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         ObjectDisposedException.ThrowIf(_detached, this);
         ExcelBusyException.ThrowIfNotReady(owner.GetExecutionPreflightState(), "save", this);
         Execute((context, token) =>
         {
+            expected?.VerifyRevision(LocationRevision);
             ExcelBusyException.ThrowIfNotReady(
                 WorkbookRefreshProbe.Read(context.App, context.Book), "save");
             ExcelShutdownService.SaveWorkbookWithTimeout(
-                context.Book, context.Book.Name, Logger, token, observeSave);
+                context.Book, context.Book.Name, Logger, token, observeSave, expected: SyncedLocations.ForSelection(expected));
         }, cancellationToken);
     }
 
     public void Close()
         => Close(force: false);
 
-    internal void Close(bool force, bool saveChanges = false)
+    internal void Close(bool force, bool saveChanges = false, SessionDescriptor? expected = null)
     {
         ObjectDisposedException.ThrowIf(_detached, this);
-        owner.Execute((_, _) => owner.CloseAttachedWorkbook(workbook.WorkbookId, force, saveChanges));
+        owner.Execute((_, _) =>
+        {
+            expected?.VerifyRevision(LocationRevision);
+            owner.CloseAttachedWorkbook(workbook.WorkbookId, force, saveChanges, SyncedLocations.ForSelection(expected));
+        });
         _detached = true;
     }
 

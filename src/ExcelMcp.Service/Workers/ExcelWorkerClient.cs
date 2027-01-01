@@ -107,7 +107,8 @@ internal sealed class ExcelWorkerClient
         Guid? dispatchId = null, Action<WorkerRegistration>? observe = null)
     {
         var operationId = (dispatchId ?? Guid.NewGuid()).ToString("N");
-        var execution = await CallAsync(rpc => rpc.ExecuteAsync(new(operationId, _generation, request), cancellationToken),
+        var execution = await CallAsync(rpc => rpc.ExecuteAsync(
+            new(operationId, _generation, request, request.ExpectedCloseTarget), cancellationToken),
             CancellationToken.None, ServiceClient.DefaultRequestTimeout);
         if (execution.HasLateNativeCompletion)
             request.LateWorkerResponse = CallAsync(
@@ -116,11 +117,14 @@ internal sealed class ExcelWorkerClient
         return execution with { Snapshot = RecordSnapshot(execution.Snapshot, observe) };
     }
 
-    internal async Task<ServiceResponse> ReleaseAsync(CancellationToken cancellationToken, bool onlyIfEmpty = false)
+    internal async Task<ServiceResponse> ReleaseAsync(CancellationToken cancellationToken, bool onlyIfEmpty = false,
+        Action<string>? onDialog = null)
     {
         var released = await CallAsync(rpc => rpc.ReleaseAsync(_generation, onlyIfEmpty, cancellationToken),
             cancellationToken, TimeSpan.FromSeconds(5));
         RecordSnapshot(released.Snapshot);
+        if (released.DialogDetails is { Length: > 0 } details)
+            onDialog?.Invoke(details);
         return released.Response;
     }
 

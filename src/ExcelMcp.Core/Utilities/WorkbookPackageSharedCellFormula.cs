@@ -62,6 +62,10 @@ public static partial class WorkbookPackageComparison
             char c = text[i++];
             if (c is '"' or '\'')
             {
+                // A reference-looking sheet name such as Q1 in Q1:'Sheet 2'!A1
+                // must not move relative to the shared formula's master.
+                if (c == '\'' && IsSheetSpan(text, start))
+                    return Opaque();
                 // Doubled delimiters form adjacent quoted spans and remain verbatim.
                 int end = text.IndexOf(c, i);
                 if (end < 0)
@@ -72,7 +76,7 @@ public static partial class WorkbookPackageComparison
             {
                 while (i < text.Length && IsNameCharacter(text[i]))
                     i++;
-                if (start > 0 && text[start - 1] == ':' && i < text.Length && text[i] == '!')
+                if (i < text.Length && text[i] == '!' && IsSheetSpan(text, start))
                     return Opaque();
                 if (i - start <= 12 && (i == text.Length || text[i] is not ('!' or '(')))
                 {

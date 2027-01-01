@@ -41,7 +41,7 @@ internal static class DaemonConnectionPolicy
         SendObservedControlRequestAsync(
             request.Command,
             timeout ?? ControlTimeout,
-            () => Observe(pipeName),
+            () => ObserveControlEndpoint(pipeName),
             (remaining, connectTimeout) => SendControlRequestAsync(
                 pipeName, request, cancellationToken, remaining, connectTimeout));
 
@@ -102,6 +102,16 @@ internal static class DaemonConnectionPolicy
         return new DaemonObservation(daemonRunning, startupInProgress);
     }
 
+    private static DaemonObservation ObserveControlEndpoint(string pipeName)
+    {
+        var observation = Observe(pipeName);
+        // An embedded controller can serve requests without the CLI's mutex.
+        // Its busy endpoint rules out a fast, successful "stopped" response.
+        return observation.IsStopped && DaemonAutoStart.ControlPipeExists(pipeName)
+            ? observation with { DaemonRunning = true }
+            : observation;
+    }
+
     internal static DaemonFailureState ResolveFailureState(
         string pipeName,
         ServiceResponse response)
@@ -111,7 +121,7 @@ internal static class DaemonConnectionPolicy
             return new DaemonFailureState(RunningState, Running: true);
         }
 
-        var observation = Observe(pipeName);
+        var observation = ObserveControlEndpoint(pipeName);
         if (observation.StartupInProgress)
         {
             return new DaemonFailureState(StartingState, Running: false);

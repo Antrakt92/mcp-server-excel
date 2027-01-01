@@ -46,6 +46,7 @@ public sealed class ExcelMcpService : IDisposable
     private bool _disposed;
     private volatile bool _shuttingDown;
     private string? _shutdownReport;
+    internal string? ShutdownDialogDetails { get; private set; }
 
     // Core command instances - use concrete types per CA1859
     private readonly RangeCommands _rangeCommands = new();
@@ -129,13 +130,12 @@ public sealed class ExcelMcpService : IDisposable
 
     internal static bool IsSessionlessCommand(string command) =>
         command.Split('.', 2)[0] is "service" or "diag" or "settings" or "powerquerytrace"
-        || command is "session.open" or "session.create" or "session.test"
-            or "sheet.copy-to-file" or "sheet.move-to-file";
+        || ExcelController.IsSessionlessWorkbookWork(command);
     public SessionManager SessionManager => _sessionManager;
 
     /// <summary>
     /// Runs the service in-process, listening for commands on the named pipe.
-    /// This method blocks until shutdown is requested via <see cref="RequestShutdown"/>.
+    /// This method blocks until shutdown is requested via <see cref="RequestShutdown()"/>.
     /// </summary>
     /// <param name="pipeName">The named pipe to listen on.</param>
     public Task RunAsync(string pipeName) =>
@@ -145,11 +145,13 @@ public sealed class ExcelMcpService : IDisposable
     /// Shuts down Excel sessions and stops the service, even when an Excel process cannot be
     /// confirmed. Returns null, or a report of each Excel process left as it is.
     /// </summary>
-    public string? RequestShutdown()
+    public string? RequestShutdown() => RequestShutdown(null);
+
+    internal string? RequestShutdown(ReleaseReadiness? release)
     {
         lock (_shutdownLock)
         {
-            var report = ShutDownSessions();
+            var report = ShutDownSessions(release);
             _daemonHost.RequestShutdown();
             return report;
         }
@@ -157,20 +159,24 @@ public sealed class ExcelMcpService : IDisposable
 
     [System.Diagnostics.CodeAnalysis.SuppressMessage("ErrorHandling", "EXL002",
         Justification = "Shutdown is a failure-transport boundary: each session failure, with its Excel process, is returned to the caller as a report while the service still stops. Excel is left as it is.")]
-    private string? ShutDownSessions()
+    private string? ShutDownSessions(ReleaseReadiness? release = null)
     {
         if (_shuttingDown)
             return _shutdownReport;
         _shuttingDown = true;
         try
         {
-            _sessionManager.Dispose();
+            _sessionManager.DisconnectSessions(release);
             return null;
         }
         catch (Exception ex)
         {
             System.Diagnostics.Trace.TraceWarning("Excel shutdown was not confirmed: {0}", ex);
             IEnumerable<Exception> failures = ex is AggregateException aggregate ? aggregate.InnerExceptions : [ex];
+            var dialogs = failures.Select(failure => failure.GetBaseException())
+                .OfType<ExcelBusyException>().Select(error => error.ShutdownDialogDetails).OfType<string>().ToArray();
+            if (dialogs.Length > 0)
+                ShutdownDialogDetails = string.Join(Environment.NewLine, dialogs);
             return _shutdownReport = "The service stopped, but some Excel processes were left as they are; nothing was saved, " +
                 "discarded, or terminated. " +
                 string.Join(" ", failures.Select(failure => failure.Message));
@@ -324,6 +330,8 @@ public sealed class ExcelMcpService : IDisposable
         lock (_shutdownLock)
         {
             var report = ShutDownSessions();
+            if (report is not null && ShutdownDialogDetails is not null)
+                report += Environment.NewLine + ShutdownDialogDetails;
             _daemonHost.RequestShutdownAfterResponse();
             return new ServiceResponse { Success = true, PartialState = report };
         }
@@ -363,7 +371,7 @@ public sealed class ExcelMcpService : IDisposable
             "open" => HandleSessionOpen(request),
             "close" => HandleSessionClose(request),
             "save" => HandleSessionSave(request),
-            "list" => BuildSessionList(_sessionManager.GetActiveSessions(statusOnly: true)),
+            "list" => BuildSessionList(_sessionManager.GetActiveSessions(statusOnly: true), out _),
             "test" => HandleSessionTest(request),
             "discover" => await HandleSessionDiscoverAsync(),
             "attach" => HandleSessionAttach(request),
@@ -376,17 +384,17 @@ public sealed class ExcelMcpService : IDisposable
     private Task<ServiceResponse> HandleSessionSecurityAsync(string action, ServiceRequest request) =>
         WithSessionAsync(request, batch =>
         {
-            var owner = batch is AttachedWorkbookBatch attached ? attached.Owner
-                : batch as ExcelBatch ?? throw new InvalidOperationException("Workbook inspection is unavailable for this session.");
-            var workbookId = (batch as AttachedWorkbookBatch)?.WorkbookId;
+            var attached = batch as AttachedWorkbookBatch;
+            var owner = attached?.Owner ?? batch as ExcelBatch
+                ?? throw new InvalidOperationException("Workbook inspection is unavailable for this session.");
             if (action == "notices")
                 return WrapResult(JsonSerializer.Serialize(
-                    new { success = true, notices = owner.ReadWorkbookNotices(workbookId) }, ServiceProtocol.JsonOptions));
+                    new { success = true, notices = owner.ReadWorkbookNotices(attached?.WorkbookId) }, ServiceProtocol.JsonOptions));
             using var args = JsonDocument.Parse(request.Args ?? "{}");
             bool ReadApproval(string name) =>
                 args.RootElement.TryGetProperty(name, out var value) && value.GetBoolean();
             var result = owner.ApplyWorkbookSecurity(action, ReadApproval("approved"),
-                ReadApproval("allowRememberedTrust"), ReadApproval("allowReopen"), workbookId);
+                ReadApproval("allowRememberedTrust"), ReadApproval("allowReopen"), attached);
             var excelProcess = action == "enable-macros" ? DescribeExcelProcess(owner.ObserveOwnedWorkbookProcess()) : null;
             return WrapResult(JsonSerializer.Serialize(new { success = true, security = result, excelProcess }, ServiceProtocol.JsonOptions));
         });
@@ -696,7 +704,7 @@ public sealed class ExcelMcpService : IDisposable
             _sessionManager.SetOperationContext(request.SessionId, request.Command, request.CallerCancellation);
             closed = SessionDiagnostics.MeasureCloseStage("session-close",
                 () => _sessionManager.CloseSession(request.SessionId, out saved, out reconciledExit, out reconciledFailedClose,
-                    out initialSaveConfirmed, save: shouldSave));
+                    out initialSaveConfirmed, save: shouldSave, expected: request.ExpectedCloseTarget));
         }
         catch (Exception ex) when (IsFatalExcelDisconnect(ex))
         {
@@ -719,13 +727,11 @@ public sealed class ExcelMcpService : IDisposable
             if (RecordUnconfirmedCloseAfterExit(request.SessionId, reconciledExit, reconciledFailedClose))
                 return CloseAfterUnconfirmedExit(request, reconciledExit, reconciledFailedClose);
             if (saved)
-            {
                 _knownSessionIds[request.SessionId] = SavedAtClose;
-                return new ServiceResponse { Success = true, Result = """{"saved":true}""" };
-            }
-            if (shouldSave)
+            else if (shouldSave)
                 return AlreadyClosedResponse(request, saved: false);
-            return new ServiceResponse { Success = true };
+            return WithExitObservation(saved ? """{"saved":true}""" : null, GetNativeProcessObservation(closingBatch),
+                exitConfirmed: closingBatch is IExcelBatchProcessObservation { OwnedProcessExitConfirmed: true });
         }
 
         if (_knownSessionIds.TryGetValue(request.SessionId, out var known))
@@ -783,6 +789,8 @@ public sealed class ExcelMcpService : IDisposable
             : """{"outcome":"unknown"}""", observation)
         };
 
+    internal const string AlreadyClosedMessage = "Session already closed.";
+
     internal static ServiceResponse AlreadyClosedResponse(ServiceRequest request, bool saved)
     {
         if (!saved && ServiceRequest.RequestsCloseSave(request.Command, request.Args))
@@ -800,7 +808,7 @@ public sealed class ExcelMcpService : IDisposable
             Success = true,
             Command = request.Command,
             SessionId = request.SessionId,
-            Result = JsonSerializer.Serialize(new { success = true, sessionId = request.SessionId, saved, message = "Session already closed." },
+            Result = JsonSerializer.Serialize(new { success = true, sessionId = request.SessionId, saved, message = AlreadyClosedMessage },
                 ServiceProtocol.JsonOptions)
         };
     }
@@ -829,6 +837,7 @@ public sealed class ExcelMcpService : IDisposable
         {
             var timings = new SessionDiagnostics.TimingCollection();
             FileValidationInfo result;
+            ExcelNativeProcessObservation? observation = null;
             using (timings.BeginStage("fileProbe"))
                 result = _fileCommands.Test(args.FilePath);
             if (result.Exists
@@ -837,7 +846,8 @@ public sealed class ExcelMcpService : IDisposable
             {
                 try
                 {
-                    result.ExcelProcessExited = _sessionManager.ValidateWorkbookOpenAndReportExit(result.FilePath, timeout, timings);
+                    (result.ExcelProcessExited, observation) =
+                        _sessionManager.ValidateWorkbookOpenAndReportExit(result.FilePath, timeout, timings);
                     result.IsValid = true;
                     result.CanOpen = true;
                 }
@@ -853,11 +863,8 @@ public sealed class ExcelMcpService : IDisposable
             }
 
             result.TestTimingsMs = timings.Snapshot();
-            return new ServiceResponse
-            {
-                Success = true,
-                Result = JsonSerializer.Serialize(result, ServiceProtocol.JsonOptions)
-            };
+            return WithExitObservation(JsonSerializer.Serialize(result, ServiceProtocol.JsonOptions), observation,
+                exitConfirmed: result.ExcelProcessExited == true, isValidation: true);
         }
         catch (Exception ex)
         {
@@ -869,12 +876,14 @@ public sealed class ExcelMcpService : IDisposable
         ? new("confirmed", process.ProcessId, process.StartedAtUtcFileTime.ToString(System.Globalization.CultureInfo.InvariantCulture))
         : new("unknown");
 
-    internal ServiceResponse BuildSessionList(IReadOnlyList<SessionDescriptor> activeSessions)
+    internal ServiceResponse BuildSessionList(
+        IReadOnlyList<SessionDescriptor> activeSessions, out List<SessionListEntry> sessions,
+        ReleaseReadiness? release = null)
     {
-        var sessions = activeSessions
+        sessions = activeSessions
             .Select(s =>
             {
-                var validation = _sessionManager.ValidateClose(s.SessionId);
+                var validation = _sessionManager.ValidateClose(s.SessionId, release);
                 var operation = _sessionManager.GetOperationStatus(s.SessionId, reconcilePaths: false);
                 return new SessionListEntry
                 {
@@ -918,19 +927,43 @@ public sealed class ExcelMcpService : IDisposable
 
 
 
-    private static ServiceResponse WrapResult(string? dispatchResult)
+    private static ServiceResponse WrapResult(string? dispatchResult) =>
+        new() { Success = true, Result = dispatchResult };
 
+    // Preserve completed writes and close receipts. A nonzero or unreadable exit
+    // code is separate evidence and must not lead callers to repeat the operation.
+    internal static ServiceResponse WithExitObservation(string? result, ExcelNativeProcessObservation? exit,
+        bool exitConfirmed = false, bool isValidation = false)
     {
+        // A retained process handle can report the exit code even if the teardown
+        // guard did not run. An indeterminate sample alone may mean handover.
+        var warningCode = CloseHistory.ExitWarningCode(exit, exitConfirmed);
+        if (warningCode is null && !(isValidation && exit is { State: ExcelNativeProcessState.Exited }))
+            return WrapResult(result);
 
-        return dispatchResult == null
-
-            ? new ServiceResponse { Success = true }
-
-            : new ServiceResponse { Success = true, Result = dispatchResult };
-
+        var data = result is null ? new System.Text.Json.Nodes.JsonObject()
+            : System.Text.Json.Nodes.JsonNode.Parse(result)!.AsObject();
+        if (isValidation && exit is not null)
+            data["nativeExit"] = CloseHistory.NativeDiagnostic(exit);
+        if (warningCode is null)
+            return WrapResult(data.ToJsonString(ServiceProtocol.JsonOptions));
+        var warnings = data["warnings"] as System.Text.Json.Nodes.JsonArray;
+        if (warnings is null)
+        {
+            warnings = [];
+            data["warnings"] = warnings;
+        }
+        warnings.Add(new System.Text.Json.Nodes.JsonObject
+        {
+            ["code"] = warningCode,
+            ["message"] = (warningCode == "ExcelExitAbnormal" ? "Excel exited with a nonzero code." : "Excel's exit code was unavailable.") +
+                (isValidation
+                    ? " Excel opened the workbook for validation. Check the process diagnostics before further work."
+                    : " The operation was confirmed. If you requested a write, check the saved file before making further changes. Do not repeat the operation automatically."),
+            ["nativeProcess"] = exit is null ? null : CloseHistory.NativeDiagnostic(exit)
+        });
+        return WrapResult(data.ToJsonString(ServiceProtocol.JsonOptions));
     }
-
-
 
     private async Task<ServiceResponse> DispatchSimpleAsync<TAction>(
 
@@ -1025,8 +1058,8 @@ public sealed class ExcelMcpService : IDisposable
 
                     var result = ServiceRegistry.Sheet.DispatchToCore(
                         _sheetCommands, sheetAction, null!, request.Args);
-                    temporary.Complete();
-                    return WrapResult(result);
+                    var (exitConfirmed, observation) = temporary.Complete();
+                    return WithExitObservation(result, observation, exitConfirmed);
 
                 }
 
@@ -1493,14 +1526,16 @@ public sealed class ExcelMcpService : IDisposable
 
     private static string? MergeExecutionDiagnostics(string? partialState, Exception error)
     {
-        var found = ExcelExecutionFailureContext.TryFind(error, out var context, out var complete);
+        var found = ExcelExecutionFailureContext.TryFind(error, out var context, out var complete, out var targetSaveConfirmed);
         var save = FindOperationException<WorkbookSaveIncompleteException>(error);
-        if (!found && complete && save is null)
+        if (!found && complete && save is null && !targetSaveConfirmed)
             return partialState;
 
         var state = partialState is null
             ? new System.Text.Json.Nodes.JsonObject()
             : System.Text.Json.Nodes.JsonNode.Parse(partialState)!.AsObject();
+        if (targetSaveConfirmed)
+            state["targetSaveConfirmed"] = true;
         if (save is not null)
         {
             var saveEvidence = new System.Text.Json.Nodes.JsonObject
@@ -1510,12 +1545,14 @@ public sealed class ExcelMcpService : IDisposable
                 ["excelReportedSaveSucceeded"] = save.ExcelReportedSaveSucceeded is { } reported
                     ? System.Text.Json.Nodes.JsonValue.Create(reported) : null
             };
+            if (save.PathChanged)
+                saveEvidence["pathChanged"] = true;
             if (save.ObservationError is not null)
                 saveEvidence["observationError"] = save.ObservationError;
             state["save"] = saveEvidence;
-            // Do not dispatch a following close or issue a definitive failure
-            // receipt when Save returned but the workbook state is unknown.
-            if (save.HasUnsavedChanges is null)
+            // A dirty flag cannot identify the written file after a path change
+            // or a failed readback. Keep the receipt unconfirmed in either case.
+            if (save.HasUnsavedChanges != true || save.PathChanged || save.InnerException is not null)
                 state["outcome"] = "unknown";
         }
         if (!found && complete)

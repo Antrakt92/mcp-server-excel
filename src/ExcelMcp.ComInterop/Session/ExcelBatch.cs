@@ -34,6 +34,8 @@ internal sealed partial class ExcelBatch : IExcelBatch, IExcelBatchTeardownState
     internal void InvalidateLocationSnapshot() => Interlocked.Increment(ref _locationRevision);
     private string[] _allWorkbookPaths; // All workbook paths (includes primary)
     private readonly string[] _openingLocations;
+    // Excel may report a cloud URL for a locally synced transfer file.
+    internal SyncedWorkbookLocations SyncedLocations { get; } = new();
     private readonly bool _showExcel; // Whether to show Excel window
     private readonly bool _openReadOnly; // Whether existing workbooks are opened read-only
     private readonly bool _createNewFile; // Whether to create a new file instead of opening existing
@@ -63,6 +65,7 @@ internal sealed partial class ExcelBatch : IExcelBatch, IExcelBatchTeardownState
     private readonly object _statusLock = new();
     private readonly Lock _readinessLock = new();
     private bool _teardownConfirmed;
+    private ExcelProcessIdentity? _exitGracePeriodUsedFor;
     private bool _staCleanupPending;
     private bool _ownedProcessLeftOpen;
 
@@ -110,6 +113,8 @@ internal sealed partial class ExcelBatch : IExcelBatch, IExcelBatchTeardownState
 
     internal static Action? WorkItemQueuedHookForTests { get; set; }
     internal Action? BeforeRefreshStateReadHookForTests { get; set; }
+    internal Action<string>? BeforeAttachedRefreshStateReadHookForTests { get; set; }
+    internal Action? BeforeDetachReadinessWaitHookForTests { get; set; }
     internal Task<WorkbookRefreshState>? RefreshStateReadTaskForTests => _readinessTask;
     internal Action? BeforeVisibilitySnapshotPublicationHookForTests { get; set; }
     internal static Action<ExcelBatch>? BeforeStartupVisibilityPublicationHookForTests { get; set; }
@@ -121,6 +126,8 @@ internal sealed partial class ExcelBatch : IExcelBatch, IExcelBatchTeardownState
     private Excel.Application? _excel;
     private Excel.Workbook? _workbook; // Primary workbook
     private Dictionary<string, Excel.Workbook>? _workbooks; // All workbooks keyed by normalized path
+    // Borrowed from _workbooks on the STA. A veto can set Saved=true without writing anything.
+    private readonly HashSet<Excel.Workbook> _unconfirmedSaves = new(ReferenceEqualityComparer.Instance);
     private ExcelContext? _context;
 
     private interface IExcelWorkItem
@@ -202,7 +209,8 @@ internal sealed partial class ExcelBatch : IExcelBatch, IExcelBatchTeardownState
         TimeSpan? operationTimeout = null,
         bool openReadOnly = false,
         TimeSpan? startupTimeout = null,
-        bool deferStartup = false)
+        bool deferStartup = false,
+        bool managedTemporaryBatch = false)
         : this(
             workbookPaths,
             logger,
@@ -212,7 +220,8 @@ internal sealed partial class ExcelBatch : IExcelBatch, IExcelBatchTeardownState
             isMacroEnabled: false,
             operationTimeout: operationTimeout,
             startupTimeout: startupTimeout,
-            deferStartup: deferStartup)
+            deferStartup: deferStartup,
+            managedTemporaryBatch: managedTemporaryBatch)
     {
     }
 
@@ -401,6 +410,20 @@ internal sealed partial class ExcelBatch : IExcelBatch, IExcelBatchTeardownState
             : null;
     }
 
+    // Called on the workbook's STA. A session ID survives Save As, so the tray decision
+    // also needs to match the location (or the name of an unsaved attachment).
+    internal static string VerifySelectedLocation(Excel.Workbook workbook, SessionDescriptor expected)
+    {
+        var fullName = workbook.FullName;
+        var current = GetWorkbookLocation(fullName);
+        if (!string.Equals(expected.FilePath, current, StringComparison.OrdinalIgnoreCase)
+            || current is null && string.IsNullOrWhiteSpace(expected.WorkbookName)
+            || expected.WorkbookName is { } name && !string.Equals(name, workbook.Name, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException(
+                "The selected workbook changed location or name. Run session discover and reopen the menu.");
+        return fullName;
+    }
+
     private void UpdateAttachedPrimaryWorkbook()
     {
         if (_workbooks is null)
@@ -454,7 +477,8 @@ internal sealed partial class ExcelBatch : IExcelBatch, IExcelBatchTeardownState
                 "The selected workbook remains open; retry discovery after Excel becomes ready.");
     }
 
-    internal void CloseAttachedWorkbook(string workbookId, bool force = false, bool saveChanges = false)
+    internal void CloseAttachedWorkbook(string workbookId, bool force = false, bool saveChanges = false,
+        SessionDescriptor? expected = null)
     {
         var discovery = RefreshAttachedWorkbooks();
         if (!discovery.Workbooks.Any(workbook =>
@@ -476,13 +500,14 @@ internal sealed partial class ExcelBatch : IExcelBatch, IExcelBatchTeardownState
         try
         {
             if (protectedView is not null)
+            {
+                if (expected is not null)
+                    VerifySelectedLocation(context.Book, expected);
                 ExcelShutdownService.CloseProtectedViewWindow(protectedView);
-            else if (saveChanges)
-                ExcelShutdownService.CloseWorkbookAndConfirm(
-                    context.Book, context.App, true, context.WorkbookPath, _logger);
+            }
             else
-                ExcelShutdownService.CloseAndQuit(
-                    context.Book, null, false, context.WorkbookPath, _logger, releaseWorkbook: false);
+                ExcelShutdownService.CloseWorkbookAndConfirm(
+                    context.Book, context.App, saveChanges, context.WorkbookPath, _logger, expected);
         }
         finally
         {
@@ -504,7 +529,7 @@ internal sealed partial class ExcelBatch : IExcelBatch, IExcelBatchTeardownState
 
     }
 
-    internal void DetachApplication()
+    internal void DetachApplication(bool quitIfEmpty = false, IReadOnlyList<string>? workbookIds = null)
     {
         if (_attachedApplication is null)
             throw new InvalidOperationException("Only an attached application can be detached.");
@@ -514,17 +539,51 @@ internal sealed partial class ExcelBatch : IExcelBatch, IExcelBatchTeardownState
                 return;
             lock (_readinessLock)
             {
-                lock (_statusLock)
+                if (_disposed == 0)
                 {
-                    if (_disposed == 0)
+                    ConfirmReadinessBeforeDetach(workbookIds);
+                    ThrowIfApplicationWorkPending();
+                    var quit = quitIfEmpty && CanQuitEmptyOwnedApplication();
+                    lock (_statusLock)
                     {
                         ThrowIfApplicationWorkPending();
+                        _quitEmptyOwnedApplication = quit;
                         Interlocked.Exchange(ref _disposed, 1);
                     }
                 }
             }
             CompleteDispose();
         }
+    }
+
+    // A status request can return Unknown after 200 ms while its STA read
+    // is still finishing. Hold _readinessLock to exclude new probes. The read
+    // may need _statusLock. Never wait for a user operation here.
+    private void ConfirmReadinessBeforeDetach(IReadOnlyList<string>? workbookIds)
+    {
+        if (!_startupCompletion.IsCompletedSuccessfully || OperationStatus.ExecutionPending)
+            return;
+
+        var check = new ReleaseReadiness();
+        if (_readinessTask is { IsCompleted: false } inspection)
+        {
+            BeforeDetachReadinessWaitHookForTests?.Invoke();
+            if (Task.WaitAny([inspection], check.Remaining) < 0)
+                throw new ExcelBusyException(
+                    "Cannot disconnect: Excel readiness inspection is still pending. The session remains connected.");
+            var state = inspection.GetAwaiter().GetResult();
+            if (workbookIds is { Count: > 0 } && _readinessOperationStartedAtUtc == OperationStatus.StartedAtUtc
+                && (_readinessSelectionId is null || workbookIds.Contains(_readinessSelectionId)))
+                ExcelBusyException.ThrowIfNotReady(state, "shutdown", this);
+        }
+
+        // Only check attached selections. The worker already checked some or all of them
+        // before committing release. A new dialog can still block the actual disconnect.
+        if (workbookIds is null || !IsExcelProcessAlive())
+            return;
+        ExcelBusyException.ThrowIfNotReady(GetExecutionPreflightState(), "shutdown", this);
+        foreach (var workbookId in workbookIds)
+            ExcelBusyException.ThrowIfNotReady(GetReleaseState(check, workbookId), "shutdown", this);
     }
 
     private void ThrowIfApplicationWorkPending()
@@ -537,17 +596,15 @@ internal sealed partial class ExcelBatch : IExcelBatch, IExcelBatchTeardownState
         }
     }
 
-    internal bool QuitOwnedApplicationIfEmpty()
+    private bool CanQuitEmptyOwnedApplication()
     {
-        if (_disposed != 0 || _attachedApplication is null
-            || _excelProcessIdentity is not { } identity
+        if (_excelProcessIdentity is not { } identity
             || !SessionManager.IsExcelProcessTracked(identity)
             || !IsExcelProcessAlive())
         {
             return false;
         }
 
-        ThrowIfApplicationWorkPending();
         RecoverTimedOutOperation();
         var empty = ExcelBatchWait.Execute(this, TimeSpan.FromSeconds(2), (_, _) =>
         {
@@ -568,10 +625,8 @@ internal sealed partial class ExcelBatch : IExcelBatch, IExcelBatchTeardownState
         if (!empty)
             return false;
 
-        _quitEmptyOwnedApplication = true;
         if (BeforeEmptyApplicationDetachHookForTests is { } beforeDetach)
             Execute((_, _) => beforeDetach(_excel!));
-        DetachApplication();
         return true;
     }
 
@@ -589,13 +644,15 @@ internal sealed partial class ExcelBatch : IExcelBatch, IExcelBatchTeardownState
         TimeSpan? startupTimeout = null,
         bool deferStartup = false,
         RunningExcelWindows.ApplicationWindow? attachedApplication = null,
-        SessionDiagnostics.TimingCollection? workbookTestTimings = null)
+        SessionDiagnostics.TimingCollection? workbookTestTimings = null,
+        bool managedTemporaryBatch = false)
     {
         if (workbookPaths == null || workbookPaths.Length == 0)
             throw new ArgumentException("At least one workbook path is required", nameof(workbookPaths));
 
         _attachedApplication = attachedApplication;
 
+        IsManagedTemporaryBatch = managedTemporaryBatch;
         _openingLocations = workbookPaths;
         _allWorkbookPaths = attachedApplication is null
             ? workbookPaths.Select(WorkbookLocation.Normalize).ToArray()
@@ -837,10 +894,12 @@ internal sealed partial class ExcelBatch : IExcelBatch, IExcelBatchTeardownState
                             }
 
                             BeforeNewWorkbookSaveHookForTests?.Invoke();
-                            _shutdownCts.Token.ThrowIfCancellationRequested();
-                            wb.SaveAs(startupStagedFile,
-                                _isMacroEnabled ? ComInteropConstants.XlOpenXmlWorkbookMacroEnabled : ComInteropConstants.XlOpenXmlWorkbook,
-                                CreateBackup: false, AddToMru: false);
+                            using (WorkbookSaveLease.Acquire(startupStagedFile, _shutdownCts.Token))
+                            {
+                                wb.SaveAs(startupStagedFile,
+                                    _isMacroEnabled ? ComInteropConstants.XlOpenXmlWorkbookMacroEnabled : ComInteropConstants.XlOpenXmlWorkbook,
+                                    CreateBackup: false, AddToMru: false);
+                            }
                             if (!wb.Saved || new FileInfo(startupStagedFile).Length == 0 ||
                                 !string.Equals(wb.Name, Path.GetFileName(startupStagedFile), StringComparison.OrdinalIgnoreCase))
                                 throw new IOException("Excel did not confirm the staged workbook save.");
@@ -869,6 +928,8 @@ internal sealed partial class ExcelBatch : IExcelBatch, IExcelBatchTeardownState
                                     path, UpdateLinks: 0, ReadOnly: _openReadOnly,
                                     IgnoreReadOnlyRecommended: true, Notify: false, AddToMru: false);
                             tempWorkbooks[normalizedPath] = wb;
+                            if (!WorkbookLocation.IsRemote(normalizedPath))
+                                SyncedLocations.Record(normalizedPath, wb.FullName);
                             if (publishedIdentity is not null)
                             {
                                 WorkbookCreationPublication.ConfirmIdentity(normalizedPath, publishedIdentity);
@@ -1252,6 +1313,7 @@ internal sealed partial class ExcelBatch : IExcelBatch, IExcelBatchTeardownState
         return () =>
         {
             workbooks.Remove(previousPath);
+            SyncedLocations.Forget(previousPath);
             workbooks[normalizedPath] = workbook;
             _allWorkbookPaths[index] = normalizedPath;
             if (updatedContext is not null)
@@ -1268,7 +1330,7 @@ internal sealed partial class ExcelBatch : IExcelBatch, IExcelBatchTeardownState
     public int? ExcelProcessId => _excelProcessId;
 
     internal ExcelProcessIdentity? ProcessIdentity => _excelProcessIdentity;
-    internal bool OwnedProcessLeftOpen => _ownedProcessLeftOpen;
+    public bool OwnedProcessExitConfirmed { get; private set; }
 
     // Observation is diagnostic only; the ownership guard still controls teardown.
     internal ExcelNativeProcessObservation? ProcessObservation =>
@@ -1304,6 +1366,7 @@ internal sealed partial class ExcelBatch : IExcelBatch, IExcelBatchTeardownState
 
     private void RecordAndRetireNativeExit()
     {
+        OwnedProcessExitConfirmed = true;
         var observer = Volatile.Read(ref _nativeProcessObserver);
         if (observer is null)
             return;
@@ -1859,9 +1922,90 @@ internal sealed partial class ExcelBatch : IExcelBatch, IExcelBatchTeardownState
         }
     }
 
+    internal static bool MatchesLocation(string expected, string fullName)
+    {
+        var current = GetWorkbookLocation(fullName);
+        return string.Equals(expected, current, StringComparison.OrdinalIgnoreCase)
+            || WorkbookLocation.MatchesReportedLocation(expected, current);
+    }
+
+    private string VerifyTransferLocation(Excel.Workbook workbook, string path)
+    {
+        var expected = SyncedLocations.RegisteredLocation(path);
+        string fullName;
+        try
+        {
+            fullName = workbook.FullName;
+        }
+        catch (Exception ex) when (ex is COMException or InvalidComObjectException)
+        {
+            throw new InvalidOperationException(
+                "Excel could not verify a transfer workbook location. This save was not requested. Check both workbooks before retrying.", ex);
+        }
+        if (!MatchesLocation(expected, fullName))
+            throw new InvalidOperationException(
+                "A workbook in this transfer changed location. Run session discover and check both paths before saving.");
+        return fullName;
+    }
+
+    internal bool SaveTrackedWorkbook(Excel.Workbook workbook, string path, CancellationToken token,
+        bool observeSave = true, bool onlyIfNeeded = false, SessionDescriptor? expected = null)
+    {
+        string? verifiedLocation = null;
+        if (IsManagedTemporaryBatch)
+        {
+            // Even a clean, skipped target must still identify the registered file
+            // before a recovery save may persist the deletion in the source.
+            bool skip = onlyIfNeeded && !NeedsSave(workbook);
+            // The sheet has already changed in memory. An inconclusive path
+            // read must leave the required save pending, even on a clean book.
+            if (!skip)
+                MarkSavePending(workbook);
+            verifiedLocation = VerifyTransferLocation(workbook, path);
+            if (skip)
+                return false;
+        }
+        try
+        {
+            ExcelShutdownService.SaveWorkbookWithTimeout(
+                workbook, Path.GetFileName(path), _logger, token, observeSave, verifiedLocation, expected);
+        }
+        catch (WorkbookSaveIncompleteException)
+        {
+            MarkSavePending(workbook);
+            throw;
+        }
+        ConfirmSave(workbook);
+        return true;
+    }
+
+    private bool NeedsSave(Excel.Workbook workbook) => _unconfirmedSaves.Contains(workbook) || !workbook.Saved;
+
+    internal void MarkSavePending(Excel.Workbook workbook)
+    {
+        if (_attachedApplication is null)
+            _unconfirmedSaves.Add(workbook);
+    }
+
+    internal void ConfirmSave(Excel.Workbook workbook) => _unconfirmedSaves.Remove(workbook);
+
+    internal void EnsureTransferDestinationSaved(Excel.Workbook workbook)
+    {
+        if (!IsManagedTemporaryBatch || _allWorkbookPaths.Length != 2 || !ReferenceEquals(workbook, _workbook))
+            return;
+        var path = _allWorkbookPaths[1];
+        if (!_workbooks!.TryGetValue(path, out var destination) || NeedsSave(destination))
+        {
+            throw new InvalidOperationException(
+                "Cannot use Save As on the source before the transfer destination is saved. Inspect both workbooks, " +
+                "then use a session save to write the destination first.");
+        }
+        VerifyTransferLocation(destination, path);
+    }
+
     public void Save(CancellationToken cancellationToken = default) => Save(cancellationToken, observeSave: false);
 
-    internal void Save(CancellationToken cancellationToken, bool observeSave)
+    internal void Save(CancellationToken cancellationToken, bool observeSave, SessionDescriptor? expected = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         ObjectDisposedException.ThrowIf(_disposed != 0, nameof(ExcelBatch));
@@ -1871,6 +2015,7 @@ internal sealed partial class ExcelBatch : IExcelBatch, IExcelBatchTeardownState
         ExcelBusyException.ThrowIfNotReady(GetExecutionPreflightState(), "save", this);
         Execute((ctx, ct) =>
         {
+            expected?.VerifyRevision(LocationRevision);
             if (!ExcelShutdownService.IsWorkbookOpen(_excel!, _workbook!))
             {
                 throw new InvalidOperationException(
@@ -1886,22 +2031,23 @@ internal sealed partial class ExcelBatch : IExcelBatch, IExcelBatchTeardownState
                 // The path slots follow Save As, unlike dictionary enumeration order.
                 if (_workbooks!.Count != _allWorkbookPaths.Length)
                     throw new InvalidOperationException("Cannot save an incomplete set of workbooks. Inspect the remaining workbooks before continuing.");
+                bool targetSaved = false;
                 for (int i = _allWorkbookPaths.Length - 1; i >= 0; i--)
                 {
-                    var path = _allWorkbookPaths[i];
-                    var workbook = _workbooks[path];
-                    if (!workbook.Saved)
-                        ExcelShutdownService.SaveWorkbookWithTimeout(
-                            workbook, Path.GetFileName(path), _logger, ct);
+                    try
+                    {
+                        var path = _allWorkbookPaths[i];
+                        if (SaveTrackedWorkbook(_workbooks[path], path, ct, onlyIfNeeded: true))
+                            targetSaved = _allWorkbookPaths.Length == 2 && i == 1;
+                    }
+                    catch (Exception ex) when (targetSaved)
+                    {
+                        throw ExcelExecutionFailureContext.AfterTransferTargetSave(ex);
+                    }
                 }
                 return 0;
             }
-            ExcelShutdownService.SaveWorkbookWithTimeout(
-                _workbook!,
-                Path.GetFileName(_workbookPath),
-                _logger,
-                ct,
-                observeSave);
+            SaveTrackedWorkbook(_workbook!, _workbookPath, ct, observeSave, expected: SyncedLocations.ForSelection(expected));
             return 0;
         }, cancellationToken);
     }
@@ -1933,9 +2079,16 @@ internal sealed partial class ExcelBatch : IExcelBatch, IExcelBatchTeardownState
     public WorkbookRefreshState GetRefreshState() =>
         GetRefreshState(ReadRefreshState, selectionId: null);
 
+    internal WorkbookRefreshState GetReleaseState(ReleaseReadiness check, string? selectionId) =>
+        check.Remaining == TimeSpan.Zero
+            ? WorkbookRefreshState.Unknown
+            : GetRefreshState(selectionId is null ? ReadRefreshState : () => ReadAttachedWorkbookRefreshState(selectionId),
+                selectionId, check);
+
     private WorkbookRefreshState GetRefreshState(
         Func<WorkbookRefreshState> readRefreshState,
-        string? selectionId = null)
+        string? selectionId = null,
+        ReleaseReadiness? release = null)
     {
         if (_operationTimedOut)
         {
@@ -1950,18 +2103,26 @@ internal sealed partial class ExcelBatch : IExcelBatch, IExcelBatchTeardownState
             return WorkbookRefreshState.Unknown;
         try
         {
-            if (_readinessTask is { IsCompleted: false })
-                return WorkbookRefreshState.Unknown;
-            if (_readinessTask is { IsCompleted: true } previous)
+            if (_readinessTask is { } previous)
             {
+                if (!previous.IsCompleted && (release is null || Task.WaitAny([previous], release.Remaining) < 0))
+                    return WorkbookRefreshState.Unknown;
                 _readinessTask = null;
                 if (string.Equals(_readinessSelectionId, selectionId, StringComparison.Ordinal)
                     && _readinessOperationStartedAtUtc == OperationStatus.StartedAtUtc)
-                    return previous.GetAwaiter().GetResult();
-
-                if (previous.Exception is { } staleFailure)
+                {
+                    // A late poll can answer the next poll. Shutdown needs a new check, even
+                    // without an intervening command, since a dialog or refresh can end on its own.
+                    var observed = previous.GetAwaiter().GetResult();
+                    if (release is null)
+                        return observed;
+                }
+                else if (previous.Exception is { } staleFailure)
                     _logger.LogDebug(staleFailure, "An older Excel readiness inspection failed after its selection or operation changed");
             }
+            var timeout = release?.Remaining ?? TimeSpan.FromMilliseconds(200);
+            if (timeout <= TimeSpan.Zero)
+                return WorkbookRefreshState.Unknown;
             var completion = new TaskCompletionSource<WorkbookRefreshState>(
                 TaskCreationOptions.RunContinuationsAsynchronously);
             var inspectedOperation = OperationStatus.StartedAtUtc;
@@ -1984,7 +2145,7 @@ internal sealed partial class ExcelBatch : IExcelBatch, IExcelBatchTeardownState
             try
             {
                 // A started COM scan stays owned, but never holds a status request open.
-                var state = completion.Task.WaitAsync(TimeSpan.FromMilliseconds(200)).GetAwaiter().GetResult();
+                var state = completion.Task.WaitAsync(timeout).GetAwaiter().GetResult();
                 _readinessTask = null;
                 return state;
             }
@@ -2053,6 +2214,7 @@ internal sealed partial class ExcelBatch : IExcelBatch, IExcelBatchTeardownState
 
     private WorkbookRefreshState ReadAttachedWorkbookRefreshState(string workbookId)
     {
+        BeforeAttachedRefreshStateReadHookForTests?.Invoke(workbookId);
         BeforeRefreshStateReadHookForTests?.Invoke();
         var dialogState = ReadDialogState();
         if (dialogState != WorkbookRefreshState.Ready)
@@ -2080,7 +2242,7 @@ internal sealed partial class ExcelBatch : IExcelBatch, IExcelBatchTeardownState
 
     public void Close() => Close(saveChanges: false);
 
-    internal void Close(bool saveChanges)
+    internal void Close(bool saveChanges, SessionDescriptor? expected = null)
     {
         lock (_disposeLock)
         {
@@ -2094,11 +2256,12 @@ internal sealed partial class ExcelBatch : IExcelBatch, IExcelBatchTeardownState
 
             ExecuteForRetainedWorkbook((_, _) =>
             {
+                expected?.VerifyRevision(LocationRevision);
                 ForgetWorkbooksClosedInExcel();
                 if (_workbooks!.Count > 0 && MacroReopenQuarantine is { } quarantine)
                     throw new InvalidOperationException(quarantine);
                 ExcelBusyException.ThrowIfNotReady(ReadRefreshState(), "close", this);
-                CloseOwnedWorkbooksBeforeShutdown(saveChanges: saveChanges);
+                CloseOwnedWorkbooksBeforeShutdown(saveChanges: saveChanges, expected: expected);
                 Interlocked.Exchange(ref _disposed, 1);
                 _shutdownCts.Cancel();
                 _workQueue.Writer.TryComplete();
@@ -2276,7 +2439,8 @@ internal sealed partial class ExcelBatch : IExcelBatch, IExcelBatchTeardownState
         }
     }
 
-    private void CloseOwnedWorkbooksBeforeShutdown(bool onlySaved = false, bool saveChanges = false)
+    private void CloseOwnedWorkbooksBeforeShutdown(bool onlySaved = false, bool saveChanges = false,
+        SessionDescriptor? expected = null)
     {
         if (_excel is null || _workbooks is null)
             throw new InvalidOperationException("Owned Excel workbooks are not initialized.");
@@ -2285,15 +2449,21 @@ internal sealed partial class ExcelBatch : IExcelBatch, IExcelBatchTeardownState
         foreach (var entry in _workbooks.ToArray())
         {
             var workbook = entry.Value;
-            if (onlySaved && !workbook.Saved)
+            if (onlySaved && NeedsSave(workbook))
                 continue;
             try
             {
                 ExcelShutdownService.CloseWorkbookAndConfirm(
-                    workbook, _excel, onlySaved ? null : saveChanges, entry.Key, _logger);
+                    workbook, _excel, onlySaved ? null : saveChanges,
+                    onlySaved ? SyncedLocations.RegisteredLocation(entry.Key) : entry.Key, _logger, SyncedLocations.ForSelection(expected));
             }
-            catch (Exception ex) when (_closedWorkbookPathsDuringShutdown.Count > 0)
+            catch (Exception ex) when (ex is WorkbookSaveIncompleteException || _closedWorkbookPathsDuringShutdown.Count > 0)
             {
+                // A late edit can trigger another save inside CloseWorkbookAndConfirm.
+                if (ex is WorkbookSaveIncompleteException)
+                    MarkSavePending(workbook);
+                if (_closedWorkbookPathsDuringShutdown.Count == 0)
+                    throw;
                 var closedNames = _closedWorkbookPathsDuringShutdown
                     .Select(Path.GetFileName)
                     .ToArray();
@@ -2353,6 +2523,7 @@ internal sealed partial class ExcelBatch : IExcelBatch, IExcelBatchTeardownState
 
     private void ForgetTrackedWorkbook(Excel.Workbook workbook, ExcelCapabilities? capabilities)
     {
+        _unconfirmedSaves.Remove(workbook);
         if (ReferenceEquals(_workbook, workbook))
         {
             _workbook = null;
@@ -2387,7 +2558,7 @@ internal sealed partial class ExcelBatch : IExcelBatch, IExcelBatchTeardownState
         return paths;
     }
 
-    internal bool IsManagedTemporaryBatch { get; set; }
+    internal bool IsManagedTemporaryBatch { get; }
 
     public void Dispose()
     {
@@ -2421,7 +2592,7 @@ internal sealed partial class ExcelBatch : IExcelBatch, IExcelBatchTeardownState
         }
     }
 
-    private void CompleteDispose()
+    private void FinishStaShutdown()
     {
         lock (_statusLock)
         {
@@ -2445,6 +2616,14 @@ internal sealed partial class ExcelBatch : IExcelBatch, IExcelBatchTeardownState
             }
             _teardownCompletion.Task.GetAwaiter().GetResult();
         });
+    }
+
+    private void CompleteDispose()
+    {
+        // Under _disposeLock a second disposal can recheck the same process after Quit.
+        var recheck = _excelProcessIdentity is { } current && _exitGracePeriodUsedFor == current;
+        if (!recheck)
+            FinishStaShutdown();
 
         var ownsProcess = _attachedApplication is null || _quitEmptyOwnedApplication;
         if (_excelProcessIdentity is { } identity && ownsProcess)
@@ -2458,8 +2637,9 @@ internal sealed partial class ExcelBatch : IExcelBatch, IExcelBatchTeardownState
             {
                 // Quit returning does not establish native process exit. Keep
                 // ownership and recoverable teardown state until exit is known.
+                _exitGracePeriodUsedFor = identity;
                 FinalizeOwnedProcessTeardown(identity,
-                    OwnedProcessExitConfirmationHookForTests ?? WaitForOwnedProcessExit,
+                    recheck ? OwnedProcessGuard.TryConfirmExited : OwnedProcessExitConfirmationHookForTests ?? WaitForOwnedProcessExit,
                     RecordAndRetireNativeExit);
             }
         }
@@ -2563,4 +2743,33 @@ internal sealed partial class ExcelBatch : IExcelBatch, IExcelBatchTeardownState
         return true;
     }
 
+}
+
+// Excel can report a SharePoint URL for a file opened from a synced local folder.
+// Keep the observed pair private to this batch. Never infer identity from the file name.
+internal sealed class SyncedWorkbookLocations
+{
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> _locations =
+        new(StringComparer.OrdinalIgnoreCase);
+
+    internal void Record(string path, string fullName)
+    {
+        if (!WorkbookLocation.IsRemote(path) && WorkbookLocation.IsRemote(fullName))
+            _locations[WorkbookLocation.Normalize(path)] = WorkbookLocation.Normalize(fullName);
+        else
+            Forget(path);
+    }
+
+    internal void Forget(string path) => _locations.TryRemove(path, out _);
+
+    internal string RegisteredLocation(string path)
+    {
+        var registered = WorkbookLocation.Normalize(path);
+        return _locations.GetValueOrDefault(registered) ?? registered;
+    }
+
+    internal SessionDescriptor? ForSelection(SessionDescriptor? selected) =>
+        selected?.FilePath is { } path && _locations.TryGetValue(path, out var reported)
+            ? selected with { FilePath = reported }
+            : selected;
 }

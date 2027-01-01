@@ -1,6 +1,7 @@
 using Sbroenne.ExcelMcp.Core.Commands;
 using Sbroenne.ExcelMcp.Core.Commands.Chart;
 using Sbroenne.ExcelMcp.Core.Commands.Workbook;
+using Sbroenne.ExcelMcp.Core.Models;
 using Xunit;
 
 namespace Sbroenne.ExcelMcp.Core.Tests.Unit;
@@ -36,7 +37,7 @@ public sealed class WorkbookOutputValidationTests
         var calls = new List<string>();
         var restoreFailure = new InvalidOperationException("Alert restoration failed.");
 
-        var failure = Assert.Throws<InvalidOperationException>(() => WorkbookCommands.CompleteSaveAs(
+        var failure = Assert.Throws<OperationCompletionUnconfirmedException>(() => WorkbookCommands.CompleteSaveAs(
             () =>
             {
                 calls.Add("restore");
@@ -46,7 +47,16 @@ public sealed class WorkbookOutputValidationTests
             null));
 
         Assert.Equal(["restore", "reconcile"], calls);
-        Assert.Same(restoreFailure, failure);
+        Assert.Same(restoreFailure, failure.InnerException);
+    }
+
+    [Fact]
+    public void SaveAs_WhenFullNameCannotBeRead_LeavesTheWriteUnconfirmed()
+    {
+        var pathFailure = new InvalidOperationException("Reading the workbook path failed.");
+        var failure = Assert.Throws<OperationCompletionUnconfirmedException>(() =>
+            WorkbookCommands.CompleteSaveAs(() => { }, () => throw pathFailure, null));
+        Assert.Same(pathFailure, failure.InnerException);
     }
 
     [Fact]
@@ -56,11 +66,12 @@ public sealed class WorkbookOutputValidationTests
         var restoreFailure = new InvalidOperationException("Alert restoration failed.");
         var reconcileFailure = new InvalidOperationException("Reading the workbook path failed.");
 
-        var failure = Assert.Throws<AggregateException>(() => WorkbookCommands.CompleteSaveAs(
+        var unconfirmed = Assert.Throws<OperationCompletionUnconfirmedException>(() => WorkbookCommands.CompleteSaveAs(
             () => throw restoreFailure,
             () => throw reconcileFailure,
             saveFailure));
 
+        var failure = Assert.IsType<AggregateException>(unconfirmed.InnerException);
         var saveAndRestoreFailures = Assert.IsType<AggregateException>(failure.InnerExceptions[0]);
         Assert.Equal([saveFailure, restoreFailure], saveAndRestoreFailures.InnerExceptions);
         Assert.Same(reconcileFailure, failure.InnerExceptions[1]);

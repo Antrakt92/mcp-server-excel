@@ -23,6 +23,7 @@
 
   <ItemGroup>
     <Compile Include="..\Shared\ConfiguredIrmFactAttribute.cs" Link="Helpers\ConfiguredIrmFactAttribute.cs" />
+    <Compile Include="..\Shared\ExcelExitChecks.cs" Link="Helpers\ExcelExitChecks.cs" />
     <Compile Include="..\Shared\TestRunExcelLeftoverCheck.cs" Link="Helpers\TestRunExcelLeftoverCheck.cs" />
     <Compile Include="..\Shared\ExcelLeftoverTestFramework.cs" Link="Helpers\ExcelLeftoverTestFramework.cs" />
     <Compile Include="..\Shared\TestClassificationArchitectureTests.cs" Link="Helpers\TestClassificationArchitectureTests.cs" />

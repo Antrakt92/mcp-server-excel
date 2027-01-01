@@ -14,6 +14,89 @@ public sealed partial class PersistentServiceConnectionTests
         [(int)Excel.XlColumnDataType.xlTextFormat, (int)Excel.XlColumnDataType.xlGeneralFormat];
 
     [Theory]
+    [InlineData("connection.refresh")]
+    [InlineData("workbook.refresh-all")]
+    public async Task LegacyImport_BeforeRefreshCancellation_StopsRefresh(string command)
+    {
+        var batch = _fixture.BatchToken;
+        var imports = new Dictionary<string, (string Sheet, string Query)>(StringComparer.Ordinal);
+        int count = command == "workbook.refresh-all" ? 2 : 1;
+        for (int index = 0; index < count; index++)
+        {
+            string sheet = _fixture.CreateTestSheet(batch);
+            string query = UniqueConnectionName("CancelRefresh");
+            string connection = CreateLegacyImport(false, sheet, query);
+            _fixture.RegisterConnectionForCleanup(connection);
+            imports.Add(connection, (sheet, query));
+            Assert.Equal("Selected", RequireSuccess(_commands.GetValues(batch, sheet, "A2")).Values[0][0]);
+            string source = RequireSuccess(_queryTables.View(batch, sheet, query)).Connection;
+            Assert.StartsWith("TEXT;", source, StringComparison.OrdinalIgnoreCase);
+            File.WriteAllText(source[5..], "Name;Amount\r\nReloaded;29\r\n");
+        }
+
+        // Both list and refresh-all walk Excel's Connections collection in index order.
+        var ordered = RequireSuccess(_connections.List(batch)).Connections;
+        Assert.Equal(count, ordered.Count);
+        Assert.All(ordered, connection => Assert.Contains(connection.Name, imports.Keys));
+        string connectionName = ordered[0].Name;
+        var first = imports[connectionName];
+        object args = command == "connection.refresh" ? new { connectionName } : new { };
+        int eventCount = 0;
+        Excel.RefreshEvents_BeforeRefreshEventHandler veto = (ref bool cancel) =>
+        {
+            eventCount++;
+            cancel = true;
+        };
+        Excel.QueryTable? watched = null;
+        try
+        {
+            _fixture.ExecuteRawVerification((context, _) =>
+            {
+                Excel.Worksheet? sheet = null;
+                Excel.QueryTables? tables = null;
+                try
+                {
+                    sheet = ComUtilities.FindSheet(context.Book, first.Sheet);
+                    Assert.NotNull(sheet);
+                    tables = sheet.QueryTables;
+                    watched = tables.Item(first.Query);
+                    watched.BeforeRefresh += veto;
+                }
+                finally
+                {
+                    ComUtilities.Release(ref tables);
+                    ComUtilities.Release(ref sheet);
+                }
+            });
+
+            var failure = await _fixture.SendForFailureAsync(command, args);
+            Assert.Equal(1, eventCount);
+            foreach (var target in imports.Values)
+                Assert.Equal("Selected", RequireSuccess(_commands.GetValues(batch, target.Sheet, "A2")).Values[0][0]);
+            Assert.Equal("Cancelled", failure.ErrorCategory);
+        }
+        finally
+        {
+            _fixture.ExecuteRawVerification((_, _) =>
+            {
+                try
+                {
+                    if (watched != null)
+                        watched.BeforeRefresh -= veto;
+                }
+                finally
+                {
+                    ComUtilities.Release(ref watched);
+                }
+            });
+        }
+
+        _fixture.Send(command, args);
+        foreach (var target in imports.Values)
+            Assert.Equal("Reloaded", RequireSuccess(_commands.GetValues(batch, target.Sheet, "A2")).Values[0][0]);
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public void LegacyImport_ConnectionSettings_PreserveExtractionDefinition(bool web)

@@ -92,10 +92,17 @@ excelcli -q vba read --session $session --module-name Module1 --procedure-name G
 excelcli -q vba read --session $session --module-name Module1 --start-line 1 --line-count 40
 ```
 
-The result includes `startLine`, `returnedLineCount`, `hasMore`, and
-`nextStartLine`. When a procedure is longer than 500 lines, use `nextStartLine`
-to read the next part. A procedure read also returns `sourceHash`; keep it to
-guard a later edit against changes made since the read.
+Keep the procedure's `sourceHash` for the edit. The first page covers at most
+500 lines. If `hasMore` is true, the first unread line is `nextStartLine`.
+Calculate the end once as `startLine + totalLineCount` from the procedure read.
+Request up to 500 lines at a time with `--start-line` and `--line-count`,
+stopping before that end. Advance by `returnedLineCount`. A line read reports
+`hasMore` and a hash for its own range only.
+
+For example, a 1,102-line procedure starting at line 7 needs two more reads
+after the first page. Read 500 lines from 507, then 102 from 1007. Line 1109
+may belong to the next procedure. If the code changes while you read, start
+again with a fresh procedure read.
 
 ## Run a macro
 

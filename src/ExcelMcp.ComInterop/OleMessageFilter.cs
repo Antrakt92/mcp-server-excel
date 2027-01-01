@@ -151,9 +151,25 @@ public sealed partial class OleMessageFilter : IOleMessageFilter
         _isRegistered = false;
     }
 
-    private static nint CreateInterfacePointer(object filter) =>
-        CreateInterfacePointerForTests?.Invoke(filter)
-        ?? s_comWrappers.GetOrCreateComInterfaceForObject(filter, CreateComInterfaceFlags.None);
+    private static nint CreateInterfacePointer(object filter)
+    {
+        if (CreateInterfacePointerForTests is not null)
+            return CreateInterfacePointerForTests(filter);
+
+        // CoRegisterMessageFilter invokes IMessageFilter methods on the supplied pointer.
+        // ComWrappers returns IUnknown, whose vtable need not be the same.
+        var unknown = s_comWrappers.GetOrCreateComInterfaceForObject(filter, CreateComInterfaceFlags.None);
+        try
+        {
+            var iid = typeof(IOleMessageFilter).GUID;
+            Marshal.ThrowExceptionForHR(Marshal.QueryInterface(unknown, in iid, out var messageFilter));
+            return messageFilter;
+        }
+        finally
+        {
+            Marshal.Release(unknown);
+        }
+    }
 
     private static (int Result, nint PreviousFilter) RegisterMessageFilter(nint filterPointer)
     {

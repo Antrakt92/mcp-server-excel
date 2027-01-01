@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
+using Sbroenne.ExcelMcp.ComInterop.Session;
 using Sbroenne.ExcelMcp.Core.Models;
 using Sbroenne.ExcelMcp.Generated;
 
@@ -50,6 +51,16 @@ public sealed class ServiceRequest
     internal static bool RequestsCloseSave(string command, string? args) =>
         command == "session.close" && ServiceRegistry.DeserializeArgs<SessionCloseArgs>(args)?.Save == true;
 
+    // Bound by the tray and carried on the private worker call, never a public command argument.
+    internal SessionDescriptor? ExpectedCloseTarget { get; set; }
+    internal static ServiceRequest CloseFromTray(SessionDescriptor selected, bool save) => new()
+    {
+        Command = "session.close",
+        SessionId = selected.SessionId,
+        Args = JsonSerializer.Serialize(new { save }),
+        ExpectedCloseTarget = selected
+    };
+
     // Host-only cancellation of this request's unstarted Excel work; never serialized.
     internal CancellationToken CallerCancellation { get; set; }
     internal Task? LateNativeCompletion { get; set; }
@@ -97,6 +108,26 @@ public sealed class ServiceResponse
     private const string InvalidStartup = "Workbook startup returned no valid session ID. Inspect session status before continuing.";
 
     private static bool StartsSession(string command) => command is "session.open" or "session.create" or "session.attach";
+
+    // A later close with save=false would discard edits even if a save was
+    // refused before dispatch and therefore returned no partial state.
+    internal static bool StopBatchAfterFailure(string canonicalCommand, JsonElement? args, ResultJson? result = null) =>
+        canonicalCommand is "session.save" or "workbook.save-as" or "workbook.save-copy-as" ||
+        (canonicalCommand == "session.close" && args is { ValueKind: JsonValueKind.Object } close &&
+            close.TryGetProperty("save", out var save) && save.ValueKind == JsonValueKind.True) ||
+        (result is { MustStopBatch: true } && canonicalCommand is not ("service.status" or "service.ping"));
+
+    // Both adapters use the dispatched command and the validated result to update the batch default.
+    internal static string? NextBatchSession(string canonicalCommand, ResultJson outcome, string? activeSession, string? targetSession)
+    {
+        if (!outcome.Success)
+            return activeSession;
+        if (activeSession is null && StartsSession(canonicalCommand))
+            return outcome.Data?["sessionId"]?.GetValue<string>();
+        if (canonicalCommand == "session.close" && string.Equals(targetSession, activeSession, StringComparison.OrdinalIgnoreCase))
+            return null;
+        return activeSession;
+    }
 
     private ResultJson ReadPayload(string command, JsonDocumentOptions options, string? requestSessionId = null, bool closeWithSave = false)
     {
@@ -270,11 +301,19 @@ public sealed class ServiceResponse
     internal ServiceResponse WithCompletionFailure(ServiceRequest request, Exception error)
     {
         bool completionUnconfirmed;
+        JsonObject? save = null;
+        bool? targetSaveConfirmed = null;
         string? result = Result;
         try
         {
-            completionUnconfirmed = ReadPayload(request.Command, default, request.SessionId,
-                Success && ServiceRequest.RequestsCloseSave(request.Command, request.Args)).CompletionUnconfirmed;
+            var outcome = ReadPayload(request.Command, default, request.SessionId,
+                Success && ServiceRequest.RequestsCloseSave(request.Command, request.Args));
+            completionUnconfirmed = outcome.CompletionUnconfirmed;
+            // Keep the batch stop signal visible even if both worker and controller fail to record the reply.
+            var state = outcome.PartialState as JsonObject;
+            save = state?["save"] as JsonObject;
+            if (state?["targetSaveConfirmed"]?.GetValueKind() == JsonValueKind.True)
+                targetSaveConfirmed = true;
         }
         catch (JsonException)
         {
@@ -303,12 +342,29 @@ public sealed class ServiceResponse
             PartialState = JsonSerializer.Serialize(new
             {
                 outcome = completionUnconfirmed ? "unknown" : "completed",
+                save,
+                targetSaveConfirmed,
                 response = this,
                 message = completionUnconfirmed
                     ? "Workbook completion could not be confirmed, and recording the response failed. Inspect the affected session before continuing."
                     : "The workbook request finished, but recording its completion failed. Do not repeat workbook changes."
             }, ServiceProtocol.JsonOptions)
         };
+    }
+
+    // The worker and controller can each fail to record the preceding reply. Keep the
+    // original operation separate from both recording failures and retain any uncertainty.
+    internal (ServiceResponse Response, bool Unknown) ReadCompletion(Action<ServiceResponse>? onFailure = null)
+    {
+        var response = this;
+        bool unknown = false;
+        for (var depth = 0; depth < 2 && response.ReadCompletionFailure() is { } retained; depth++)
+        {
+            onFailure?.Invoke(response);
+            unknown |= !retained.CompletionKnown;
+            response = retained.Response;
+        }
+        return (response, unknown);
     }
 
     internal (ServiceResponse Response, bool CompletionKnown)? ReadCompletionFailure()

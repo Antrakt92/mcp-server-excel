@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Text.Json;
 using Sbroenne.ExcelMcp.CLI.Tests.Helpers;
 using Sbroenne.ExcelMcp.Core.Tests.Helpers;
+using Sbroenne.ExcelMcp.Tests.Shared;
 using Xunit;
 using Xunit.Abstractions;
 
@@ -25,6 +26,7 @@ public sealed class CliDaemonLifecycleRegressionTests : IAsyncLifetime, IClassFi
     private readonly TempDirectoryFixture _fixture;
     private readonly string _uniquePipeName = $"excelmcp-daemon-lifecycle-{Guid.NewGuid():N}";
     private readonly ConcurrentDictionary<string, string> _activeSessions = new(StringComparer.Ordinal);
+    private readonly ExcelExitChecks _exits = new();
 
     public CliDaemonLifecycleRegressionTests(TempDirectoryFixture fixture, ITestOutputHelper output)
     {
@@ -51,6 +53,7 @@ public sealed class CliDaemonLifecycleRegressionTests : IAsyncLifetime, IClassFi
 
         await CaptureAsync(() => StopServiceAsync(environmentVariables: null, "cleanup-default-stop"));
         await CaptureAsync(() => StopServiceAsync(UniquePipeEnv, "cleanup-unique-stop"));
+        _exits.VerifyAndDispose(failures);
         if (failures.Count > 0)
         {
             throw new AggregateException("CLI daemon lifecycle cleanup failed.", failures);
@@ -108,6 +111,7 @@ public sealed class CliDaemonLifecycleRegressionTests : IAsyncLifetime, IClassFi
             Assert.True(File.Exists(workbookPath), $"Workbook should remain on disk for diagnostics and reopen validation: {workbookPath}");
             await AssertServiceHealthyAsync(environmentVariables: null, expectedSessionCount: 0, $"default-{iteration}-status-after-reopen-close");
         }
+        await VerifyCloseReceiptsAsync(environmentVariables: null);
     }
 
     [Fact(Timeout = 240000)]
@@ -152,6 +156,7 @@ public sealed class CliDaemonLifecycleRegressionTests : IAsyncLifetime, IClassFi
         }
 
         await AssertServiceHealthyAsync(environmentVariables, expectedSessionCount: 0, "concurrent-status-after-close");
+        await VerifyCloseReceiptsAsync(environmentVariables);
     }
 
     private string CreateNewWorkbookPath(string testName, int iteration)
@@ -170,6 +175,7 @@ public sealed class CliDaemonLifecycleRegressionTests : IAsyncLifetime, IClassFi
             var sessionId = json.RootElement.GetProperty("data").GetProperty("sessionId").GetString();
             Assert.False(string.IsNullOrWhiteSpace(sessionId), $"{diagnosticLabel} did not return a sessionId. Stdout: {result.Stdout}");
             _activeSessions.TryAdd(sessionId!, PipeNameFor(environmentVariables));
+            _exits.Track(sessionId!, json.RootElement.GetProperty("data"));
             return sessionId!;
         }
     }
@@ -219,8 +225,19 @@ public sealed class CliDaemonLifecycleRegressionTests : IAsyncLifetime, IClassFi
             ? ["session", "close", "--session", sessionId, "--save"]
             : new[] { "session", "close", "--session", sessionId };
 
-        await AssertSuccessAsync(args, environmentVariables, diagnosticLabel, timeoutMs: 45000);
-        _activeSessions.TryRemove(sessionId, out _);
+        var (_, json) = await RunJsonSuccessAsync(args, environmentVariables, diagnosticLabel, timeoutMs: 45000);
+        using (json)
+        {
+            _activeSessions.TryRemove(sessionId, out _);
+            ExcelExitChecks.RequireNoCloseWarnings(json.RootElement);
+        }
+    }
+
+    private async Task VerifyCloseReceiptsAsync(Dictionary<string, string>? environmentVariables)
+    {
+        var (_, json) = await RunJsonSuccessAsync(["session", "list"], environmentVariables, "close-receipts", timeoutMs: 10000);
+        using (json)
+            _exits.VerifyReceipts(json.RootElement.GetProperty("data"));
     }
 
     private async Task CloseAfterFailureAsync(
@@ -229,6 +246,9 @@ public sealed class CliDaemonLifecycleRegressionTests : IAsyncLifetime, IClassFi
         Dictionary<string, string>? environmentVariables,
         string diagnosticLabel)
     {
+        // A warning after a successful close must fail the test without replaying the close.
+        if (!_activeSessions.ContainsKey(sessionId))
+            return;
         var cleanup = await Record.ExceptionAsync(() =>
             CloseSessionAsync(sessionId, save: false, environmentVariables, diagnosticLabel));
         if (cleanup is not null)
@@ -288,6 +308,8 @@ public sealed class CliDaemonLifecycleRegressionTests : IAsyncLifetime, IClassFi
         _output.WriteLine($"[{diagnosticLabel}] Stdout: {result.Stdout}");
         _output.WriteLine($"[{diagnosticLabel}] Stderr: {result.Stderr}");
         Assert.Equal(0, result.ExitCode);
+        using var json = JsonDocument.Parse(result.Stdout);
+        ExcelExitChecks.RequireCleanServiceStop(json.RootElement);
     }
 
     private static string PipeNameFor(Dictionary<string, string>? environmentVariables)

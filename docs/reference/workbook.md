@@ -415,6 +415,14 @@ An event-like name is not proof of registration. Check `applicationMap.vbaStatus
 and `applicationMap.limitations` before using empty lists. Locked or inaccessible
 projects are never unlocked. No VBA source is returned by the map.
 
+Before editing worksheet VBA, find the tab by `name` in `applicationMap.worksheets`
+and use its `codeName` as the module name. A tab named `Sheet1` can belong to
+module `Sheet2`. Check the mapping again after copying a sheet to another workbook.
+A new workbook can have blank code names until Excel loads the VBA project.
+If you plan to edit a trusted XLSM copy, use `vba_read.list` and inspect again.
+Excel can create an empty VBA project during this step, so skip it for inspection
+alone. If the mapping is still unclear, stop before writing.
+
 Each collection is bounded by `max_items` (default 50, maximum 100). Shape and
 procedure limits apply across the selected scope. The VBA scan reads at most
 20,000 lines. Select one sheet to narrow shape results. VBA is workbook-wide.
@@ -546,19 +554,23 @@ cancelling the work queue or retiring the session, so it can be used and retried
 When `save=true`, saving may already have completed before this late refusal;
 that save is not rolled back.
 
-Service shutdown always stops the service. It closes saved workbooks that
-ExcelMcp opened and leaves unsaved ones open and visible without saving. When a
-workbook is busy, waiting for a prompt, or does not answer the shutdown request
-within the shutdown wait (the session's operation timeout, at most 30 seconds),
-shutdown leaves that Excel copy exactly as it is, makes it visible when
-possible, and reports it. After Excel answers, confirming that a closed Excel
-copy has fully exited can take longer than this wait. The MCP Server writes
-this report to its log;
-`excelcli service stop` returns it as `shutdownWarning`, and the CLI tray shows
-it after Exit. The tray process keeps its claim on the reported Excel copies
-until you close that report, so close it before attaching to them from a new
-service. The report names each Excel copy by process number and start
-time and says that nothing was saved, discarded, or terminated. Once shutdown
+Graceful shutdown closes saved workbooks opened by ExcelMcp. Unsaved
+workbooks are normally left open and visible. A busy Excel instance, a dialog,
+or an operation that outlasts the shutdown wait can leave a worker holding its
+workbook. Check the shutdown report and the service status before reconnecting.
+
+The MCP server logs shutdown warnings. `excelcli service stop` returns them in
+`data.shutdownWarning`, and the CLI tray records them on Exit next to the private
+tracking file as `<pipe-hash>.json.shutdown.txt`. The tray can exit before a
+notification is visible. You do not need to dismiss a report to reconnect.
+
+A warning can also concern an Excel process that has already exited.
+`ExcelExitAbnormal` indicates a nonzero exit code and `ExcelExitUnverified`
+means that the exit code could not be verified. Use the process number and
+start time to identify the affected instance. Check the saved file before
+continuing and avoid automatically repeating a confirmed save.
+
+Once shutdown
 has started, the service accepts only `service` commands. Simultaneous shutdown
 requests wait for the first one and do not repeat it. Shutdown never force-stops
 Excel. Use `excelcli session discover` and `excelcli session attach` from a new
@@ -653,9 +665,12 @@ MCP report `InvalidResponse` with an unknown outcome. A batch stops even if
 `stop_on_error` is off. Check the original session before closing or retrying.
 
 If a save returns `partialState.save`, `hasUnsavedChanges: true` means Excel
-still reports changes in the open workbook. `null` means the saved state could
-not be confirmed, even if the save call returned normally. The response marks
-the outcome as `unknown`, so a batch stops before the next command.
+still reports changes in the open workbook. `false` means Excel shows no
+pending edits but did not confirm the requested write. A save handler can
+cancel a save on an already clean workbook. A `null` flag means Excel's
+final state could not be confirmed. In both the `false` and `null` cases,
+the outcome is `unknown`. A failed save with `partialState.save` always stops
+the batch. This includes a successful disk write followed by new unsaved edits.
 `excelReportedSaveSucceeded`
 records what the target workbook's `AfterSave` event reported during the call,
 including a save from a nested Excel callback. `true` records a success report,
@@ -663,8 +678,9 @@ including a save from a nested Excel callback. `true` records a success report,
 means no result was observed. After a successful event or a normal return from
 Save, a failure to read the saved state does not trigger a repeat write. Check
 the actual saved file before retrying when its contents matter. A successful
-response with `saved: true` continues to report that Excel marked the workbook
-as saved after the call.
+response with `saved: true` requires a clean workbook and a positive save
+event. With Excel events already disabled, a change from dirty to clean can
+also confirm the save. An unchanged clean flag alone cannot.
 
 Power BI/MSOLAP (OLAP) connections always refresh synchronously. Their unsupported
 background setting is reported as false; enabling it is rejected before changing
@@ -677,6 +693,21 @@ unchanged. PDF/XPS output is a published view, not an editable workbook.
 
 Saved `.xlsx`, `.xlsm`, `.xlsb`, and `.xls` workbooks can be reopened with
 `file(action: 'open', file_path: ...)` (MCP) or `excelcli session open <FILE>` (CLI).
+
+With `workbook save-as` in the CLI or `workbook` action `save-as` in MCP,
+overwriting the current path needs a successful `AfterSave` event.
+A `Workbook_BeforeSave` handler can cancel the request while the path and
+`Saved` flag stay unchanged. Disabling events also prevents confirmation
+when overwriting the current path.
+
+A failed Save As stops the batch, even when the destination is rejected
+before Excel writes the file. If Excel still reports unsaved
+changes, look for `partialState.save.hasUnsavedChanges` set to `true`.
+When the location or a clean save cannot be confirmed, `partialState.outcome`
+can be `unknown` and the response can omit `partialState.save`.
+Use CLI `session discover` or MCP `file_read` action
+`discover` to check `location` and `saved` for the open workbook. Inspect the
+destination file before retrying.
 
 Replacing an output needs authorization. A format conversion can remove
 features: saving a macro-enabled workbook as `.xlsx` removes its VBA content.
@@ -740,7 +771,10 @@ Read these fields at both workbook and sheet level.
 - `reasonCodes` lists distinct causes of incomplete diagnostics. Scope and
   coverage codes are `noVisibleWorksheets`, `hiddenSheet`, `noPrintArea`,
   `unsupportedPrintArea`, `defaultHiddenRows`, `alternateMarkup`,
-  `missingCellAddress`, `missingSheetData`, `arrayFormula` and `arrayFormulaLimit`. Further codes are
+  `missingCellAddress`, `missingSheetData`, `arrayFormula`, `arrayFormulaLimit`
+  and `dataTableFormula`. A What-If Data Table that intersects the requested
+  cells makes `scanComplete` false, even when its anchor lies outside the
+  range. The same applies if its extent cannot be determined. Further codes are
   `unresolvedReference`, `sharedGroupLimit`, `missingErrorCache` and
   `detailsTruncated`. The latter means the detail limit was reached.
 

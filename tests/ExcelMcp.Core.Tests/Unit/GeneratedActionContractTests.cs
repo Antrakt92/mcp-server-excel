@@ -9,7 +9,9 @@ using Sbroenne.ExcelMcp.Core.Commands.Analysis;
 using Sbroenne.ExcelMcp.Core.Commands.Calculation;
 using Sbroenne.ExcelMcp.Core.Commands.Chart;
 using Sbroenne.ExcelMcp.Core.Commands.PivotTable;
+using Sbroenne.ExcelMcp.Core.Commands.Range;
 using Sbroenne.ExcelMcp.Core.Commands.Screenshot;
+using Sbroenne.ExcelMcp.Core.Commands.Table;
 using Sbroenne.ExcelMcp.Core.Commands.Workbook;
 using Sbroenne.ExcelMcp.Core.Commands.XmlMap;
 using Sbroenne.ExcelMcp.Core.Models;
@@ -50,9 +52,53 @@ public sealed class GeneratedActionContractTests
     [Theory]
     [InlineData("""{"save":false,"save":true}""")]
     [InlineData("""{"options":{"overwrite":false,"overwrite":true}}""")]
+    [InlineData("""{"sortColumns":[{"columnName":"Priority","ascending":false,"ascending":true}]}""")]
     public void RawArguments_RejectDuplicateProperties(string json)
     {
         Assert.Throws<JsonException>(() => ServiceRegistry.GetJsonPropertyNames(json));
+    }
+
+    [Theory]
+    [InlineData("\"ascendig\":false")]
+    [InlineData("\"Ascending\":false")]
+    [InlineData("\"ascending\":true,\"Ascending\":false")]
+    public void SortDispatch_RejectsUnrecognizedDirectionsBeforeCallingCore(string invalidDirection)
+    {
+        var (rangeCommands, range) = CreateProxy<IRangeEditCommands>();
+        var rangeArgs = $$"""
+            {"sheetName":"Sheet1","rangeAddress":"A1:C4","sortColumns":[
+                {"columnIndex":1},{"columnIndex":2,{{invalidDirection}}}]}
+            """;
+        var rangeError = Assert.Throws<ArgumentException>(() =>
+            ServiceRegistry.RangeEdit.DispatchToCore(rangeCommands, RangeEditAction.Sort, null!, rangeArgs));
+        Assert.IsType<JsonException>(rangeError.InnerException);
+        Assert.Equal(0, range.CallCount);
+
+        var (tableCommands, table) = CreateProxy<ITableColumnCommands>();
+        var tableArgs = $$"""
+            {"tableName":"Records","sortColumns":[
+                {"columnName":"Group"},{"columnName":"Priority",{{invalidDirection}}}]}
+            """;
+        var tableError = Assert.Throws<ArgumentException>(() =>
+            ServiceRegistry.TableColumn.DispatchToCore(tableCommands, TableColumnAction.SortMulti, null!, tableArgs));
+        Assert.IsType<JsonException>(tableError.InnerException);
+        Assert.Equal(0, table.CallCount);
+    }
+
+    [Fact]
+    public void SortDispatch_DefaultsOnlyOmittedDirectionsToAscending()
+    {
+        var (rangeCommands, range) = CreateProxy<IRangeEditCommands>();
+        ServiceRegistry.RangeEdit.DispatchToCore(rangeCommands, RangeEditAction.Sort, null!,
+            """{"sheetName":"Sheet1","rangeAddress":"A1:C4","sortColumns":[{"columnIndex":1},{"columnIndex":2,"ascending":false}]}""");
+        var rangeKeys = Assert.IsType<List<SortColumn>>(range.LastArguments![3]);
+        Assert.Equal(new[] { (1, true), (2, false) }, rangeKeys.Select(key => (key.ColumnIndex, key.Ascending)));
+
+        var (tableCommands, table) = CreateProxy<ITableColumnCommands>();
+        ServiceRegistry.TableColumn.DispatchToCore(tableCommands, TableColumnAction.SortMulti, null!,
+            """{"tableName":"Records","sortColumns":[{"columnName":"Group"},{"columnName":"Priority","ascending":false}]}""");
+        var tableKeys = Assert.IsType<List<TableSortColumn>>(table.LastArguments![2]);
+        Assert.Equal(new[] { ("Group", true), ("Priority", false) }, tableKeys.Select(key => (key.ColumnName, key.Ascending)));
     }
 
     [Theory]

@@ -32,15 +32,6 @@ internal static class ToolArgumentFilter
                     if (!properties.TryGetProperty(name, out var schema))
                         throw new ArgumentException($"Unknown parameter '{name}'.");
                     ValidateValueKind(name, value, schema);
-                    // The SDK binds nested options case-insensitively. Inspect their raw
-                    // properties before binding can overwrite a conflicting write option.
-                    if (tool.ProtocolTool.Name == "batch" && name == "commands" && value.ValueKind == JsonValueKind.Array)
-                    {
-                        foreach (var command in value.EnumerateArray())
-                            ValidateUniqueProperties(command, direct: false, batchEntry: true);
-                    }
-                    else if (value.ValueKind is JsonValueKind.Object or JsonValueKind.Array)
-                        ValidateUniqueProperties(value, direct: true);
                     if (name == "workbook_session_id" && value.ValueKind == JsonValueKind.String
                         && string.IsNullOrWhiteSpace(value.GetString()))
                         throw new ArgumentException("workbook_session_id must be a non-empty string.");
@@ -71,6 +62,19 @@ internal static class ToolArgumentFilter
                     throw new ArgumentException(
                         $"{input} is required for {tool.ProtocolTool.Name}.{canonicalAction}.");
                 }
+
+                // First reject options that do not apply to this action. Inspect accepted
+                // objects before the SDK can bind duplicate or misspelled write options.
+                foreach (var (name, value) in arguments)
+                {
+                    if (tool.ProtocolTool.Name == "batch" && name == "commands" && value.ValueKind == JsonValueKind.Array)
+                    {
+                        foreach (var command in value.EnumerateArray())
+                            ValidateNestedArguments(command, direct: false, batchEntry: true);
+                    }
+                    else if (value.ValueKind is JsonValueKind.Object or JsonValueKind.Array)
+                        ValidateNestedArguments(value, direct: true, schema: properties.GetProperty(name));
+                }
             }
             catch (ArgumentException ex)
             {
@@ -81,15 +85,25 @@ internal static class ToolArgumentFilter
             return next(request, cancellationToken);
         };
 
-    private static void ValidateUniqueProperties(JsonElement value, bool direct, bool batchEntry = false)
+    private static void ValidateNestedArguments(JsonElement value, bool direct, bool batchEntry = false,
+        JsonElement schema = default)
     {
         if (value.ValueKind == JsonValueKind.Array)
         {
+            JsonElement items = default;
+            if (schema.ValueKind == JsonValueKind.Object)
+                schema.TryGetProperty("items", out items);
             foreach (var item in value.EnumerateArray())
-                ValidateUniqueProperties(item, direct);
+                ValidateNestedArguments(item, direct, schema: items);
         }
         else if (value.ValueKind == JsonValueKind.Object)
         {
+            // The SDK hides binding errors. Report unknown keys of closed option objects
+            // here, preserving the SDK's case-insensitive spelling and open data objects.
+            JsonElement properties = default;
+            if (schema.ValueKind == JsonValueKind.Object &&
+                schema.TryGetProperty("additionalProperties", out var extra) && extra.ValueKind == JsonValueKind.False)
+                schema.TryGetProperty("properties", out properties);
             var names = new HashSet<string>(direct || batchEntry ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
             foreach (var property in value.EnumerateObject())
             {
@@ -97,7 +111,15 @@ internal static class ToolArgumentFilter
                     throw new ArgumentException(direct
                         ? "A tool argument contains a duplicate property."
                         : "A batch command contains a duplicate property.");
-                ValidateUniqueProperties(property.Value, direct);
+                JsonElement nested = default;
+                if (properties.ValueKind == JsonValueKind.Object && !properties.TryGetProperty(property.Name, out nested))
+                {
+                    nested = properties.EnumerateObject().FirstOrDefault(candidate =>
+                        candidate.Name.Equals(property.Name, StringComparison.OrdinalIgnoreCase)).Value;
+                    if (nested.ValueKind == JsonValueKind.Undefined)
+                        throw new ArgumentException($"Unknown nested parameter '{property.Name}'.");
+                }
+                ValidateNestedArguments(property.Value, direct, schema: nested);
             }
         }
     }

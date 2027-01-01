@@ -6,6 +6,7 @@ using Sbroenne.ExcelMcp.CLI.Tests.Helpers;
 using Sbroenne.ExcelMcp.ComInterop.Session;
 using Sbroenne.ExcelMcp.Service;
 using Sbroenne.ExcelMcp.Service.Workers;
+using Sbroenne.ExcelMcp.Tests.Shared;
 using Xunit;
 
 namespace Sbroenne.ExcelMcp.CLI.Tests.Integration;
@@ -31,35 +32,38 @@ public sealed class ShutdownHandoverTests(Xunit.Abstractions.ITestOutputHelper o
         {
             ["EXCELMCP_CLI_PIPE"] = $"excelmcp-handover-{Guid.NewGuid():N}"
         };
-        using var cleanupService = new ExcelMcpService();
-        ExcelProcessIdentity? ownedIdentity = null;
-        Process? ownedProcess = null;
+        ExcelNativeProcessObserver? first = null;
+        ExcelNativeProcessObserver? second = null;
         string? sessionId = null;
-        string? cleanupSessionId = null;
-        Exception? failure = null;
+        var failures = new List<Exception>();
         try
         {
             var created = await RunAsync(["session", "create", path]);
             sessionId = created.GetProperty("sessionId").GetString()!;
+            first = ExcelExitChecks.Capture(created);
+            var ownedIdentity = first.Identity;
+            // Only the test that created this instance may reclaim it for cleanup.
+            SessionManager.TrackExcelProcess(ownedIdentity);
             var initialDiscovery = await RunAsync(["session", "discover"]);
-            var ownedBook = Assert.Single(initialDiscovery.GetProperty("workbooks").EnumerateArray(),
-                book => book.GetProperty("location").GetString() == path);
-            // The test created this process in its child daemon; retain ownership for orderly cleanup.
-            ownedIdentity = SessionManager.TrackExcelProcessIdentity(ownedBook.GetProperty("processId").GetInt32());
-            Assert.NotNull(ownedIdentity);
-            ownedProcess = Process.GetProcessById(ownedIdentity.Value.ProcessId);
-            Assert.Equal(ownedIdentity.Value.StartedAtUtcFileTime, ownedProcess.StartTime.ToUniversalTime().ToFileTimeUtc());
-            _ = ownedProcess.Handle;
+            var ownedBook = FindTestWorkbook(initialDiscovery);
+            Assert.Equal(ownedIdentity.ProcessId, ownedBook.GetProperty("processId").GetInt32());
             await RunAsync(["range", "set-values", "--session", sessionId, "--sheet-name", "Sheet1",
                 "--range-address", "A1", "--values", """[["left open"]]"""]);
             var pipeName = environment["EXCELMCP_CLI_PIPE"];
             var recorded = DaemonProcessTracker.ReadProcessSnapshot(pipeName).Snapshot!;
             var originalWorker = Assert.Single(new WorkerRegistry().Read(), record =>
-                record.Controller.ProcessId == recorded.DaemonProcess.ProcessId && record.Excel == ownedIdentity);
+                record.Controller.ProcessId == recorded.DaemonProcess.ProcessId
+                && record.Controller.StartedAtUtcFileTime == recorded.DaemonProcess.StartedAtUtcFileTime
+                && record.Excel == ownedIdentity);
             if (crashedController)
             {
-                ownedProcess.Refresh();
-                Assert.Equal(IntPtr.Zero, ownedProcess.MainWindowHandle);
+                // The worker can also have a hidden, empty XLMAIN. Identify the root of the workbook's EXCEL7.
+                var nativeWindows = RunningExcelWindows.FindNative();
+                Assert.DoesNotContain(nativeWindows.Errors, error => error.ProcessId == ownedIdentity.ProcessId);
+                var documentWindow = Assert.Single(nativeWindows.Windows, window => window.Process == ownedIdentity);
+                Assert.Empty(documentWindow.AlternateHandles ?? []);
+                const uint GaRoot = 2;
+                var hiddenWindow = ExcelWindowAssertions.RequireHidden(ownedIdentity, GetAncestor(documentWindow.Handle, GaRoot));
                 using var daemon = Process.GetProcessById(recorded.DaemonProcess.ProcessId);
                 Assert.Equal(recorded.DaemonProcess.StartedAtUtcFileTime,
                     daemon.StartTime.ToUniversalTime().ToFileTimeUtc());
@@ -67,15 +71,9 @@ public sealed class ShutdownHandoverTests(Xunit.Abstractions.ITestOutputHelper o
                 daemon.Kill();
                 await daemon.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
                 sessionId = null;
-                var revealWait = Stopwatch.StartNew();
-                while (revealWait.Elapsed < TimeSpan.FromSeconds(8))
-                {
-                    ownedProcess.Refresh();
-                    if (ownedProcess.MainWindowHandle != IntPtr.Zero)
-                        break;
-                    await Task.Delay(50);
-                }
-                Assert.NotEqual(IntPtr.Zero, ownedProcess.MainWindowHandle);
+                Assert.True(SpinWait.SpinUntil(
+                    () => ExcelWindowAssertions.IsVisible(ownedIdentity, hiddenWindow),
+                    TimeSpan.FromSeconds(8)), "Losing the controller must reveal the same workbook window.");
             }
             if (blockedWorker)
             {
@@ -99,7 +97,7 @@ public sealed class ShutdownHandoverTests(Xunit.Abstractions.ITestOutputHelper o
                     Assert.Contains(originalWorker.Worker.ProcessId.ToString(System.Globalization.CultureInfo.InvariantCulture),
                         stop.GetProperty("shutdownWarning").GetString());
                     Assert.False(worker.HasExited);
-                    Assert.False(ownedProcess.HasExited);
+                    Assert.Equal(ExcelNativeProcessState.Alive, first.Observe().State);
                 }
                 finally
                 {
@@ -108,8 +106,7 @@ public sealed class ShutdownHandoverTests(Xunit.Abstractions.ITestOutputHelper o
             }
             else
             {
-                await RunAsync(["service", "stop"]);
-                sessionId = null;
+                await StopAndCheckAsync();
             }
             if (retainedOwnership)
             {
@@ -122,7 +119,7 @@ public sealed class ShutdownHandoverTests(Xunit.Abstractions.ITestOutputHelper o
             var stopped = await RunAsync(["service", "stop"]);
             var retained = retainedOwnership || blockedWorker || crashedController;
             Assert.Equal(retained ? 1 : 0, stopped.GetProperty("retainedExcelProcessCount").GetInt32());
-            Assert.False(ownedProcess.HasExited);
+            Assert.Equal(ExcelNativeProcessState.Alive, first.Observe().State);
             sessionId = null;
 
             await RunAsync(["service", "start"]);
@@ -131,25 +128,19 @@ public sealed class ShutdownHandoverTests(Xunit.Abstractions.ITestOutputHelper o
             if (retained)
             {
                 var remaining = Assert.Single(status.GetProperty("retainedExcelProcesses").EnumerateArray());
-                Assert.Equal(ownedIdentity.Value.ProcessId, remaining.GetProperty("processId").GetInt32());
+                Assert.Equal(ownedIdentity.ProcessId, remaining.GetProperty("processId").GetInt32());
                 Assert.Equal("unknown", remaining.GetProperty("workbookState").GetString());
-                Assert.Equal(DateTime.FromFileTimeUtc(ownedIdentity.Value.StartedAtUtcFileTime),
+                Assert.Equal(DateTime.FromFileTimeUtc(ownedIdentity.StartedAtUtcFileTime),
                     remaining.GetProperty("startTime").GetDateTime());
             }
             var empty = await RunAsync(["session", "list"]);
             Assert.Empty(empty.GetProperty("sessions").EnumerateArray());
             var discovery = await RunAsync(["session", "discover"]);
             // Keep the global discovery failure, but finish the handover for our verified process.
-            failure = Record.Exception(() =>
-            {
-                Assert.True(discovery.GetProperty("complete").GetBoolean());
-                Assert.Empty(discovery.GetProperty("errors").EnumerateArray());
-            });
-            var book = Assert.Single(discovery.GetProperty("workbooks").EnumerateArray(),
-                book => book.GetProperty("location").GetString() == path);
+            var book = FindTestWorkbook(discovery);
             Assert.False(book.GetProperty("saved").GetBoolean());
-            Assert.Equal(ownedIdentity.Value.ProcessId, book.GetProperty("processId").GetInt32());
-            Assert.False(ownedProcess.HasExited);
+            Assert.Equal(ownedIdentity.ProcessId, book.GetProperty("processId").GetInt32());
+            Assert.Equal(ExcelNativeProcessState.Alive, first.Observe().State);
             var attached = await RunAsync(["session", "attach", "--workbook-id", book.GetProperty("workbookId").GetString()!]);
             sessionId = attached.GetProperty("sessionId").GetString()!;
             if (blockedWorker || crashedController)
@@ -164,83 +155,118 @@ public sealed class ShutdownHandoverTests(Xunit.Abstractions.ITestOutputHelper o
             var values = await RunAsync(["range", "get-values", "--session", sessionId,
                 "--sheet-name", "Sheet1", "--range-address", "A1"]);
             Assert.Equal("left open", values.GetProperty("values")[0][0].GetString());
-            await RunAsync(["service", "stop"]);
-            sessionId = null;
-            var cleanupConnection = await cleanupService.ProcessAsync(new ServiceRequest { Command = "session.discover" });
-            Assert.True(cleanupConnection.Success, cleanupConnection.ErrorMessage);
-            using (var cleanupDiscovery = JsonDocument.Parse(cleanupConnection.Result!))
-            {
-                var candidate = Assert.Single(cleanupDiscovery.RootElement.GetProperty("workbooks").EnumerateArray(),
-                    candidate => candidate.GetProperty("location").GetString() == path
-                        && candidate.GetProperty("processId").GetInt32() == ownedIdentity.Value.ProcessId);
-                var cleanupAttachment = await cleanupService.ProcessAsync(new ServiceRequest
-                {
-                    Command = "session.attach",
-                    Args = JsonSerializer.Serialize(new { workbookId = candidate.GetProperty("workbookId").GetString() })
-                });
-                Assert.True(cleanupAttachment.Success, cleanupAttachment.ErrorMessage);
-                cleanupSessionId = cleanupAttachment.SessionId!;
-            }
-            await CloseCleanupSessionAsync();
-            cleanupService.Dispose();
-            Assert.True(ownedProcess.WaitForExit(10000), $"The test-owned Excel process is still running: {ownedIdentity}.");
+            await StopAndCheckAsync();
+            await CloseHandedOverWorkbookAsync(first, required: true);
+            ExcelExitChecks.RequireCleanExit(first);
+            first.Dispose();
+            first = null;
+
             var reopened = await RunAsync(["session", "open", path]);
             sessionId = reopened.GetProperty("sessionId").GetString()!;
+            second = ExcelExitChecks.Capture(reopened);
             values = await RunAsync(["range", "get-values", "--session", sessionId,
                 "--sheet-name", "Sheet1", "--range-address", "A1"]);
             Assert.Equal(JsonValueKind.Null, values.GetProperty("values")[0][0].ValueKind);
+            var closedId = sessionId;
+            sessionId = null; // Never replay a close if the response is lost.
+            await RunAsync(["session", "close", "--session", closedId, "--save", "false"]);
+            var listing = await RunAsync(["session", "list"]);
+            Assert.Empty(listing.GetProperty("sessions").EnumerateArray());
+            var receipt = Assert.Single(listing.GetProperty("recentCloseAttempts").EnumerateArray(),
+                entry => entry.GetProperty("sessionId").GetString() == closedId);
+            ExcelExitChecks.RequireCleanReceipt(receipt, second.Identity);
         }
         catch (Exception ex)
         {
-            failure = failure is null ? ex : new AggregateException(failure, ex);
+            failures.Add(ex);
         }
         finally
         {
+            if (sessionId is not null)
+                await CleanupAsync(() => RunAsync(["session", "close", "--session", sessionId, "--save", "false"]));
+            await CleanupAsync(StopAndCheckAsync);
+            if (first is not null && first.Observe().State == ExcelNativeProcessState.Alive)
+                await CleanupAsync(() => CloseHandedOverWorkbookAsync(first, required: false));
+
+            // The first instance must have exited before reopening. A failed
+            // capture leaves no verified process, so preserve the fixture.
+            using var observer = first ?? second;
+            if (observer is not null)
+            {
+                if (Record.Exception(() => ExcelExitChecks.RequireCleanExit(observer)) is { } problem)
+                    failures.Add(problem);
+                if (observer.Observe().State == ExcelNativeProcessState.Exited
+                    && Record.Exception(() => File.Delete(path)) is { } deletion)
+                    failures.Add(deletion);
+            }
+        }
+        if (failures.Count == 1)
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failures[0]).Throw();
+        if (failures.Count > 1)
+            throw new AggregateException(failures);
+
+        JsonElement FindTestWorkbook(JsonElement discovery)
+        {
+            if (Record.Exception(() =>
+            {
+                Assert.True(discovery.GetProperty("complete").GetBoolean());
+                Assert.Empty(discovery.GetProperty("errors").EnumerateArray());
+            }) is { } problem)
+                failures.Add(problem);
+            return Assert.Single(discovery.GetProperty("workbooks").EnumerateArray(),
+                book => book.TryGetProperty("location", out var location)
+                    && string.Equals(location.GetString(), path, StringComparison.OrdinalIgnoreCase));
+        }
+
+        async Task CleanupAsync(Func<Task> action)
+        {
+            if (await Record.ExceptionAsync(action) is { } problem)
+                failures.Add(problem);
+        }
+
+        async Task StopAndCheckAsync()
+        {
+            var stop = await RunAsync(["service", "stop"]);
+            sessionId = null;
+            Assert.False(stop.TryGetProperty("shutdownWarning", out var warning), warning.ToString());
+        }
+
+        async Task CloseHandedOverWorkbookAsync(ExcelNativeProcessObserver observer, bool required)
+        {
+            using var cleanup = new ExcelMcpService();
             try
             {
-                if (sessionId is not null)
-                    await RunAsync(["session", "close", "--session", sessionId, "--save", "false"]);
-                var discovery = await RunAsync(["session", "discover"]);
-                foreach (var book in discovery.GetProperty("workbooks").EnumerateArray()
-                    .Where(book => book.GetProperty("location").GetString() == path
-                        && ownedIdentity is not null && book.GetProperty("processId").GetInt32() == ownedIdentity.Value.ProcessId
-                        && ownedProcess is { HasExited: false }))
+                var discovery = await cleanup.SessionManager.DiscoverOpenWorkbooksAsync(observer.Identity);
+                // Keep failures from other applications without abandoning this fixture.
+                foreach (var error in discovery.Errors)
                 {
-                    var attached = await RunAsync(["session", "attach", "--workbook-id", book.GetProperty("workbookId").GetString()!]);
-                    await RunAsync(["session", "close", "--session", attached.GetProperty("sessionId").GetString()!, "--save", "false"]);
+                    if (error.ProcessId is null || error.ProcessId == observer.Identity.ProcessId)
+                        throw new InvalidOperationException(error.Message);
+                    failures.Add(new InvalidOperationException(error.Message));
                 }
-                await RunAsync(["service", "stop"]);
-                await CloseCleanupSessionAsync();
-                cleanupService.Dispose();
-                if (ownedProcess is not null)
-                    Assert.True(ownedProcess.WaitForExit(10000),
-                        $"The test-owned Excel process is still running: {ownedIdentity}.");
-                File.Delete(path);
-            }
-            catch (Exception cleanup)
-            {
-                failure = failure is null ? cleanup : new AggregateException(failure, cleanup);
+                var books = discovery.Workbooks.Where(candidate =>
+                    candidate.ProcessId == observer.Identity.ProcessId
+                    && string.Equals(candidate.Location, path, StringComparison.OrdinalIgnoreCase)).ToArray();
+                if (books.Length == 0 && !required)
+                    return;
+                var selected = Assert.Single(books);
+                Assert.Equal(ExcelNativeProcessState.Alive, observer.Observe().State);
+                var session = cleanup.SessionManager.AttachWorkbook(selected.WorkbookId);
+                Assert.Equal(observer.Identity, cleanup.SessionManager.GetSessionProcessIdentity(session.SessionId));
+                var closed = await cleanup.ProcessAsync(new ServiceRequest
+                {
+                    Command = "session.close",
+                    SessionId = session.SessionId,
+                    Args = """{"save":false}"""
+                });
+                Assert.True(closed.Success, closed.ErrorMessage);
+                Assert.Null(closed.ReadCommandResult("session.close", requestSessionId: session.SessionId).Warnings);
             }
             finally
             {
-                ownedProcess?.Dispose();
+                if (cleanup.RequestShutdown() is { } report)
+                    failures.Add(new InvalidOperationException(report));
             }
-        }
-        if (failure is not null)
-            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
-
-        async Task CloseCleanupSessionAsync()
-        {
-            if (cleanupSessionId is null)
-                return;
-            var closed = await cleanupService.ProcessAsync(new ServiceRequest
-            {
-                Command = "session.close",
-                SessionId = cleanupSessionId,
-                Args = """{"save":false}"""
-            });
-            Assert.True(closed.Success, closed.ErrorMessage);
-            cleanupSessionId = null;
         }
 
         async Task<JsonElement> RunAsync(string[] arguments)
@@ -251,11 +277,17 @@ public sealed class ShutdownHandoverTests(Xunit.Abstractions.ITestOutputHelper o
             Assert.True(result.ExitCode == 0, $"{result.Stdout}\n{result.Stderr}");
             using var document = JsonDocument.Parse(result.Stdout);
             Assert.True(document.RootElement.GetProperty("success").GetBoolean(), result.Stdout);
+            if (arguments is ["session", "close", ..]
+                && Record.Exception(() => ExcelExitChecks.RequireNoCloseWarnings(document.RootElement)) is { } warning)
+                failures.Add(warning);
             return document.RootElement.TryGetProperty("data", out var data)
                 ? data.Clone()
                 : document.RootElement.Clone();
         }
     }
+
+    [DllImport("user32.dll")]
+    private static extern nint GetAncestor(nint window, uint flags);
 
     [DllImport("ntdll.dll")]
     private static extern int NtSuspendProcess(IntPtr processHandle);

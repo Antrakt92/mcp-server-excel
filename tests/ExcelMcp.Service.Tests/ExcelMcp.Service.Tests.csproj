@@ -16,6 +16,7 @@
     <Compile Include="..\Shared\TestRunExcelLeftoverCheck.cs" Link="Infrastructure\TestRunExcelLeftoverCheck.cs" />
     <Compile Include="..\Shared\ExcelLeftoverTestFramework.cs" Link="Infrastructure\ExcelLeftoverTestFramework.cs" />
     <Compile Include="..\Shared\SavedWorkbookTemplate.cs" Link="Infrastructure\SavedWorkbookTemplate.cs" />
+    <Compile Include="..\Shared\ExcelWindowAssertions.cs" Link="Infrastructure\ExcelWindowAssertions.cs" />
     <Compile Include="..\Shared\OleDataSpaceTestFile.cs" Link="Infrastructure\OleDataSpaceTestFile.cs" />
     <Compile Include="..\Shared\ConfiguredIrmFactAttribute.cs" Link="Infrastructure\ConfiguredIrmFactAttribute.cs" />
     <Compile Include="..\Shared\TestClassificationArchitectureTests.cs" Link="Infrastructure\TestClassificationArchitectureTests.cs" />

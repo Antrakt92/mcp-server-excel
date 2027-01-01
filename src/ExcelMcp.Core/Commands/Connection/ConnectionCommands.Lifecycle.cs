@@ -311,6 +311,7 @@ public partial class ConnectionCommands
         try
         {
             ranges = connection.Ranges;
+            string operation = $"Refresh of legacy connection '{connection.Name}'";
             for (int index = 1; index <= ranges.Count; index++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -320,12 +321,9 @@ public partial class ConnectionCommands
                 {
                     range = ranges.Item[index];
                     query = range.QueryTable;
-                    if (!query.Refresh(false))
-                    {
-                        cancellationToken.ThrowIfCancellationRequested();
-                        throw new InvalidOperationException($"Excel did not complete refresh of legacy connection '{connection.Name}'.");
-                    }
+                    bool refreshed = query.Refresh(false);
                     cancellationToken.ThrowIfCancellationRequested();
+                    QueryTableRefreshHelper.EnsureSucceeded(refreshed, operation);
                 }
                 finally
                 {
@@ -365,17 +363,14 @@ public partial class ConnectionCommands
                     throw new InvalidOperationException($"Connection '{connectionName}' not found.");
                 }
 
-                if (PowerQueryHelpers.IsPowerQueryConnection(conn) &&
-                    !PowerQueryHelpers.IsOrphanedPowerQueryConnection(ctx.Book, conn))
+                if (PowerQueryHelpers.HasActivePowerQuery(ctx.Book, conn))
                 {
                     throw new InvalidOperationException(
                         $"Connection '{connectionName}' is a Power Query connection. Use powerquery with action 'delete' instead.");
                 }
 
-                PowerQueryHelpers.RemoveQueryTables(ctx.Book, conn);
-                ComUtilities.Release(ref conn);
-                conn = PowerQueryHelpers.FindConnectionByExactName(ctx.Book, connectionName);
-                conn?.Delete();
+                if (RemoveTablesAndVerifyConnection(ctx.Book, conn, connectionName))
+                    conn.Delete();
                 return new OperationResult { Success = true, FilePath = batch.WorkbookPath };
             }
             finally
@@ -383,5 +378,26 @@ public partial class ConnectionCommands
                 ComUtilities.Release(ref conn);
             }
         });
+    }
+
+    // Removing the last QueryTable can also remove its connection. A connection
+    // created under the old name is not the one the caller selected.
+    private static bool RemoveTablesAndVerifyConnection(
+        Excel.Workbook workbook, Excel.WorkbookConnection original, string name)
+    {
+        PowerQueryHelpers.RemoveQueryTables(workbook, original);
+        Excel.WorkbookConnection? current = null;
+        try
+        {
+            current = PowerQueryHelpers.FindConnectionByExactName(workbook, name);
+            if (current is null)
+                return false;
+            PowerQueryHelpers.RequireSameConnection(original, current);
+            return true;
+        }
+        finally
+        {
+            ComUtilities.Release(ref current);
+        }
     }
 }

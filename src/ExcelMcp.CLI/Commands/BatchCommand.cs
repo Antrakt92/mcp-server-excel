@@ -18,8 +18,8 @@ namespace Sbroenne.ExcelMcp.CLI.Commands;
 /// Reads commands from a JSON file (array) or stdin (NDJSON), sends each
 /// to the daemon sequentially, and outputs NDJSON results (one per line).
 ///
-/// Session auto-capture: if a session.open/create succeeds and no --session
-/// was provided, the returned sessionId becomes the default for subsequent commands.
+/// The first successful open, create or attach fills an empty default session.
+/// Closing that session successfully clears the default.
 /// </summary>
 internal sealed class BatchCommand : AsyncCommand<BatchCommand.Settings>
 {
@@ -56,7 +56,7 @@ internal sealed class BatchCommand : AsyncCommand<BatchCommand.Settings>
         public string? SessionId { get; init; }
 
         [CommandOption("--stop-on-error")]
-        [Description("Stop execution on first error (default: continue all commands).")]
+        [Description("Stop on the first error. Unconfirmed Excel operations, failed save commands and partially saved transfers always stop the batch.")]
         public bool StopOnError { get; init; }
 
         [CommandOption("--stream")]
@@ -228,6 +228,13 @@ internal sealed class BatchCommand : AsyncCommand<BatchCommand.Settings>
         // supplied spelling for the item's output, like MCP batch.
         var canonicalCommands = commands.Select(entry => entry.Command.ToLowerInvariant()).ToArray();
 
+        bool StopAfterFailure(int position, ResultJson? result = null)
+        {
+            connection.StopRequired = ServiceResponse.StopBatchAfterFailure(
+                canonicalCommands[position], commands[position].Args, result);
+            return settings.StopOnError || connection.StopRequired || cancellationToken.IsCancellationRequested;
+        }
+
         // Admit the whole batch with the same names used for dispatch, before
         // argument validation or any connection.
         if (!string.IsNullOrEmpty(settings.InputFile) && settings.InputFile != "-"
@@ -237,7 +244,7 @@ internal sealed class BatchCommand : AsyncCommand<BatchCommand.Settings>
             return 1;
         }
 
-        var validationErrors = new Dictionary<int, (Exception Cause, long DurationMs)>();
+        var validationErrors = new Exception?[commands.Count];
         var validationDurations = new long[commands.Count];
         var receiptLookups = new Guid?[commands.Count];
         var boundArgs = new string?[commands.Count];
@@ -274,7 +281,7 @@ internal sealed class BatchCommand : AsyncCommand<BatchCommand.Settings>
             catch (Exception ex) when (ex is ArgumentException or JsonException or IOException or UnauthorizedAccessException)
             {
                 validationStopwatch.Stop();
-                validationErrors[i] = (ex, validationStopwatch.ElapsedMilliseconds);
+                validationErrors[i] = ex;
                 CliTelemetry.TrackLocalFailure(
                     command,
                     validationStopwatch.ElapsedMilliseconds,
@@ -285,23 +292,6 @@ internal sealed class BatchCommand : AsyncCommand<BatchCommand.Settings>
 
         if (cancellationToken.IsCancellationRequested)
             return settings.Stream ? ReportBeforeDispatch(0) : ReportCancellation();
-
-        if (validationErrors.Count == commands.Count ||
-            (settings.StopOnError && validationErrors.ContainsKey(0)))
-        {
-            foreach (var validationError in validationErrors.OrderBy(error => error.Key))
-            {
-                WriteValidationError(offset + validationError.Key, commands[validationError.Key],
-                    validationError.Value.Cause, validationError.Value.DurationMs);
-                if (settings.Stream)
-                    await CliCommandRuntime.Current.Output.FlushAsync(CancellationToken.None);
-                if (settings.StopOnError)
-                {
-                    break;
-                }
-            }
-            return 1;
-        }
 
         Exception? connectionFailure = null;
         bool hasErrors = false;
@@ -316,28 +306,20 @@ internal sealed class BatchCommand : AsyncCommand<BatchCommand.Settings>
             int index = offset + i;
             string progress = settings.Stream ? $"Batch stream {index + 1}" : $"Batch {i + 1}/{commands.Count}";
             var itemTimer = Stopwatch.StartNew();
-            var sessionId = command == "session.list" || ExcelController.IsPackageInspection(command)
-                || ExcelController.SelectsWorkbookWithoutSession(command)
+            var sessionId = command is "session.list" or "session.attach" || ExcelController.IsPackageInspection(command)
+                || ExcelController.IsSessionlessWorkbookWork(command)
                 ? null : cmd.SessionId ?? connection.ActiveSession;
-            if (validationErrors.TryGetValue(i, out var validationError))
-            {
-                WriteValidationError(index, cmd, validationError.Cause, validationError.DurationMs);
-
-                hasErrors = true;
-                if (settings.StopOnError)
-                {
-                    break;
-                }
-                continue;
-            }
             var diagnostic = IsDiagnosticRead(command);
-            if (diagnostic && command != "session.list" && string.IsNullOrWhiteSpace(sessionId))
+            var validationError = validationErrors[i];
+            if (validationError is null && diagnostic && command != "session.list" && string.IsNullOrWhiteSpace(sessionId))
+                validationError = new ArgumentException("Session ID is required.");
+            if (validationError is not null)
             {
-                WriteValidationError(index, cmd, new ArgumentException("Session ID is required."), validationDurations[i]);
+                WriteValidationError(index, cmd, validationError, validationDurations[i]);
                 if (settings.Stream)
                     await CliCommandRuntime.Current.Output.FlushAsync(CancellationToken.None);
                 hasErrors = true;
-                if (settings.StopOnError)
+                if (StopAfterFailure(i))
                     break;
                 continue;
             }
@@ -388,7 +370,7 @@ internal sealed class BatchCommand : AsyncCommand<BatchCommand.Settings>
                     await CliCommandRuntime.Current.Output.FlushAsync(CancellationToken.None);
                     CliCommandRuntime.Current.Error.WriteLine($"{progress}: {cmd.Command} failed.");
                     hasErrors = true;
-                    if (settings.StopOnError)
+                    if (StopAfterFailure(i))
                         break;
                     continue;
                 }
@@ -454,20 +436,7 @@ internal sealed class BatchCommand : AsyncCommand<BatchCommand.Settings>
                     : "The daemon returned an invalid response. Command completion could not be confirmed.";
                 outcome = response.ReadMalformedResult(command, request.SessionId, ex, message, readOnly);
             }
-            // Auto-capture sessionId from session.open/create/attach results
-            if (outcome.Success && connection.ActiveSession == null &&
-                command is "session.open" or "session.attach" or "session.create")
-            {
-                connection.ActiveSession = outcome.Data?["sessionId"]?.GetValue<string>();
-            }
-
-            // Auto-clear session on session.close
-            if (outcome.Success &&
-                command == "session.close" &&
-                string.Equals(sessionId, connection.ActiveSession, StringComparison.OrdinalIgnoreCase))
-            {
-                connection.ActiveSession = null;
-            }
+            connection.ActiveSession = ServiceResponse.NextBatchSession(command, outcome, connection.ActiveSession, sessionId);
 
             // Output result as NDJSON line. A delivered result reporting success:false
             // is a failed item, matching single-command exit codes and MCP isError.
@@ -480,8 +449,7 @@ internal sealed class BatchCommand : AsyncCommand<BatchCommand.Settings>
             if (!itemSucceeded)
             {
                 hasErrors = true;
-                connection.StopRequired = outcome.CompletionUnconfirmed && !readOnlyServiceControl;
-                if (settings.StopOnError || cancellationToken.IsCancellationRequested || connection.StopRequired)
+                if (StopAfterFailure(i, outcome))
                     break;
             }
         }

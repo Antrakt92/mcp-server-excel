@@ -421,7 +421,17 @@ public sealed class InProcessCliCommandTests
     [InlineData("move-to-file")]
     public async Task SessionlessSheetTransfer_BindsBothPathsWithoutSession(string action)
     {
-        var factory = new RecordingClientFactory(new ServiceResponse { Success = true, Result = """{"success":true}""" });
+        var targetFile = Path.GetFullPath(@"audit\target.xlsx", Environment.CurrentDirectory);
+        var result = action == "copy-to-file"
+            ? ServiceProtocol.Serialize(new Core.Models.SheetCopyToFileResult
+            {
+                Success = true,
+                FilePath = Path.GetFullPath(@"audit\source.xlsx", Environment.CurrentDirectory),
+                TargetFile = targetFile,
+                TargetSheetName = "Data (2)"
+            })
+            : """{"success":true}""";
+        var factory = new RecordingClientFactory(new ServiceResponse { Success = true, Result = result });
         using var output = new StringWriter();
 
         var exit = await Program.RunAsync(
@@ -435,7 +445,16 @@ public sealed class InProcessCliCommandTests
         Assert.Null(request.SessionId);
         using var args = JsonDocument.Parse(request.Args!);
         Assert.Equal(Path.GetFullPath(@"audit\source.xlsx", Environment.CurrentDirectory), args.RootElement.GetProperty("sourceFile").GetString());
-        Assert.Equal(Path.GetFullPath(@"audit\target.xlsx", Environment.CurrentDirectory), args.RootElement.GetProperty("targetFile").GetString());
+        Assert.Equal(targetFile, args.RootElement.GetProperty("targetFile").GetString());
+
+        if (action == "copy-to-file")
+        {
+            using var json = JsonDocument.Parse(output.ToString());
+            var data = json.RootElement.GetProperty("data");
+            Assert.Equal(targetFile, data.GetProperty("targetFile").GetString());
+            Assert.Equal("Data (2)", data.GetProperty("targetSheetName").GetString());
+            Assert.False(data.TryGetProperty("filePath", out _));
+        }
 
         output.GetStringBuilder().Clear();
         Assert.Equal(0, await Program.RunAsync(["sheet", action, "--help"],
@@ -1261,6 +1280,51 @@ public sealed class InProcessCliCommandTests
     }
 
     [Fact]
+    public async Task ListActions_ExampleOpensReadOnlyAndUsesTheReturnedSession()
+    {
+        var factory = new RecordingClientFactory
+        {
+            Responder = request => Task.FromResult(new ServiceResponse
+            {
+                Success = true,
+                Command = request.Command,
+                Result = """{"success":true,"sessionId":"example-id"}"""
+            })
+        };
+        var output = new StringWriter();
+        Assert.Equal(0, await Program.RunAsync(["list-actions"], CreateRuntime(factory, output, new StringWriter())));
+        using var result = JsonDocument.Parse(output.ToString());
+        var example = result.RootElement.GetProperty("data").GetProperty("example").GetString()!;
+        var steps = example.Split(" -> ");
+        Assert.Equal(4, steps.Length);
+        Assert.Contains("data.sessionId", steps[1], StringComparison.Ordinal);
+
+        foreach (var step in new[] { steps[0], steps[2], steps[3] })
+        {
+            var args = step.Replace("<id>", "example-id", StringComparison.Ordinal).Split(' ');
+            Assert.Equal(0, await Program.RunAsync(args, CreateRuntime(factory, new StringWriter(), new StringWriter())));
+        }
+        Assert.Equal(["session.open", "sheet.list", "session.close"], factory.Requests.Select(request => request.Command));
+        using var opened = JsonDocument.Parse(factory.Requests[0].Args!);
+        Assert.True(Path.IsPathFullyQualified(opened.RootElement.GetProperty("filePath").GetString()!));
+        Assert.True(opened.RootElement.GetProperty("readOnly").GetBoolean());
+        Assert.All(factory.Requests.Skip(1), request => Assert.Equal("example-id", request.SessionId));
+        using var closed = JsonDocument.Parse(factory.Requests[2].Args!);
+        Assert.False(closed.RootElement.GetProperty("save").GetBoolean());
+    }
+
+    [Fact]
+    public async Task InteractiveHelp_ShowsHowToCloseTheSelectedSession()
+    {
+        var error = new StringWriter();
+        var runtime = new CliCommandRuntime(new RecordingClientFactory(), new StringReader(""), new StringWriter(),
+            error, isOutputRedirected: false);
+        Assert.Equal(0, await Program.RunAsync(["--help"], runtime));
+        var banner = string.Join(' ', error.ToString().Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        Assert.Contains("session close --session <id>", banner, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task ListActions_EntryPointRejectsUnknownCategoryWithoutConnecting()
     {
         var factory = new RecordingClientFactory();
@@ -1376,9 +1440,12 @@ public sealed class InProcessCliCommandTests
         try
         {
             Environment.SetEnvironmentVariable("EXCELMCP_CLI_PIPE", pipeName);
+            var accepted = server.WaitForConnectionAsync(deadline.Token);
             var command = Program.RunAsync(["--quiet", "service", "status"],
                 CreateRuntime(factory, output, new StringWriter()), cancellationToken: deadline.Token);
-            await server.WaitForConnectionAsync(deadline.Token);
+            await Task.WhenAny(accepted, command);
+            if (!accepted.IsCompletedSuccessfully)
+                Assert.Fail($"The CLI exited before the control pipe accepted the request. Exit code {await command}.");
             var target = new StatusReplyRpcTarget(payload);
             using var rpc = JsonRpc.Attach(server, target);
 
@@ -1406,7 +1473,6 @@ public sealed class InProcessCliCommandTests
     {
         var previousPipe = Environment.GetEnvironmentVariable("EXCELMCP_CLI_PIPE");
         var pipeName = $"excelmcp-status-{Guid.NewGuid():N}";
-        using var server = ServiceSecurity.CreateSecureServer(ServiceClient.GetControlPipeName(pipeName));
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         var output = new StringWriter();
         var factory = new RecordingClientFactory();
@@ -1414,12 +1480,15 @@ public sealed class InProcessCliCommandTests
         {
             Environment.SetEnvironmentVariable("EXCELMCP_CLI_PIPE", pipeName);
             Assert.True(DaemonConnectionPolicy.Observe(pipeName).IsStopped);
-            var command = Program.RunAsync(["--quiet", "service", "status"],
-                CreateRuntime(factory, output, new StringWriter()), cancellationToken: deadline.Token);
-            await server.WaitForConnectionAsync(deadline.Token);
-            // Disconnect after dispatch so the client cannot treat this as an absent daemon.
-            Assert.Equal(1, await server.ReadAsync(new byte[1], deadline.Token));
-            server.Disconnect();
+            Task<int> command;
+            using (var server = ServiceSecurity.CreateSecureServer(ServiceClient.GetControlPipeName(pipeName)))
+            {
+                command = Program.RunAsync(["--quiet", "service", "status"],
+                    CreateRuntime(factory, output, new StringWriter()), cancellationToken: deadline.Token);
+                await server.WaitForConnectionAsync(deadline.Token);
+                // Remove the endpoint after dispatch, before classifying the lost reply.
+                Assert.Equal(1, await server.ReadAsync(new byte[1], deadline.Token));
+            }
 
             Assert.Equal(1, await command.WaitAsync(deadline.Token));
             Assert.Equal(0, factory.ConnectionCount);
@@ -2677,11 +2746,14 @@ public sealed class InProcessCliCommandTests
     [InlineData(true, """{"outcome":"unknown"}""")]
     [InlineData(false, """{"complete":false,"controllerId":"prior","sessions":[]}""")]
     [InlineData(true, """{"complete":false,"controllerId":"prior","sessions":[]}""")]
-    public async Task SessionList_StoppedAfterFailure_PreservesPartialState(bool batch, string partial)
+    [InlineData(true, """{"outcome":"unknown"}""", "Timeout")]
+    [InlineData(false, """{"outcome":"unknown"}""", "Timeout")]
+    public async Task SessionList_StoppedAfterFailure_PreservesPartialState(
+        bool batch, string partial, string errorCategory = "ServiceUnavailable")
     {
         var daemon = new RecordingDaemonConnection(new ServiceResponse
         {
-            ErrorCategory = "ServiceUnavailable",
+            ErrorCategory = errorCategory,
             ErrorMessage = "Original list failure.",
             PartialState = partial
         }, new(DaemonConnectionPolicy.StoppedState, Running: false));
@@ -2698,6 +2770,8 @@ public sealed class InProcessCliCommandTests
         var root = result.RootElement;
         Assert.False(root.GetProperty("success").GetBoolean());
         Assert.Equal("Original list failure.", root.GetProperty("error").GetProperty("message").GetString());
+        Assert.Equal(errorCategory, root.GetProperty("error").GetProperty("category").GetString());
+        Assert.False(root.GetProperty("data").TryGetProperty("count", out _));
         Assert.Equal("stopped", root.GetProperty("data").GetProperty("daemonState").GetString());
         Assert.False(root.GetProperty("data").TryGetProperty("sessions", out _));
         using var expected = JsonDocument.Parse(partial);
@@ -2846,13 +2920,16 @@ public sealed class InProcessCliCommandTests
         }
     }
 
-    [Fact]
-    public async Task Batch_UnverifiedSave_StopsBeforeDiscardingTheWorkbook()
+    [Theory]
+    [InlineData("""{"outcome":"unknown","save":{"hasUnsavedChanges":null}}""")]
+    [InlineData("""{"save":{"hasUnsavedChanges":true,"excelReportedSaveSucceeded":null}}""")]
+    [InlineData("""{"save":{"hasUnsavedChanges":true,"excelReportedSaveSucceeded":true}}""")]
+    public async Task Batch_UnverifiedSave_StopsBeforeDiscardingTheWorkbook(string partialState)
     {
         var factory = new RecordingClientFactory(new ServiceResponse
         {
             ErrorCategory = "Busy",
-            PartialState = """{"outcome":"unknown","save":{"hasUnsavedChanges":null}}"""
+            PartialState = partialState
         });
         var output = new StringWriter();
         var runtime = CreateRuntime(factory, output, new StringWriter(),
@@ -2864,7 +2941,8 @@ public sealed class InProcessCliCommandTests
         Assert.Equal(1, await Program.RunAsync(["--quiet", "batch"], runtime));
         Assert.Equal("session.save", Assert.Single(factory.Requests).Command);
         using var result = JsonDocument.Parse(output.ToString());
-        Assert.Equal("unknown", result.RootElement.GetProperty("partialState").GetProperty("outcome").GetString());
+        using var expected = JsonDocument.Parse(partialState);
+        Assert.True(JsonElement.DeepEquals(expected.RootElement, result.RootElement.GetProperty("partialState")));
     }
 
     [Theory]
@@ -2986,12 +3064,16 @@ public sealed class InProcessCliCommandTests
             telemetry);
     }
 
-    [Fact]
-    public async Task SessionList_NullSuccessResponse_TracksInvalidResponse()
+    [Theory]
+    [InlineData(null)]
+    [InlineData("{}")]
+    [InlineData("{")]
+    [InlineData("""{"sessions":[],"count":1}""")]
+    public async Task SessionList_InvalidSuccessResponse_TracksInvalidResponse(string? body)
     {
         var telemetry = new List<(string Command, bool Succeeded, string? ErrorCategory)>();
         var daemonConnection = new RecordingDaemonConnection(
-            new ServiceResponse { Success = true },
+            new ServiceResponse { Success = true, Result = body },
             new DaemonConnectionPolicy.DaemonFailureState("running", true));
         var runtime = CreateRuntime(
             new RecordingClientFactory(),

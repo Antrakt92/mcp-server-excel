@@ -155,7 +155,7 @@ public partial class RangeCommands
                     if ((object?)block.NumberFormat is string format)
                     {
                         if (format == "@")
-                            throw TextFormatConflict(GetColumnLetter(block.Column + c - left) + (block.Row + r - top));
+                            throw TextFormatConflict(RangeHelpers.ColumnLetters(block.Column + c - left) + (block.Row + r - top));
                         return;
                     }
 

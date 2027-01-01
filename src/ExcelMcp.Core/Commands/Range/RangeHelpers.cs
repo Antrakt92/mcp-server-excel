@@ -31,7 +31,8 @@ public static class RangeHelpers
         ExcelContext context, Excel.XlCalculation? original, Exception? operationFailure)
     {
         if (original is { } mode && (int)mode != -1)
-            OperationCleanup.Run(() => context.App.Calculation = mode, operationFailure);
+            OperationCleanup.Run(() => context.App.Calculation = mode, operationFailure,
+                "The write returned, but Excel could not restore calculation mode. Verify the values and calculation mode before retrying.");
     }
 
     internal static void RequireSingleCell(Excel.Range range, string cellAddress)
@@ -540,6 +541,24 @@ public static class RangeHelpers
         && startRow >= 1
         && endRow >= 1;
 
+    internal static string ColumnLetters(int column)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(column, 1);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(column, ExcelMaxColumns);
+        Span<char> letters = stackalloc char[3];
+        int i = letters.Length;
+        while (column > 0)
+        {
+            column--;
+            letters[--i] = (char)('A' + column % 26);
+            column /= 26;
+        }
+        return new string(letters[i..]);
+    }
+
+    internal static string AbsoluteAddress(int column, int row) =>
+        FormattableString.Invariant($"${ColumnLetters(column)}${row}");
+
     internal static bool TryParseCellReference(string reference, out int column, out int row)
     {
         column = 0;
@@ -854,7 +873,8 @@ public partial class RangeCommands
                 {
                     if (copyStarted)
                     {
-                        OperationCleanup.Run(() => ctx.App.CutCopyMode = (Excel.XlCutCopyMode)0, primaryFailure);
+                        OperationCleanup.Run(() => ctx.App.CutCopyMode = (Excel.XlCutCopyMode)0, primaryFailure,
+                            "The paste returned, but Excel could not clear copy mode. Verify the destination before retrying.");
                     }
                 }
                 finally

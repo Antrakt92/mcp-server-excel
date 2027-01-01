@@ -452,10 +452,7 @@ public sealed class SessionManager : IDisposable
                         operationTimeout: operationTimeout ?? ExcelSession.TemporaryBatchTimeoutForTests,
                         startupTimeout: startupTimeout ?? ExcelSession.TemporaryBatchStartupTimeoutForTests
                             ?? ComInteropConstants.DefaultOperationTimeout,
-                        deferStartup: true)
-                    {
-                        IsManagedTemporaryBatch = true
-                    };
+                        deferStartup: true, managedTemporaryBatch: true);
                     _manager.PublishSession(sessionId, WorkbookLocation.Normalize(paths[0]), batch, show, SessionOrigin.Unknown);
                 }
                 catch
@@ -473,15 +470,16 @@ public sealed class SessionManager : IDisposable
             return batch;
         }
 
-        internal void Complete()
+        internal (bool Exited, ExcelNativeProcessObservation? Observation) Complete()
         {
-            if (SessionId is not { } sessionId)
-                return;
-            if (_manager._activeSessions.TryGetValue(sessionId, out var batch))
-            {
-                ((ExcelBatch)batch).Close();
-                _manager.RemoveSessionTracking(sessionId);
-            }
+            if (SessionId is not { } sessionId || !_manager._activeSessions.TryGetValue(sessionId, out var batch))
+                return default;
+
+            var owned = (ExcelBatch)batch;
+            owned.Close();
+            _manager.RemoveSessionTracking(sessionId);
+            SessionId = null;
+            return (owned.OwnedProcessExitConfirmed, owned.ProcessObservation);
         }
 
         internal void RetainFailure()
@@ -711,7 +709,8 @@ public sealed class SessionManager : IDisposable
     }
 
     private void ReleaseDiscoveryConnection(
-        ExcelProcessIdentity identity, ExcelBatch application, bool quitIfEmpty = false)
+        ExcelProcessIdentity identity, ExcelBatch application, bool quitIfEmpty = false,
+        IReadOnlyList<string>? workbookIds = null)
     {
         lock (_filePathReservationLock)
         {
@@ -726,9 +725,8 @@ public sealed class SessionManager : IDisposable
 
         try
         {
-            if (!TryConfirmFailedTeardown(application)
-                && (!quitIfEmpty || !application.QuitOwnedApplicationIfEmpty()))
-                application.DetachApplication();
+            if (!TryConfirmFailedTeardown(application))
+                application.DetachApplication(quitIfEmpty, workbookIds);
             if (OwnedProcessGuard.TryConfirmExited(identity))
                 UntrackExcelProcess(identity);
             foreach (var (sessionId, session) in _activeSessions.ToArray())
@@ -842,7 +840,7 @@ public sealed class SessionManager : IDisposable
                     lock (_filePathReservationLock)
                     {
                         ValidateOwnedWorkbookLocations(ownedCandidates);
-                        reserved = ReserveSessionFilePath(ownedSessionId, currentPath);
+                        reserved = ReserveSessionFilePath(ownedSessionId, currentPath, previousPath);
                     }
                     var updateGate = new Lock();
                     var acceptingPathUpdate = true;
@@ -1207,7 +1205,8 @@ public sealed class SessionManager : IDisposable
     public void ValidateWorkbookOpen(string filePath, TimeSpan? operationTimeout = null)
         => _ = ValidateWorkbookOpenAndReportExit(filePath, operationTimeout);
 
-    internal bool ValidateWorkbookOpenAndReportExit(string filePath, TimeSpan? operationTimeout,
+    internal (bool Exited, ExcelNativeProcessObservation? Observation) ValidateWorkbookOpenAndReportExit(
+        string filePath, TimeSpan? operationTimeout,
         SessionDiagnostics.TimingCollection? timings = null)
     {
         ThrowIfClosedToNewSessions();
@@ -1237,7 +1236,7 @@ public sealed class SessionManager : IDisposable
             batch.WaitForStartup();
             using (timings?.BeginStage("excelCleanup"))
                 batch.Close();
-            return !batch.OwnedProcessLeftOpen;
+            return (batch.OwnedProcessExitConfirmed, batch.ProcessObservation);
         }
         catch (ExcelStartupPendingException ex)
         {
@@ -1752,7 +1751,9 @@ public sealed class SessionManager : IDisposable
     /// </summary>
     /// <param name="sessionId">Session ID</param>
     /// <returns>Validation result with details about any blocking conditions</returns>
-    public CloseValidationResult ValidateClose(string sessionId)
+    public CloseValidationResult ValidateClose(string sessionId) => ValidateClose(sessionId, release: null);
+
+    internal CloseValidationResult ValidateClose(string sessionId, ReleaseReadiness? release)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
 
@@ -1782,7 +1783,10 @@ public sealed class SessionManager : IDisposable
             {
                 BlockingMessage = quarantine
             };
-        var refreshState = GetRefreshState(batch);
+        var refreshState = release is not null && GetExecutionOwner(batch) is { } owner
+            ? owner.GetReleaseState(release, (batch as AttachedWorkbookBatch)?.WorkbookId)
+            : GetRefreshState(batch);
+        release?.Record(batch, refreshState);
         var isVisible = IsExcelVisible(sessionId);
 
         if (refreshState == WorkbookRefreshState.DialogOpen)
@@ -1840,7 +1844,8 @@ public sealed class SessionManager : IDisposable
         CloseSession(sessionId, out _, out _, out _, out _, save, force);
 
     internal bool CloseSession(string sessionId, out bool saved, out ExcelNativeProcessObservation? reconciledExit,
-        out bool reconciledFailedClose, out bool initialSaveConfirmed, bool save = false, bool force = false)
+        out bool reconciledFailedClose, out bool initialSaveConfirmed, bool save = false, bool force = false,
+        SessionDescriptor? expected = null)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         saved = false;
@@ -1934,6 +1939,15 @@ public sealed class SessionManager : IDisposable
         var closeSucceeded = false;
         try
         {
+            if (expected is not null)
+            {
+                if (expected.SessionId != sessionId || expected.IsAttached != (batch is AttachedWorkbookBatch)
+                    || batch is not (ExcelBatch or AttachedWorkbookBatch))
+                    throw new InvalidOperationException("The selected workbook changed. Reopen the session menu.");
+                if (batch is ExcelBatch { IsManagedTemporaryBatch: true })
+                    throw new InvalidOperationException(
+                        "Review all workbooks in this recovery session before closing it explicitly with the CLI.");
+            }
             SessionDiagnostics.MeasureCloseStage("discovery-release",
                 () => ReleaseDiscoveryConnectionBeforeOwnedClose(sessionId, batch));
 
@@ -1942,7 +1956,7 @@ public sealed class SessionManager : IDisposable
             {
                 try
                 {
-                    SessionDiagnostics.MeasureCloseStage("save", () => ExcelShutdownService.SaveWithEvidence(batch));
+                    SessionDiagnostics.MeasureCloseStage("save", () => ExcelShutdownService.SaveWithEvidence(batch, expected));
                     initialSaveConfirmed = true;
                 }
                 catch (Exception ex)
@@ -1953,7 +1967,7 @@ public sealed class SessionManager : IDisposable
 
             BeforeCloseSessionHookForTests?.Invoke();
             SessionDiagnostics.MeasureCloseStage("session-teardown",
-                () => CloseSessionSync(sessionId, batch, force, save));
+                () => CloseSessionSync(sessionId, batch, force, save, expected));
             closeSucceeded = true;
             saved = save;
             return true;
@@ -2118,7 +2132,7 @@ public sealed class SessionManager : IDisposable
         }
     }
 
-    private void CloseSessionSync(string sessionId, IExcelBatch batch, bool force, bool saveChanges)
+    private void CloseSessionSync(string sessionId, IExcelBatch batch, bool force, bool saveChanges, SessionDescriptor? expected)
     {
         if (string.IsNullOrWhiteSpace(sessionId))
         {
@@ -2127,7 +2141,7 @@ public sealed class SessionManager : IDisposable
 
         try
         {
-            CloseBatch(batch, force, saveChanges);
+            CloseBatch(batch, force, saveChanges, expected);
         }
         catch (Exception ex) when (ex is ExcelBusyException
             || batch is IExcelBatchCloseState { ShutdownCommitted: false })
@@ -2180,16 +2194,17 @@ public sealed class SessionManager : IDisposable
         }
     }
 
-    private static void CloseBatch(IExcelBatch batch, bool force = false, bool saveChanges = false)
+    private static void CloseBatch(IExcelBatch batch, bool force = false, bool saveChanges = false,
+        SessionDescriptor? expected = null)
     {
         if (batch is AttachedWorkbookBatch attached)
         {
-            attached.Close(force, saveChanges);
+            attached.Close(force, saveChanges, expected);
             return;
         }
-        if (saveChanges && batch is ExcelBatch owned)
+        if ((saveChanges || expected is not null) && batch is ExcelBatch owned)
         {
-            owned.Close(saveChanges: true);
+            owned.Close(saveChanges, expected);
             return;
         }
 
@@ -2303,7 +2318,10 @@ public sealed class SessionManager : IDisposable
                         snapshot.Add(new SessionDescriptor(
                             sessionId, attached.FilePath, origin,
                             createdAt == default ? null : createdAt,
-                            attached.WorkbookName, IsAttached: true));
+                            attached.WorkbookName, IsAttached: true)
+                        {
+                            LocationRevision = attached.LocationRevision
+                        });
                     }
                     else
                     {
@@ -2312,6 +2330,7 @@ public sealed class SessionManager : IDisposable
                         snapshot.Add(new SessionDescriptor(
                             sessionId, path, origin, createdAt == default ? null : createdAt)
                         {
+                            LocationRevision = (batch as ExcelBatch)?.LocationRevision ?? 0,
                             ObservedOwnedProcess = (batch as ExcelBatch)?.ObserveOwnedWorkbookProcess()
                         });
                     }
@@ -2394,7 +2413,10 @@ public sealed class SessionManager : IDisposable
     /// <param name="sessionId">Active session ID</param>
     /// <param name="filePath">Prospective workbook path</param>
     /// <returns>The normalized reserved path.</returns>
-    public string ReserveSessionFilePath(string sessionId, string filePath)
+    public string ReserveSessionFilePath(string sessionId, string filePath) =>
+        ReserveSessionFilePath(sessionId, filePath, previousPath: null);
+
+    private string ReserveSessionFilePath(string sessionId, string filePath, string? previousPath)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         var normalizedPath = WorkbookLocation.Normalize(filePath);
@@ -2409,6 +2431,17 @@ public sealed class SessionManager : IDisposable
             {
                 throw new InvalidOperationException(
                     $"Session '{sessionId}' already has a Save As operation in progress.");
+            }
+
+            // A retained transfer owns both workbooks. Do not convert the other
+            // workbook's live claim into a reservation released by a failed Save As.
+            if (session is ExcelBatch { IsManagedTemporaryBatch: true }
+                && _activeFilePaths.TryGetValue(WorkbookLocation.GetOwnershipKey(normalizedPath), out var owner)
+                && owner == sessionId
+                && !WorkbookLocation.MatchesReportedLocation(previousPath ?? session.WorkbookPath, normalizedPath))
+            {
+                throw new InvalidOperationException(
+                    "The Save As destination belongs to another open workbook in this transfer session.");
             }
 
             if (!TryClaimFilePath(normalizedPath, sessionId))
@@ -2518,9 +2551,11 @@ public sealed class SessionManager : IDisposable
     /// <para>Excel COM objects must be disposed on their STA threads. Parallel disposal causes deadlocks.</para>
     /// </remarks>
     /// <exception cref="AggregateException">One or more sessions could not be safely released.</exception>
+    public void Dispose() => DisconnectSessions(null);
+
     [System.Diagnostics.CodeAnalysis.SuppressMessage("ErrorHandling", "EXL002",
         Justification = "All per-session handover and teardown failures are collected with their original exception and thrown as AggregateException after attempting the remaining sessions.")]
-    public void Dispose()
+    internal void DisconnectSessions(ReleaseReadiness? release)
     {
         KeyValuePair<string, IExcelBatch>[] sessions;
         KeyValuePair<ExcelProcessIdentity, ExcelBatch>[] attachedApplications;
@@ -2551,16 +2586,22 @@ public sealed class SessionManager : IDisposable
                     throw new ExcelBusyException("Cannot disconnect while a workbook close is active. Its session remains connected.");
                 }
 
-                if (sessions.Any(entry => entry.Value is AttachedWorkbookBatch attached
-                    && ReferenceEquals(attached.Owner, application)
-                    && GetActiveOperationCount(entry.Key) > 0))
+                List<string>? workbookIds = null;
+                foreach (var (sessionId, session) in sessions)
                 {
-                    throw new ExcelBusyException(
-                        "Cannot disconnect while a workbook operation is active. Its session remains connected.");
+                    if (session is not AttachedWorkbookBatch attached || !ReferenceEquals(attached.Owner, application))
+                        continue;
+                    if (GetActiveOperationCount(sessionId) > 0)
+                        throw new ExcelBusyException(
+                            "Cannot disconnect while a workbook operation is active. Its session remains connected.");
+                    workbookIds ??= [];
+                    if (release?.Checked(attached) != true)
+                        workbookIds.Add(attached.WorkbookId);
                 }
                 ReleaseDiscoveryConnection(identity, application,
                     quitIfEmpty: !sessions.Any(entry => entry.Value is ExcelBatch owned
-                        && owned.ProcessIdentity == identity));
+                        && owned.ProcessIdentity == identity),
+                    workbookIds: workbookIds);
             }
             catch (Exception ex)
             {
@@ -2697,7 +2738,15 @@ public sealed record SessionDescriptor(
     string? WorkbookName = null,
     bool IsAttached = false)
 {
+    /// <summary>Changes when the session invalidates its location, including a reopen at the same path.</summary>
+    public long LocationRevision { get; init; }
     internal ExcelProcessIdentity? ObservedOwnedProcess { get; init; }
+
+    internal void VerifyRevision(long current)
+    {
+        if (LocationRevision != current)
+            throw new InvalidOperationException("The selected workbook changed or reopened. Reopen the session menu.");
+    }
 }
 
 /// <summary>

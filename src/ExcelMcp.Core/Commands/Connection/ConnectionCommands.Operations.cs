@@ -35,20 +35,20 @@ public partial class ConnectionCommands
                     throw new InvalidOperationException($"Connection '{connectionName}' not found.");
                 }
 
-                // Check if this is a Power Query connection
-                if (PowerQueryHelpers.IsPowerQueryConnection(conn))
-                {
-                    throw new InvalidOperationException($"Connection '{connectionName}' is a Power Query connection. Use 'pq-loadto' command instead.");
-                }
+                // Validate the source before creating a sheet or removing an existing table.
+                var connectionString = PowerQueryHelpers.ReadNonMashupOleDbSource(conn) ?? GetConnectionString(conn);
 
                 if (conn.Type is Excel.XlConnectionType.xlConnectionTypeTEXT or Excel.XlConnectionType.xlConnectionTypeWEB)
                     legacyQuery = GetLegacyImportForLoad(conn);
+
+                if (legacyQuery is null && string.IsNullOrWhiteSpace(connectionString))
+                    throw new InvalidOperationException("Connection has no connection string");
 
                 var definition = new ConnectionDefinition
                 {
                     Name = connectionName,
                     Description = conn.Description,
-                    ConnectionString = GetConnectionString(conn),
+                    ConnectionString = connectionString,
                     CommandText = GetCommandText(conn),
                     CommandType = GetCommandType(conn),
                     BackgroundQuery = GetBackgroundQuerySetting(conn),
@@ -91,12 +91,9 @@ public partial class ConnectionCommands
                     return new OperationResult { Success = true, FilePath = batch.WorkbookPath };
                 }
 
-                // Remove existing QueryTables first
-                PowerQueryHelpers.RemoveQueryTables(ctx.Book, conn);
-                ComUtilities.Release(ref conn);
-                conn = PowerQueryHelpers.FindConnectionByExactName(ctx.Book, connectionName);
-                if (conn == null)
+                if (!RemoveTablesAndVerifyConnection(ctx.Book, conn, connectionName))
                 {
+                    ComUtilities.Release(ref conn);
                     CreateConnection(ctx.Book, connectionName, definition);
                     conn = PowerQueryHelpers.FindConnectionByExactName(ctx.Book, connectionName)
                         ?? throw new InvalidOperationException(
@@ -111,7 +108,7 @@ public partial class ConnectionCommands
                     RefreshImmediately = true
                 };
 
-                CreateQueryTableForConnection(targetSheet, conn, options, ct);
+                CreateQueryTableForConnection(targetSheet, conn, definition.CommandText, options, ct);
                 return new OperationResult { Success = true, FilePath = batch.WorkbookPath };
             }
             finally

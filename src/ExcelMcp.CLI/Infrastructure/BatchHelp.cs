@@ -50,8 +50,13 @@ internal static class BatchHelp
               0 means all succeeded; 1 means an error occurred.
               Progress is written separately to stderr, including in quiet mode.
               Use --stop-on-error for dependent steps (default: continue after errors).
-              Timeouts, cancellation, and reported unknown completion always stop
-              later commands because Excel work may still be running.
+              For Excel work, timeouts, cancellation, and reported unknown completion always stop
+              the batch. Failed session.save, session.close with save:true, workbook.save-as,
+              workbook.save-copy-as and failures with partialState.save or
+              partialState.targetSaveConfirmed:true also stop it.
+              By default, service.status and service.ping failures allow the next command.
+              So do invalid --stream lines, including a targetPath outside args. Use
+              --stop-on-error before a dependent close to avoid discarding unsaved edits.
               Look up a tracked command with:
                 excelcli session operation-result --operation-id <UUID> --session <ID>
               A batch is not all-or-nothing. Individual commands can save or discard edits.

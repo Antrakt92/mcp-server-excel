@@ -18,12 +18,12 @@ public static class ExcelShutdownService
     internal static Action? BeforeQuitHookForTests { get; set; }
     internal static Action? BeforeSaveHookForTests { get; set; }
 
-    internal static void SaveWithEvidence(IExcelBatch batch)
+    internal static void SaveWithEvidence(IExcelBatch batch, SessionDescriptor? expected = null)
     {
         if (batch is ExcelBatch owned)
-            owned.Save(default, observeSave: true);
+            owned.Save(default, observeSave: true, expected);
         else if (batch is AttachedWorkbookBatch attached)
-            attached.Save(default, observeSave: true);
+            attached.Save(default, observeSave: true, expected);
         else
             batch.Save();
     }
@@ -73,7 +73,7 @@ public static class ExcelShutdownService
     /// <param name="logger">Logger for diagnostic output (optional)</param>
     /// <param name="cancellationToken">Cancellation token checked before Save() is invoked</param>
     /// <exception cref="OperationCanceledException">Cancellation was requested before save started</exception>
-    /// <exception cref="ExcelBusyException">Excel rejected the final save because it is busy</exception>
+    /// <exception cref="ExcelBusyException">Excel was busy before dispatch</exception>
     /// <exception cref="InvalidOperationException">Save failed due to unexpected error</exception>
     public static void SaveWorkbookWithTimeout(
         Excel.Workbook workbook,
@@ -82,102 +82,121 @@ public static class ExcelShutdownService
         CancellationToken cancellationToken = default) =>
         SaveWorkbookWithTimeout(workbook, fileName, logger, cancellationToken, observeSave: false);
 
-    [System.Diagnostics.CodeAnalysis.SuppressMessage("ErrorHandling", "EXL002",
-        Justification = "Only bounded retries consume Excel's generic save error. Exhaustion reaches the enclosing COM catch, which throws with the original COM exception; no save failure becomes success.")]
     internal static void SaveWorkbookWithTimeout(
-        Excel.Workbook workbook, string? fileName, ILogger? logger, CancellationToken cancellationToken, bool observeSave)
+        Excel.Workbook workbook, string? fileName, ILogger? logger, CancellationToken cancellationToken,
+        bool observeSave, string? originalFullName = null, SessionDescriptor? expected = null)
     {
         logger ??= NullLogger.Instance;
         fileName ??= "unknown";
 
-        // Honour any cancellation request before we start the potentially slow COM call
-        cancellationToken.ThrowIfCancellationRequested();
-
         logger.LogDebug("Saving workbook {FileName}", fileName);
-
-        try
-        {
-            if (workbook.ReadOnly)
-            {
-                throw new InvalidOperationException(
-                    $"Cannot save '{fileName}': Excel opened the workbook read-only. " +
-                    "Changes have not been saved; any unsaved changes remain in the open workbook. " +
-                    "Inspect the workbook's access and permissions before continuing.");
-            }
-
-            // Call Save() directly on the STA thread.
-            // Previously this used Task.Run(() => workbook.Save()) which marshalled the COM call
-            // from the STA thread to an MTA thread-pool thread — crossing COM apartment boundaries
-            // and risking RPC_E_WRONG_THREAD or deadlocks (GitHub #482, Bug 1).
-            // This method is always called from inside ExcelBatch.Execute() which already runs
-            // on the dedicated STA thread, so a direct call is correct and safe.
-            const int maxSaveAttempts = 3;
-            const int saveRetryDelayMs = 500;
-
-            for (int attempt = 1; attempt <= maxSaveAttempts; attempt++)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                try
-                {
-                    Excel.Application? application = null;
-                    try
-                    {
-                        application = workbook.Application;
-                        ExcelBusyException.ThrowIfNotReady(
-                            WorkbookRefreshProbe.Read(application, workbook), "save");
-                    }
-                    finally
-                    {
-                        ComUtilities.Release(ref application);
-                    }
-                    BeforeSaveHookForTests?.Invoke();
-                    SaveAndObserve(workbook, fileName, logger, observeSave);
-                    logger.LogDebug("Workbook {FileName} saved successfully", fileName);
-                    return; // Success — exit method
-                }
-                catch (COMException ex) when (
-                    attempt < maxSaveAttempts &&
-                    (ex.HResult == unchecked((int)0x800A03EC) || ex.HResult == unchecked((int)0x800AC472)))
-                {
-                    logger.LogDebug("Save attempt {Attempt} for {FileName} got a transient Excel error (0x{HResult:X8}), retrying in {Delay}ms",
-                        attempt, fileName, ex.HResult, saveRetryDelayMs * attempt);
-                    Thread.Sleep(saveRetryDelayMs * attempt);
-                }
-
-
-                // Other COMException falls through to existing catch block below
-            }
-        }
-        catch (COMException ex)
-        {
-            logger.LogError(ex, "Save failed for {FileName} (HResult: 0x{HResult:X8})", fileName, ex.HResult);
-            throw CreateSaveFailureException(ex, fileName);
-        }
-        // All other exceptions propagate; no generic catch block.
+        cancellationToken.ThrowIfCancellationRequested();
+        originalFullName ??= expected is null ? workbook.FullName : ExcelBatch.VerifySelectedLocation(workbook, expected);
+        using var lease = WorkbookSaveLease.Acquire(originalFullName, cancellationToken);
+        SaveUnderLease(workbook, originalFullName, fileName, logger, cancellationToken, observeSave);
     }
 
-    private static void SaveAndObserve(Excel.Workbook workbook, string fileName, ILogger logger, bool observeSave)
+    private static void SaveUnderLease(Excel.Workbook workbook, string originalFullName, string fileName,
+        ILogger logger, CancellationToken cancellationToken, bool observeSave)
+    {
+        var requireSaveEvent = PrepareSave(workbook, fileName, logger, cancellationToken, observeSave);
+
+        // Stay on the owning STA. Once dispatched, even a failed COM call can have run
+        // workbook handlers or written the file. Never repeat it to obtain a reply.
+        var (reported, observationError) = SaveAndObserve(
+            workbook, () => workbook.Save(), fileName, logger, observeSave,
+            beforeSave: () =>
+            {
+                WorkbookSaveLease.VerifyWorkbook(workbook, originalFullName);
+                cancellationToken.ThrowIfCancellationRequested();
+            },
+            // A nested Save As can redirect a workbook even when the handler
+            // also leaves new changes pending. Check both parts of the reply.
+            pathChanged: () => !string.Equals(workbook.FullName, originalFullName, StringComparison.Ordinal));
+        if (reported == false || requireSaveEvent && reported is null)
+            throw new WorkbookSaveIncompleteException(fileName, reported, observationError, hasUnsavedChanges: false);
+        logger.LogDebug("Workbook {FileName} saved successfully", fileName);
+    }
+
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("ErrorHandling", "EXL002",
+        Justification = "Retry only preflight reads, at most twice. Exhaustion preserves the original COM exception. Save runs outside this loop.")]
+    private static bool PrepareSave(Excel.Workbook workbook, string fileName, ILogger logger,
+        CancellationToken cancellationToken, bool observeSave)
+    {
+        const int maxAttempts = 3;
+        for (int attempt = 1; ; attempt++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            try
+            {
+                if (workbook.ReadOnly)
+                {
+                    throw new InvalidOperationException(
+                        $"Cannot save '{fileName}': Excel opened the workbook read-only. " +
+                        "Changes have not been saved. Any unsaved changes remain in the open workbook. " +
+                        "Inspect the workbook's access and permissions before continuing.");
+                }
+
+                Excel.Application? application = null;
+                bool requireSaveEvent;
+                try
+                {
+                    application = workbook.Application;
+                    ExcelBusyException.ThrowIfNotReady(
+                        WorkbookRefreshProbe.Read(application, workbook), "save");
+                    // A BeforeSave handler can cancel and set Saved to true itself.
+                    // Only with events disabled can a dirty-to-clean transition stand alone.
+                    requireSaveEvent = observeSave && (application.EnableEvents || workbook.Saved);
+                }
+                finally
+                {
+                    ComUtilities.Release(ref application);
+                }
+                BeforeSaveHookForTests?.Invoke();
+                return requireSaveEvent;
+            }
+            catch (COMException ex) when (attempt < maxAttempts &&
+                ex.HResult is unchecked((int)0x800A03EC) or unchecked((int)0x800AC472))
+            {
+                var delayMs = 500 * attempt;
+                logger.LogDebug("Save readiness check {Attempt} for {FileName} returned 0x{HResult:X8}, retrying in {Delay}ms",
+                    attempt, fileName, ex.HResult, delayMs);
+                Thread.Sleep(delayMs);
+            }
+            catch (COMException ex)
+            {
+                logger.LogError(ex, "Save readiness check failed for {FileName} (HResult: 0x{HResult:X8})", fileName, ex.HResult);
+                throw CreateSaveFailureException(ex, fileName);
+            }
+        }
+    }
+
+    internal static (bool? Reported, string? ObservationError) SaveAndObserve(
+        Excel.Workbook workbook, Action save, string? fileName, ILogger logger,
+        bool observeSave = true, Action? beforeSave = null, Func<bool>? pathChanged = null)
     {
         Excel.WorkbookEvents_AfterSaveEventHandler? afterSave = null;
-        SaveAndObserve(callback =>
+        return SaveAndObserve(callback =>
         {
             afterSave = new Excel.WorkbookEvents_AfterSaveEventHandler(callback);
             workbook.AfterSave += afterSave;
-        }, () => workbook.AfterSave -= afterSave, () => workbook.Save(), () => workbook.Saved, fileName, logger, observeSave);
+        }, () => workbook.AfterSave -= afterSave, save, () => workbook.Saved, fileName, logger, observeSave, beforeSave, pathChanged);
     }
 
     [System.Diagnostics.CodeAnalysis.SuppressMessage("ErrorHandling", "EXL002",
         Justification = "The optional AfterSave event sink can fail to attach or detach. Report that diagnostic separately, retain the existing Save and Saved checks, and let every workbook operation failure propagate.")]
-    internal static void SaveAndObserve(
+    internal static (bool? Reported, string? ObservationError) SaveAndObserve(
         Action<Action<bool>> subscribe, Action unsubscribe,
-        Action save, Func<bool> readSaved, string fileName, ILogger logger, bool observeSave = true)
+        Action save, Func<bool> readSaved, string? fileName, ILogger logger,
+        bool observeSave = true, Action? beforeSave = null, Func<bool>? pathChanged = null)
     {
         bool? reported = null;
         string? observationError = null;
         var observing = false;
         var subscribed = false;
         bool? saved = null;
-        var saveReturned = false;
+        bool changedLocation = false;
+        var saveStarted = false;
         Exception? verificationFailure = null;
         // This workbook's event can report a save in a nested native callback too.
         try
@@ -198,15 +217,17 @@ public static class ExcelShutdownService
             {
                 observationError = ReportSaveObservationError(logger, "attach", ex);
             }
+            beforeSave?.Invoke();
             observing = subscribed;
+            saveStarted = true;
             save();
-            saveReturned = true;
             observing = false;
             saved = readSaved();
+            changedLocation = pathChanged?.Invoke() == true;
         }
-        catch (Exception ex) when ((saveReturned || reported == true) && ex is COMException or InvalidComObjectException)
+        catch (Exception ex) when (saveStarted && ex is COMException or InvalidComObjectException)
         {
-            // A failed Saved read after Save returned must never trigger another write, even without events.
+            // A failed Save or readback leaves the outcome unconfirmed, even without events.
             verificationFailure = ex;
         }
         finally
@@ -224,17 +245,19 @@ public static class ExcelShutdownService
                 }
             }
         }
-        if (!observeSave && saved == false)
+        if (!observeSave && saved == false && !changedLocation && verificationFailure is null)
         {
             throw new InvalidOperationException(
                 $"Workbook '{fileName}' was not saved. Excel cancelled the save or left unsaved changes. " +
                 "Changes remain in the open workbook; inspect its state before retrying.");
         }
-        if (saved != true)
+        if (saved != true || changedLocation || verificationFailure is not null)
         {
-            throw new WorkbookSaveIncompleteException(fileName, reported, observationError,
-                hasUnsavedChanges: saved == false ? true : null, innerException: verificationFailure);
+            var verifiedName = changedLocation || verificationFailure is not null ? null : fileName;
+            throw new WorkbookSaveIncompleteException(verifiedName, reported, observationError,
+                hasUnsavedChanges: !saved, innerException: verificationFailure, pathChanged: changedLocation);
         }
+        return (reported, observationError);
     }
 
     private static string ReportSaveObservationError(ILogger logger, string verb, Exception error)
@@ -256,8 +279,8 @@ public static class ExcelShutdownService
         hresult switch
         {
             unchecked((int)0x800A03EC) =>
-                $"Cannot save '{fileName}'. " +
-                "The file may be read-only, locked by another process, or the path may not exist.",
+                $"Cannot save '{fileName}'. The readiness check failed with 0x800A03EC before requesting a save. " +
+                "Check the open workbook and its state before retrying.",
             unchecked((int)0x800AC472) =>
                 $"Cannot save '{fileName}': Excel is busy (0x800AC472). " +
                 "A refresh or another Excel operation may still be running. Changes have not been saved. " +
@@ -300,7 +323,7 @@ public static class ExcelShutdownService
         _ = CloseAndQuitAndReport(workbook, excel, save, filePath, logger, releaseWorkbook);
 
     [System.Diagnostics.CodeAnalysis.SuppressMessage("ErrorHandling", "EXL002",
-        Justification = "Shutdown retains the original close/quit failure as the transported cause, does not continue to Quit after a failed workbook close, and retains application ownership when Quit fails. Attached workbooks pass releaseWorkbook:false so their owner releases its retained reference exactly once.")]
+        Justification = "Shutdown retains the original close/quit failure as the transported cause, does not continue to Quit after a failed workbook close, and retains application ownership when Quit fails. Callers retaining the reference pass releaseWorkbook:false and release it themselves.")]
     internal static bool CloseAndQuitAndReport(
         Excel.Workbook? workbook,
         Excel.Application? excel,
@@ -520,14 +543,15 @@ public static class ExcelShutdownService
         Excel.Application excel,
         bool? save,
         string filePath,
-        ILogger logger)
+        ILogger logger,
+        SessionDescriptor? expected = null)
     {
         ArgumentNullException.ThrowIfNull(workbook);
         ArgumentNullException.ThrowIfNull(excel);
         ArgumentNullException.ThrowIfNull(logger);
 
         var fileName = Path.GetFileName(filePath);
-        CloseWorkbookWithRetry(workbook, save, fileName, logger);
+        CloseWorkbookWithRetry(workbook, save, fileName, logger, expected, save is null ? filePath : null);
         if (IsWorkbookOpen(excel, workbook))
         {
             throw new InvalidOperationException(
@@ -539,20 +563,28 @@ public static class ExcelShutdownService
         Excel.Workbook workbook,
         bool? save,
         string fileName,
-        ILogger logger)
+        ILogger logger,
+        SessionDescriptor? expected = null,
+        string? shutdownLocation = null)
     {
         using var timing = SessionDiagnostics.BeginCloseStage("workbook-close");
         const int maxCloseAttempts = 3;
         const int closeRetryDelayMs = 200;
 
+        // BeforeClose can edit even a clean workbook. Close(true) may write it.
+        var originalFullName = save == true
+            ? expected is null ? workbook.FullName : ExcelBatch.VerifySelectedLocation(workbook, expected)
+            : null;
         for (int attempt = 1; attempt <= maxCloseAttempts; attempt++)
         {
-            if (save == true)
+            using var lease = originalFullName is null ? null : WorkbookSaveLease.Acquire(originalFullName);
+            if (originalFullName is not null)
             {
+                WorkbookSaveLease.VerifyWorkbook(workbook, originalFullName);
                 EnsureSaveOnCloseAvailable(workbook, fileName);
                 if (!workbook.Saved)
                 {
-                    SaveWorkbookWithTimeout(workbook, fileName, logger, default, observeSave: true);
+                    SaveUnderLease(workbook, originalFullName, fileName, logger, default, observeSave: true);
                     EnsureSaveOnCloseAvailable(workbook, fileName);
                 }
             }
@@ -560,6 +592,11 @@ public static class ExcelShutdownService
             try
             {
                 logger.LogDebug("Closing workbook {FileName} (save={Save}, attempt {Attempt})", fileName, save, attempt);
+                if (expected is not null)
+                    ExcelBatch.VerifySelectedLocation(workbook, expected);
+                if (shutdownLocation is not null && !ExcelBatch.MatchesLocation(shutdownLocation, workbook.FullName))
+                    throw new InvalidOperationException(
+                        "The workbook changed location before shutdown. Check the open workbook in Excel.");
                 workbook.Close(save.HasValue ? save.Value : Type.Missing);
                 logger.LogDebug("Workbook {FileName} close call returned", fileName);
                 return;

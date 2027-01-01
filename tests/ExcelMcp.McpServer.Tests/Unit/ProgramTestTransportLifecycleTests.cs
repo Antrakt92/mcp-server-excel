@@ -488,16 +488,19 @@ public sealed class ProgramTestTransportLifecycleTests(ITestOutputHelper output)
             Assert.True(result.IsError);
             var text = Assert.Single(result.Content.OfType<TextContentBlock>()).Text;
             Assert.DoesNotContain("synthetic-private-detail", text, StringComparison.Ordinal);
-            if (failureMode == "missing-result")
+            if (failureMode is "missing-result" or "invalid-json")
             {
                 var payload = Assert.IsType<JsonElement>(result.StructuredContent);
                 using var parsedText = JsonDocument.Parse(text);
                 Assert.True(JsonElement.DeepEquals(parsedText.RootElement, payload));
 
+                var message = action == "list"
+                    ? "Service returned an invalid session list. Check the original controller before continuing."
+                    : $"Read operation 'session.{action}' returned no result.";
                 using var expected = JsonDocument.Parse($$"""
                     {
                         "success": false,
-                        "errorMessage": "Read operation 'session.{{action}}' returned no result.",
+                        "errorMessage": "{{message}}",
                         "errorCategory": "InvalidResponse",
                         "command": "session.{{action}}"
                     }

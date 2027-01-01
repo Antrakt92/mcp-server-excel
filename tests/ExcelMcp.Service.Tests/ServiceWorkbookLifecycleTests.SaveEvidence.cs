@@ -8,49 +8,65 @@ namespace Sbroenne.ExcelMcp.Service.Tests;
 
 public sealed partial class ServiceWorkbookLifecycleTests
 {
+    private static void PrepareSaveMarkerWorkbook(ExcelBatch batch) =>
+        batch.Execute((context, _) =>
+        {
+            context.Book.EnableAutoRecover = false;
+            // Marker helpers use Sheet1, while Excel localizes the default sheet name.
+            Excel.Sheets? sheets = null;
+            Excel.Worksheet? first = null;
+            try
+            {
+                sheets = context.Book.Worksheets;
+                first = (Excel.Worksheet)sheets[1];
+                if (first.Name != "Sheet1")
+                    first.Name = "Sheet1";
+            }
+            finally
+            {
+                ComUtilities.Release(ref first);
+                ComUtilities.Release(ref sheets);
+            }
+        });
+
     [Theory]
     [InlineData("session.save")]
     [InlineData("session.close")]
-    public async Task WorkbookBeforeSave_VbaVetoKeepsPendingEditAndOriginalFile(string command)
-    {
-        await RunWithCleanupAsync(async (service, directory, sessions) =>
+    [InlineData("workbook.save-as")]
+    public Task WorkbookBeforeSave_VbaVetoKeepsPendingEditAndOriginalFile(string command) =>
+        CheckVbaSaveVetoAsync(command, markSaved: false, eventsEnabled: true);
+
+    [Theory]
+    [InlineData("session.save", true)]
+    [InlineData("session.close", true)]
+    [InlineData("session.save", false)]
+    [InlineData("session.close", false)]
+    public Task WorkbookBeforeSave_MarkedSavedVetoVersusDisabledEvents(string command, bool eventsEnabled) =>
+        CheckVbaSaveVetoAsync(command, markSaved: true, eventsEnabled);
+
+    private static Task CheckVbaSaveVetoAsync(string command, bool markSaved, bool eventsEnabled) =>
+        RunWithCleanupAsync(async (service, directory, sessions) =>
         {
             var path = Path.Join(directory, "before-save.xlsm");
             var author = await CreateSessionAsync(service, path);
             sessions[author] = 0;
             var authorBatch = Assert.IsType<ExcelBatch>(service.SessionManager.GetSession(author));
             var authorProcess = Assert.IsType<ExcelProcessIdentity>(authorBatch.ProcessIdentity);
-            authorBatch.Execute((context, _) =>
-            {
-                context.Book.EnableAutoRecover = false;
-                // Marker helpers use Sheet1, while Excel localizes the default sheet name.
-                Excel.Sheets? sheets = null;
-                Excel.Worksheet? first = null;
-                try
-                {
-                    sheets = context.Book.Worksheets;
-                    first = (Excel.Worksheet)sheets[1];
-                    first.Name = "Sheet1";
-                }
-                finally
-                {
-                    ComUtilities.Release(ref first);
-                    ComUtilities.Release(ref sheets);
-                }
-            });
+            PrepareSaveMarkerWorkbook(authorBatch);
             await WriteMarkerAsync(service, author, "baseline");
             // Only veto the requested edit. Saving the fixture itself must succeed.
-            const string vbaCode = """
+            var vbaCode = $"""
                 Private Sub Workbook_BeforeSave(ByVal SaveAsUI As Boolean, Cancel As Boolean)
                     With Me.Worksheets(1)
                         If .Range("A1").Value2 = "pending" Then
                             Cancel = True
                             .Range("B1").Value2 = .Range("B1").Value2 & "veto"
+                            {(markSaved ? "Me.Saved = True" : string.Empty)}
                         End If
                     End With
                 End Sub
                 """;
-            authorBatch.Execute((context, _) => AddWorkbookEventCode(context, vbaCode));
+            authorBatch.Execute((context, _) => PersistentServiceVbaFixture.AddEventCode(context.Book, vbaCode));
             await CloseSessionAsync(service, author, save: true);
             sessions.TryRemove(author, out _);
             var baseline = await HashPhysicalWorkbookAsync(path);
@@ -68,36 +84,74 @@ public sealed partial class ServiceWorkbookLifecycleTests
             await WriteMarkerAsync(service, session, "pending");
             Assert.Null(await ReadMarkerAsync(service, session, rangeAddress: "B1"));
             Assert.False(batch.Execute((context, _) => context.Book.Saved));
+            Assert.True(batch.Execute((context, _) => context.App.EnableEvents));
+            // In the control cases the same fixture must save normally without firing either event.
+            if (!eventsEnabled)
+                batch.Execute((context, _) => { context.App.EnableEvents = false; });
+            Assert.Equal(eventsEnabled, batch.Execute((context, _) => context.App.EnableEvents));
 
             var response = await service.ProcessAsync(new ServiceRequest
             {
                 Command = command,
                 SessionId = session,
-                Args = command == "session.close" ? """{"save":true}""" : null
+                Args = command switch
+                {
+                    "session.close" => """{"save":true}""",
+                    "workbook.save-as" => JsonSerializer.Serialize(new { targetPath = path, overwrite = true }),
+                    _ => null
+                }
             });
 
-            Assert.False(response.Success);
-            Assert.Same(batch, service.SessionManager.GetSession(session));
-            Assert.False(batch.Execute((context, _) => context.Book.Saved));
-            Assert.Equal("pending", await ReadMarkerAsync(service, session));
-            Assert.Equal("veto", await ReadMarkerAsync(service, session, rangeAddress: "B1"));
-            Assert.Equal(baseline, await HashPhysicalWorkbookAsync(path));
-            Assert.Contains("unsaved changes", response.ErrorMessage, StringComparison.OrdinalIgnoreCase);
-            using var state = JsonDocument.Parse(Assert.IsType<string>(response.PartialState));
-            var save = state.RootElement.GetProperty("save");
-            Assert.True(save.GetProperty("hasUnsavedChanges").GetBoolean());
-            Assert.True(save.GetProperty("excelReportedSaveSucceeded").ValueKind is JsonValueKind.Null or JsonValueKind.False);
-            Assert.False(state.RootElement.TryGetProperty("initialSaveConfirmed", out _));
+            if (eventsEnabled)
+            {
+                Assert.Equal(baseline, await HashPhysicalWorkbookAsync(path));
+                Assert.False(response.Success, $"{command} reported success, but the file is unchanged after Workbook_BeforeSave cancelled the write.");
+                Assert.Same(batch, service.SessionManager.GetSession(session));
+                Assert.Equal(markSaved, batch.Execute((context, _) => context.Book.Saved));
+                Assert.Equal("pending", await ReadMarkerAsync(service, session));
+                Assert.Equal("veto", await ReadMarkerAsync(service, session, rangeAddress: "B1"));
+                using var state = JsonDocument.Parse(Assert.IsType<string>(response.PartialState));
+                var save = state.RootElement.GetProperty("save");
+                Assert.Equal(!markSaved, save.GetProperty("hasUnsavedChanges").GetBoolean());
+                Assert.True(save.GetProperty("excelReportedSaveSucceeded").ValueKind is JsonValueKind.Null or JsonValueKind.False);
+                Assert.False(state.RootElement.TryGetProperty("initialSaveConfirmed", out _));
+                if (markSaved)
+                {
+                    Assert.Equal("unknown", state.RootElement.GetProperty("outcome").GetString());
+                    Assert.True(response.ReadCommandResult(command, requestSessionId: session,
+                        closeWithSave: command == "session.close").CompletionUnconfirmed);
+                }
+                else
+                    Assert.Contains("unsaved changes", response.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+            }
+            else
+            {
+                RequireSuccess(response);
+                using var result = JsonDocument.Parse(Assert.IsType<string>(response.Result));
+                Assert.True(result.RootElement.GetProperty("saved").GetBoolean());
+                Assert.Null(response.PartialState);
+                if (command == "session.save")
+                {
+                    Assert.Same(batch, service.SessionManager.GetSession(session));
+                    Assert.False(batch.Execute((context, _) => context.App.EnableEvents));
+                    Assert.True(batch.Execute((context, _) => context.Book.Saved));
+                    Assert.Null(await ReadMarkerAsync(service, session, rangeAddress: "B1"));
+                    batch.Execute((context, _) => { context.App.EnableEvents = true; });
+                }
+                else
+                    Assert.DoesNotContain(session, service.SessionManager.ActiveSessionIds);
+            }
 
-            await CloseSessionAsync(service, session, save: false);
+            if (eventsEnabled || command == "session.save")
+                await CloseSessionAsync(service, session, save: false);
             sessions.TryRemove(session, out _);
-            Assert.Equal(baseline, await HashPhysicalWorkbookAsync(path));
+            var savedHash = await HashPhysicalWorkbookAsync(path);
+            Assert.Equal(eventsEnabled, baseline.AsSpan().SequenceEqual(savedHash));
             var reopened = await OpenSessionAsync(service, path);
             sessions[reopened] = 0;
-            Assert.Equal("baseline", await ReadMarkerAsync(service, reopened));
+            Assert.Equal(eventsEnabled ? "baseline" : "pending", await ReadMarkerAsync(service, reopened));
             Assert.Null(await ReadMarkerAsync(service, reopened, rangeAddress: "B1"));
         });
-    }
 
     [Theory]
     [InlineData(false, false, false)]

@@ -6,6 +6,7 @@ using Sbroenne.ExcelMcp.ComInterop;
 using Sbroenne.ExcelMcp.ComInterop.Session;
 using Sbroenne.ExcelMcp.Core.Commands.Workbook;
 using Sbroenne.ExcelMcp.Service.Workers;
+using Sbroenne.ExcelMcp.Tests.Shared;
 using Xunit;
 using Excel = Microsoft.Office.Interop.Excel;
 
@@ -334,6 +335,117 @@ public sealed partial class ServiceWorkbookLifecycleTests
     }
 
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task PrivateWorker_ReleaseChecksBothAttachedWorkbooksAfterLateProbe(bool previousDialog)
+    {
+        await RunWithCleanupAsync(async (service, directory, sessions) =>
+        {
+            var id = await CreateSessionAsync(service, Path.Join(directory, "readiness-owner.xlsx"));
+            sessions[id] = 0;
+            var owned = Assert.IsType<ExcelBatch>(service.SessionManager.GetSession(id));
+            var identity = Assert.IsType<ExcelProcessIdentity>(owned.ProcessIdentity);
+            var markers = new Dictionary<string, string>();
+            for (var index = 1; index <= 2; index++)
+            {
+                var marker = $"unsaved marker {index}";
+                var name = owned.Execute((context, _) => AddReviewWorkbook(context.App, marker));
+                var key = await AttachReviewWorkbookAsync(service, await DiscoverReviewWorkbookAsync(service, name, identity));
+                sessions[key] = 0;
+                markers.Add(name, marker);
+            }
+            await CloseSessionAsync(service, id, save: false);
+            sessions.TryRemove(id, out _);
+            var active = service.SessionManager.GetActiveSessions(statusOnly: true);
+            Assert.Equal(2, active.Count);
+            var first = Assert.IsType<AttachedWorkbookBatch>(service.SessionManager.GetSession(active[0].SessionId));
+            var owner = first.Owner;
+            var handle = first.Execute((context, _) => new nint(context.App.Hwnd));
+
+            // Complete a poll after the list deadline, then change readiness without a command.
+            using var finish = new ManualResetEventSlim();
+            owner.BeforeRefreshStateReadHookForTests = () => Assert.True(finish.Wait(TimeSpan.FromSeconds(10)));
+            try
+            {
+                Assert.Equal(WorkbookRefreshState.Unknown, first.GetRefreshState());
+                var pending = Assert.IsAssignableFrom<Task<WorkbookRefreshState>>(owner.RefreshStateReadTaskForTests);
+                using var dialog = previousDialog ? new OwnedTestDialog(handle) : null;
+                finish.Set();
+                Assert.Equal(previousDialog ? WorkbookRefreshState.DialogOpen : WorkbookRefreshState.Ready,
+                    await pending.WaitAsync(TimeSpan.FromSeconds(5)));
+            }
+            finally
+            {
+                finish.Set();
+                owner.BeforeRefreshStateReadHookForTests = null;
+            }
+
+            var registration = new WorkerRegistration($"excelmcp-worker-{Guid.NewGuid():N}",
+                WorkerProcess.Current, WorkerProcess.Current, Guid.NewGuid().ToString("N"),
+                WorkerRegistry.Build, identity, OwnsExcel: true);
+            using var host = new ExcelWorkerHost(registration, service, new WorkerRegistry(directory));
+            var run = host.RunAsync();
+            var worker = new ExcelWorkerClient(registration, WorkerProcess.Current, registration.Generation);
+            var selected = active.Select(s =>
+                Assert.IsType<AttachedWorkbookBatch>(service.SessionManager.GetSession(s.SessionId)).WorkbookId).ToArray();
+            Assert.NotEqual(selected[0], selected[1]);
+            var inspections = new System.Collections.Concurrent.ConcurrentQueue<string>();
+            using var unblock = new ManualResetEventSlim();
+            owner.BeforeAttachedRefreshStateReadHookForTests = workbookId =>
+            {
+                inspections.Enqueue(workbookId);
+                if (inspections.Count == 2 && !previousDialog)
+                    Assert.True(unblock.Wait(TimeSpan.FromSeconds(10)));
+            };
+            var failure = await Record.ExceptionAsync(async () =>
+            {
+                var result = await worker.ReleaseAsync(CancellationToken.None);
+                Assert.Equal(previousDialog, result.Success);
+                Assert.Equal(previousDialog, worker.Registration.ReleaseConfirmed);
+                if (!previousDialog)
+                {
+                    Assert.False(worker.Snapshot!.Releasing);
+                    Assert.Equal("Busy", result.ErrorCategory);
+                    Assert.Equal(2, worker.Snapshot.Sessions.Count);
+                }
+                else
+                {
+                    Assert.Null(result.PartialState);
+                    Assert.Empty(worker.Snapshot!.Sessions);
+                }
+                Assert.Equal(selected.Order(StringComparer.Ordinal), inspections.Order(StringComparer.Ordinal));
+            });
+            var cleanup = await Record.ExceptionAsync(async () =>
+            {
+                unblock.Set();
+                owner.BeforeAttachedRefreshStateReadHookForTests = null;
+                if (owner.RefreshStateReadTaskForTests is { } inspection)
+                    await inspection.WaitAsync(TimeSpan.FromSeconds(5));
+                if (worker.Snapshot is not { Releasing: true })
+                {
+                    var retained = await worker.ExecuteAsync(new ServiceRequest { Command = "session.list" }, CancellationToken.None);
+                    RequireSuccess(retained);
+                    Assert.Equal(2, worker.Snapshot!.Sessions.Count);
+                    var retry = await worker.ReleaseAsync(CancellationToken.None);
+                    RequireSuccess(retry);
+                    Assert.Null(retry.PartialState);
+                }
+                await run.WaitAsync(TimeSpan.FromSeconds(10));
+                Assert.True(worker.Registration.ReleaseConfirmed);
+                Assert.Empty(worker.Snapshot!.Sessions);
+                Assert.False(service.SessionManager.HasActiveConnections);
+                foreach (var session in active)
+                    sessions.TryRemove(session.SessionId, out _);
+                foreach (var (name, marker) in markers)
+                    await VerifyHandedOverWorkbookAsync(name, identity, marker);
+            });
+            if (failure is not null && cleanup is not null) throw new AggregateException(failure, cleanup);
+            if (failure is not null || cleanup is not null)
+                ExceptionDispatchInfo.Capture((failure ?? cleanup)!).Throw();
+        });
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task PrivateWorker_RunningSave_RevealsExcelAndCanReportLateCompletion(bool waitForNativeTimeout)
@@ -365,7 +477,9 @@ public sealed partial class ServiceWorkbookLifecycleTests
                 using var excel = Process.GetProcessById(batch.ExcelProcessId!.Value);
                 Assert.Equal(batch.ProcessIdentity,
                     new ExcelProcessIdentity(excel.Id, excel.StartTime.ToUniversalTime().ToFileTimeUtc()));
-                Assert.Equal(IntPtr.Zero, excel.MainWindowHandle);
+                var identity = Assert.IsType<ExcelProcessIdentity>(batch.ProcessIdentity);
+                var hwnd = batch.Execute((context, _) => context.App.Hwnd);
+                var hiddenWindow = ExcelWindowAssertions.RequireHidden(identity, hwnd);
                 var saving = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 ExcelShutdownService.BeforeSaveHookForTests = () =>
                 {
@@ -397,11 +511,9 @@ public sealed partial class ServiceWorkbookLifecycleTests
                     Assert.Equal("Timeout", (await save.WaitAsync(TimeSpan.FromSeconds(15))).ErrorCategory);
                 else
                     cancellation.Cancel();
-                Assert.True(SpinWait.SpinUntil(() =>
-                {
-                    excel.Refresh();
-                    return batch.OperationStatus.WaitExpired && excel.MainWindowHandle != IntPtr.Zero;
-                }, TimeSpan.FromSeconds(3)),
+                Assert.True(SpinWait.SpinUntil(
+                    () => batch.OperationStatus.WaitExpired && ExcelWindowAssertions.IsVisible(identity, hiddenWindow),
+                    TimeSpan.FromSeconds(3)),
                     $"Wait expired: {batch.OperationStatus.WaitExpired}; window: {batch.OperationStatus.WindowReveal}.");
                 Assert.True(batch.OperationStatus.ExecutionPending);
                 Assert.Equal(waitForNativeTimeout, save.IsCompleted);
@@ -845,8 +957,10 @@ public sealed partial class ServiceWorkbookLifecycleTests
         });
     }
 
-    [Fact]
-    public async Task Open_LateFailure_TracksPendingCleanupAndPreservesError()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Open_LateFailure_TracksPendingCleanupAndPreservesError(bool workerShutdown)
     {
         await RunWithCleanupAsync(async (service, directory, sessions) =>
         {
@@ -911,8 +1025,34 @@ public sealed partial class ServiceWorkbookLifecycleTests
             });
             if (session is not null)
             {
-                await CloseSessionAsync(service, session, save: false);
-                sessions.TryRemove(session, out _);
+                if (workerShutdown && failure is null && cleanupFailure is null)
+                {
+                    var registration = new WorkerRegistration($"excelmcp-worker-{Guid.NewGuid():N}",
+                        WorkerProcess.Current, WorkerProcess.Current, Guid.NewGuid().ToString("N"),
+                        WorkerRegistry.Build, identity, OwnsExcel: true);
+                    using var host = new ExcelWorkerHost(registration, service, new WorkerRegistry(directory));
+                    var run = host.RunAsync();
+                    var worker = new ExcelWorkerClient(registration, WorkerProcess.Current, registration.Generation);
+                    var result = await worker.ReleaseAsync(CancellationToken.None);
+                    if (!result.Success)
+                    {
+                        // Allow fixture cleanup to finish even if shutdown refused a confirmed exit.
+                        await CloseSessionAsync(service, session, save: false);
+                        RequireSuccess(await worker.ReleaseAsync(CancellationToken.None));
+                    }
+                    await run.WaitAsync(TimeSpan.FromSeconds(10));
+                    sessions.TryRemove(session, out _);
+                    RequireSuccess(result);
+                    Assert.Null(result.PartialState);
+                    Assert.True(worker.Registration.ReleaseConfirmed);
+                    Assert.Empty(worker.Snapshot!.Sessions);
+                    Assert.DoesNotContain(identity!.Value, SessionManager.GetTrackedExcelProcesses());
+                }
+                else
+                {
+                    await CloseSessionAsync(service, session, save: false);
+                    sessions.TryRemove(session, out _);
+                }
             }
             var failures = new[] { failure, cleanupFailure }.OfType<Exception>().ToArray();
             if (failures.Length > 0)

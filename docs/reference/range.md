@@ -278,6 +278,21 @@ Write a single merged value at the merged area's top-left cell. A grid write
 intersecting merged cells can fail; unmerge only when that change is requested,
 not as an automatic repair to a template.
 
+## Sort direction and column names
+
+For a descending sort, use `ascending: false`. Omitting `ascending` requests
+ascending order. A misspelled field such as `ascendig` rejects the request
+before sorting.
+
+| MCP action | Example `sort_columns` | How Excel identifies the column |
+|---|---|---|
+| `range_edit` → `sort` | `[{"columnIndex":2,"ascending":false}]` | Second column of the selected range |
+| `table_column` → `sort-multi` | `[{"columnName":"Priority","ascending":false}]` | Table header |
+
+For CLI `rangeedit sort` or `tablecolumn sort-multi`, pass the JSON array to
+`--sort-columns`. Use `sortColumns` inside batch `args`. The item keys stay
+the same.
+
 ## Ordinary-range and advanced filtering
 
 Use the existing Table's filter when data is already a Table. Ordinary-range
@@ -427,6 +442,14 @@ coauthoring state.
 Named ranges can refer to cells, constants, or formulas. Create/update references
 use English formula syntax, including decimal points, regardless of regional
 settings. Define a cell reference before writing through the name.
+
+For a named range that returns a single cell, check `valueType` for
+`ExcelError`. For an array, check `cellErrors` on the read result or list
+preview. Suppose a name starts at D8. E8 contains `=1/0` and F8 contains
+the text `#DIV/0!`. Both values look alike. Only E8 has an error entry,
+with `cellAddress` of `$E$8`, `dataRow` of 1 and `dataColumn` of 2. The
+coordinates count from the top left of the named range.
+
 Discovery omits internal and hidden names and can omit large value previews.
 To create a hidden name, set `visible: false` in MCP `namedrange` with action
 `create`, or use `excelcli namedrange create --visible false`. The default is

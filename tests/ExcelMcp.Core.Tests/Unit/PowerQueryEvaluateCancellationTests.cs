@@ -2,6 +2,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Sbroenne.ExcelMcp.ComInterop.Session;
 using Sbroenne.ExcelMcp.Core.Commands;
+using Sbroenne.ExcelMcp.Core.Models;
 using Sbroenne.ExcelMcp.Core.Utilities;
 using Xunit;
 using Excel = Microsoft.Office.Interop.Excel;
@@ -14,6 +15,27 @@ namespace Sbroenne.ExcelMcp.Core.Tests.Unit;
 [Trait("Feature", "PowerQuery")]
 public sealed class PowerQueryEvaluateCancellationTests
 {
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void InvalidLoadMode_RejectsBeforeQueueingExcelWork(bool create)
+    {
+        using var batch = new CapturingBatch();
+        var commands = new PowerQueryCommands();
+        const PowerQueryLoadMode unknown = (PowerQueryLoadMode)int.MaxValue;
+
+        var error = Assert.Throws<ArgumentOutOfRangeException>(() =>
+        {
+            if (create)
+                commands.Create(batch, "Probe", "let Source = 1 in Source", unknown);
+            else
+                commands.LoadTo(batch, "Probe", unknown);
+        });
+
+        Assert.Equal("loadMode", error.ParamName);
+        Assert.False(batch.CapturedToken.CanBeCanceled);
+    }
+
     [Fact]
     public void Evaluate_UsesCancelableOperationToken()
     {

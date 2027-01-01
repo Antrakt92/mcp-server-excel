@@ -1280,8 +1280,10 @@ public sealed partial class ServiceWorkbookLifecycleTests
         });
     }
 
-    [Fact]
-    public async Task SaveAs_AttachedUnsavedWorkbook_PublishesPathAndPreservesNeighbor()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SaveAs_AttachedUnsavedWorkbook_PublishesPathAndPreservesNeighbor(bool vetoFirst)
     {
         await RunWithCleanupAsync(async (service, directory, sessions) =>
         {
@@ -1302,12 +1304,42 @@ public sealed partial class ServiceWorkbookLifecycleTests
                 var attached = Assert.IsType<AttachedWorkbookBatch>(service.SessionManager.GetSession(attachedId));
                 Assert.Null(attached.FilePath);
                 Assert.Equal(name, attached.WorkbookPath);
-                var saved = await service.ProcessAsync(new ServiceRequest
+                Task<ServiceResponse> SaveAsAsync() => service.ProcessAsync(new ServiceRequest
                 {
                     Command = "workbook.save-as",
                     SessionId = attachedId,
                     Args = JsonSerializer.Serialize(new { targetPath }, ServiceProtocol.JsonOptions)
                 });
+                if (vetoFirst)
+                {
+                    var callbacks = 0;
+                    Excel.AppEvents_WorkbookBeforeSaveEventHandler veto =
+                        (Excel.Workbook book, bool _, ref bool cancel) =>
+                        {
+                            if (book.Name == name)
+                            {
+                                callbacks++;
+                                cancel = true;
+                            }
+                        };
+                    attached.Execute((context, _) => context.App.WorkbookBeforeSave += veto);
+                    try
+                    {
+                        var refused = await SaveAsAsync();
+                        Assert.False(refused.Success);
+                        Assert.Equal(1, callbacks);
+                        Assert.Null(attached.FilePath);
+                        Assert.Equal(name, attached.WorkbookPath);
+                        Assert.False(File.Exists(targetPath));
+                        Assert.Equal("persist selected edits", await ReadMarkerAsync(service, attachedId));
+                        Assert.Equal("keep neighboring unsaved edits", await ReadMarkerAsync(service, ownedId));
+                    }
+                    finally
+                    {
+                        attached.Execute((context, _) => context.App.WorkbookBeforeSave -= veto);
+                    }
+                }
+                var saved = await SaveAsAsync();
                 RequireSuccess(saved);
                 Assert.True(File.Exists(targetPath));
                 var actual = attached.Execute((context, _) => (context.Book.FullName, context.Book.Saved));
@@ -1461,8 +1493,10 @@ public sealed partial class ServiceWorkbookLifecycleTests
         });
     }
 
-    [Fact]
-    public async Task Close_UnconfirmedNormalProcessExit_RetainsIdentityAndQuarantinesUntilConfirmed()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Close_UnconfirmedNormalProcessExit_RetainsIdentityAndQuarantinesUntilConfirmed(bool disposeAgain)
     {
         await RunWithCleanupAsync(async (service, directory, sessions) =>
         {
@@ -1505,8 +1539,19 @@ public sealed partial class ServiceWorkbookLifecycleTests
 
                 // Observe this retained native handle's actual exit. No forced
                 // termination or extra Quit/Close is used to satisfy the test.
-                await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(15));
+                // The hook above replaces the production grace period, so wait for it here.
+                await process.WaitForExitAsync().WaitAsync(ProcessTerminationPolicy.NormalGraceTimeout);
                 Assert.True(OwnedProcessGuard.TryConfirmExited(identity));
+                if (disposeAgain)
+                {
+                    // Automatic teardown can follow a failed explicit close. Check the exact
+                    // identity again without starting another full native-exit wait.
+                    Assert.False(owned.OwnedProcessExitConfirmed);
+                    owned.Dispose();
+                    Assert.Single(observed);
+                    Assert.True(owned.OwnedProcessExitConfirmed);
+                    Assert.DoesNotContain(identity, SessionManager.GetTrackedExcelProcesses());
+                }
                 owned.OwnedProcessExitConfirmationHookForTests = null;
                 var retried = await service.ProcessAsync(new ServiceRequest
                 {
@@ -1729,6 +1774,7 @@ public sealed partial class ServiceWorkbookLifecycleTests
             using var result = JsonDocument.Parse(response.Result!);
             Assert.True(result.RootElement.GetProperty("canOpen").GetBoolean());
             Assert.False(result.RootElement.GetProperty("excelProcessExited").GetBoolean());
+            Assert.False(result.RootElement.TryGetProperty("nativeExit", out _));
             Assert.Equal(originalBytes, File.ReadAllBytes(path));
         });
     }
@@ -1882,6 +1928,88 @@ public sealed partial class ServiceWorkbookLifecycleTests
             service.SessionManager.ReleaseSessionFilePathReservation(ownedId, reservation);
             Assert.Throws<InvalidOperationException>(() =>
                 service.SessionManager.ReserveSessionFilePath(ownedId, newPath));
+        });
+    }
+
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true, true)]
+    [InlineData(false, true, true)]
+    public async Task Shutdown_AttachedReadinessCheck_DetachesOnlyAfterInspectionFinishes(
+        bool tracked, bool finishDuringShutdown, bool dialogDuringCheck = false)
+    {
+        await RunWithCleanupAsync(async (service, directory, sessions) =>
+        {
+            var ownedId = await CreateSessionAsync(service, Path.Join(directory, "readiness-owner.xlsx"));
+            sessions[ownedId] = 0;
+            var owned = Assert.IsType<ExcelBatch>(service.SessionManager.GetSession(ownedId));
+            var name = owned.Execute((context, _) => AddReviewWorkbook(context.App, "preserve inspection"));
+            var attachedId = await AttachReviewWorkbookAsync(service, await DiscoverReviewWorkbookAsync(service, name));
+            sessions[attachedId] = 0;
+            var attached = Assert.IsType<AttachedWorkbookBatch>(service.SessionManager.GetSession(attachedId));
+            var owner = attached.Owner;
+            var identity = Assert.IsType<ExcelProcessIdentity>(owner.ProcessIdentity);
+            await CloseSessionAsync(service, ownedId, save: false);
+            sessions.TryRemove(ownedId, out _);
+            if (!tracked)
+                SessionManager.UntrackExcelProcess(identity);
+
+            var handle = attached.Execute((context, _) => new nint(context.App.Hwnd));
+            using var release = new ManualResetEventSlim();
+            owner.BeforeRefreshStateReadHookForTests = () =>
+                Assert.True(release.Wait(TimeSpan.FromSeconds(10)), "Readiness check was not released.");
+            string? report;
+            try
+            {
+                Assert.Equal(WorkbookRefreshState.Unknown, attached.GetRefreshState());
+                var inspection = Assert.IsAssignableFrom<Task<WorkbookRefreshState>>(owner.RefreshStateReadTaskForTests);
+                Assert.False(inspection.IsCompleted);
+                Assert.False(owner.OperationStatus.ExecutionPending);
+
+                using var dialog = dialogDuringCheck ? new OwnedTestDialog(handle) : null;
+                if (finishDuringShutdown)
+                    owner.BeforeDetachReadinessWaitHookForTests = release.Set;
+                report = await Task.Run(service.RequestShutdown).WaitAsync(TimeSpan.FromSeconds(5));
+                Assert.Equal(finishDuringShutdown, release.IsSet);
+                if (dialogDuringCheck)
+                    Assert.Equal(WorkbookRefreshState.DialogOpen, await inspection.WaitAsync(TimeSpan.FromSeconds(5)));
+            }
+            finally
+            {
+                release.Set();
+                owner.BeforeDetachReadinessWaitHookForTests = null;
+                owner.BeforeRefreshStateReadHookForTests = null;
+                if (!tracked)
+                    SessionManager.TrackExcelProcess(identity);
+                if (owner.RefreshStateReadTaskForTests is { } inspection)
+                    await inspection.WaitAsync(TimeSpan.FromSeconds(5));
+            }
+
+            bool retained = service.SessionManager.HasActiveConnections;
+            if (retained)
+            {
+                Assert.Same(attached, service.SessionManager.GetSession(attachedId));
+                Assert.Equal("preserve inspection", ReadMarker(attached));
+            }
+            else
+            {
+                sessions.TryRemove(attachedId, out _);
+                await VerifyHandedOverWorkbookAsync(name, identity, "preserve inspection");
+            }
+
+            Assert.Equal(dialogDuringCheck || !finishDuringShutdown, retained);
+            if (dialogDuringCheck)
+            {
+                Assert.Contains(ExcelBusyException.DialogGuidance, report, StringComparison.Ordinal);
+                Assert.DoesNotContain("The database is unavailable.", report, StringComparison.Ordinal);
+                Assert.Contains("The database is unavailable.", service.ShutdownDialogDetails, StringComparison.Ordinal);
+            }
+            else if (!finishDuringShutdown)
+                Assert.Contains("still pending", report, StringComparison.Ordinal);
+            else
+                Assert.True(report is null, report);
         });
     }
 
@@ -2127,18 +2255,7 @@ public sealed partial class ServiceWorkbookLifecycleTests
             }
 
             Assert.Equal(ExcelNativeProcessState.Alive, observer.Observe().State);
-            using var verifier = new ExcelMcpService();
-            var survivor = await DiscoverReviewWorkbookAsync(verifier, name);
-            Assert.False(survivor.GetProperty("saved").GetBoolean());
-            var survivorId = await AttachReviewWorkbookAsync(verifier, survivor);
-            try
-            {
-                Assert.Equal("preserve late work", await ReadMarkerAsync(verifier, survivorId));
-            }
-            finally
-            {
-                await CloseSessionAsync(verifier, survivorId, save: false);
-            }
+            await VerifyHandedOverWorkbookAsync(name, identity, "preserve late work");
         });
     }
 
@@ -2403,18 +2520,7 @@ public sealed partial class ServiceWorkbookLifecycleTests
                 connection.BeforeEmptyApplicationDetachHookForTests = null;
             }
 
-            using var verifier = new ExcelMcpService();
-            var survivor = await DiscoverReviewWorkbookAsync(verifier, Assert.IsType<string>(newName));
-            Assert.False(survivor.GetProperty("saved").GetBoolean());
-            var survivorSession = await AttachReviewWorkbookAsync(verifier, survivor);
-            try
-            {
-                Assert.Equal("late unsaved", await ReadMarkerAsync(verifier, survivorSession));
-            }
-            finally
-            {
-                await CloseSessionAsync(verifier, survivorSession, save: false);
-            }
+            await VerifyHandedOverWorkbookAsync(Assert.IsType<string>(newName), Assert.IsType<ExcelProcessIdentity>(connection.ProcessIdentity), "late unsaved");
         });
     }
 
@@ -2650,6 +2756,16 @@ public sealed partial class ServiceWorkbookLifecycleTests
             ComUtilities.Release(ref workbooks);
         }
     }
+
+    private static Task VerifyHandedOverWorkbookAsync(string name, ExcelProcessIdentity identity, string marker) =>
+        RunWithCleanupAsync(async (verifier, _, sessions) =>
+        {
+            var workbook = await DiscoverReviewWorkbookAsync(verifier, name, identity);
+            var id = await AttachReviewWorkbookAsync(verifier, workbook);
+            sessions[id] = 0;
+            Assert.False(workbook.GetProperty("saved").GetBoolean());
+            Assert.Equal(marker, await ReadMarkerAsync(verifier, id));
+        });
 
     private static async Task<JsonElement> DiscoverReviewWorkbookAsync(
         ExcelMcpService service, string name, ExcelProcessIdentity? identity = null)

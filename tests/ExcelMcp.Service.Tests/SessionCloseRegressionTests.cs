@@ -6,6 +6,7 @@ using System.Text.Json;
 using Microsoft.Extensions.Logging.Abstractions;
 using Sbroenne.ExcelMcp.ComInterop.Session;
 using Sbroenne.ExcelMcp.Core.Commands;
+using Sbroenne.ExcelMcp.Core.Models;
 using Sbroenne.ExcelMcp.Service.Rpc;
 using Sbroenne.ExcelMcp.Service.Workers;
 using Xunit;
@@ -91,6 +92,12 @@ public sealed partial class SessionCloseRegressionTests
 
         Assert.True(close.Success, close.ErrorMessage);
         Assert.Null(close.PartialState);
+        var outcome = close.ReadCommandResult("session.close", requestSessionId: sessionId, closeWithSave: save);
+        Assert.True(outcome.Success);
+        var warning = Assert.Single(outcome.Warnings!.AsArray());
+        Assert.Equal("ExcelExitAbnormal", warning!["code"]!.GetValue<string>());
+        Assert.Equal(42, warning["nativeProcess"]!["exitCode"]!.GetValue<int>());
+        Assert.Equal("5678", warning["nativeProcess"]!["startedAtUtcFileTime"]!.GetValue<string>());
         Assert.DoesNotContain(sessionId, GetSessionManager(service).ActiveSessionIds);
         var retry = await CloseSessionAsync(service, sessionId, save);
         Assert.True(retry.Success, retry.ErrorMessage);
@@ -98,6 +105,152 @@ public sealed partial class SessionCloseRegressionTests
         Assert.Equal(save, replay.RootElement.GetProperty("saved").GetBoolean());
         Assert.Equal(save ? 1 : 0, saveCalls);
         Assert.Equal(1, batch.DisposeCalls);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task Close_IndeterminateObserverWarnsOnlyWhenOwnedExitWasConfirmed(bool save, bool exitConfirmed)
+    {
+        using var service = new ExcelMcpService();
+        const string sessionId = "indeterminate-observer";
+        var batch = new FakeBatch { WorkbookPath = CreateFakeWorkbookPath() };
+        var saveCalls = 0;
+        batch.BeforeSave = () => saveCalls++;
+        batch.BeforeDispose = () =>
+        {
+            // Both a handover and an unreadable final sample can leave the observer indeterminate.
+            batch.IsAlive = !exitConfirmed;
+            batch.OwnedProcessExitConfirmed = exitConfirmed;
+            batch.ProcessObservation = new(new ExcelProcessIdentity(1234, 5678),
+                ExcelNativeProcessState.Indeterminate, null, 6);
+        };
+        RegisterSession(service, sessionId, batch, addKnownSessionId: true);
+
+        var close = await CloseSessionAsync(service, sessionId, save);
+        var outcome = close.ReadCommandResult("session.close", requestSessionId: sessionId, closeWithSave: save);
+
+        Assert.True(outcome.Success, close.ErrorMessage);
+        Assert.Null(outcome.PartialState);
+        Assert.Equal(save, outcome.Data?["saved"]?.GetValue<bool>() == true);
+        Assert.Equal(save ? 1 : 0, saveCalls);
+        Assert.Equal(1, batch.DisposeCalls);
+        Assert.DoesNotContain(sessionId, GetSessionManager(service).ActiveSessionIds);
+        AssertUnverifiedExitOrHandover(outcome, exitConfirmed);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Transfer_IndeterminateObserverWarnsOnlyWhenOwnedExitWasConfirmed(bool exitConfirmed)
+    {
+        const string result = """{"success":true,"targetFile":"copy.xlsx","targetSheetName":"Data (2)"}""";
+        var response = ExcelMcpService.WithExitObservation(result, new(new ExcelProcessIdentity(1234, 5678),
+            ExcelNativeProcessState.Indeterminate, null, 6), exitConfirmed);
+        var outcome = response.ReadCommandResult("sheet.copy-to-file");
+
+        Assert.True(outcome.Success);
+        Assert.Equal("copy.xlsx", outcome.Data!["targetFile"]!.GetValue<string>());
+        Assert.Equal("Data (2)", outcome.Data["targetSheetName"]!.GetValue<string>());
+        AssertUnverifiedExitOrHandover(outcome, exitConfirmed);
+    }
+
+    private static void AssertUnverifiedExitOrHandover(ResultJson outcome, bool exitConfirmed)
+    {
+        if (!exitConfirmed)
+        {
+            Assert.Null(outcome.Warnings);
+            return;
+        }
+
+        Assert.NotNull(outcome.Warnings);
+        var warning = Assert.Single(outcome.Warnings.AsArray())!;
+        Assert.Equal("ExcelExitUnverified", warning["code"]!.GetValue<string>());
+        Assert.DoesNotContain("validation", warning["message"]!.GetValue<string>(), StringComparison.OrdinalIgnoreCase);
+        var process = warning["nativeProcess"]!;
+        Assert.Equal(1234, process["processId"]!.GetValue<int>());
+        Assert.Equal("5678", process["startedAtUtcFileTime"]!.GetValue<string>());
+        Assert.Equal(6, process["nativeError"]!.GetValue<int>());
+        Assert.Null(process["exitCode"]);
+    }
+
+    [Theory]
+    [InlineData(0, null)]
+    [InlineData(-1073741819, "ExcelExitAbnormal")]
+    [InlineData(null, "ExcelExitUnverified")]
+    public void FileTest_SeparatesOpenResultFromNativeExit(int? code, string? expected)
+    {
+        const string result = """{"canOpen":true,"excelProcessExited":true}""";
+        var response = ExcelMcpService.WithExitObservation(result, new(new ExcelProcessIdentity(1234, 5678),
+            ExcelNativeProcessState.Exited, unchecked((uint?)code), null), exitConfirmed: true, isValidation: true);
+        var outcome = response.ReadCommandResult("session.test");
+        Assert.True(outcome.Success);
+        Assert.True(outcome.Data!["canOpen"]!.GetValue<bool>());
+        var exit = outcome.Data["nativeExit"]!;
+        Assert.Equal(1234, exit["processId"]!.GetValue<int>());
+        Assert.Equal("5678", exit["startedAtUtcFileTime"]!.GetValue<string>());
+        Assert.Equal(unchecked((uint?)code), exit["exitCode"]?.GetValue<uint>());
+        if (expected is null)
+            Assert.Null(outcome.Warnings);
+        else
+        {
+            var warning = Assert.Single(outcome.Warnings!.AsArray());
+            Assert.Equal(expected, warning!["code"]!.GetValue<string>());
+            Assert.Equal(exit.ToJsonString(), warning["nativeProcess"]!.ToJsonString());
+        }
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void FileTest_SeparatesHandoverFromAnUnverifiedExitCode(bool confirmedExit, bool hasObserver)
+    {
+        var result = JsonSerializer.Serialize(new { canOpen = true, excelProcessExited = confirmedExit });
+        var response = ExcelMcpService.WithExitObservation(result,
+            hasObserver ? new(new ExcelProcessIdentity(1234, 5678), ExcelNativeProcessState.Indeterminate, null, 6) : null,
+            exitConfirmed: confirmedExit, isValidation: true);
+        var outcome = response.ReadCommandResult("session.test");
+        Assert.True(outcome.Success);
+        Assert.Equal(confirmedExit, outcome.Data!["excelProcessExited"]!.GetValue<bool>());
+        if (confirmedExit)
+        {
+            var warning = Assert.Single(outcome.Warnings!.AsArray());
+            Assert.Equal("ExcelExitUnverified", warning!["code"]!.GetValue<string>());
+            Assert.Equal(hasObserver ? "Indeterminate" : null, outcome.Data["nativeExit"]?["state"]?.GetValue<string>());
+            Assert.Null(outcome.Data["nativeExit"]?["exitCode"]);
+        }
+        else
+        {
+            Assert.Null(outcome.Warnings);
+            Assert.Null(outcome.Data["nativeExit"]);
+        }
+    }
+
+    [Theory]
+    [InlineData(0, null)]
+    [InlineData(-1073741819, "ExcelExitAbnormal")]
+    [InlineData(null, "ExcelExitUnverified")]
+    public void Transfer_ExitDiagnosticDoesNotOverwriteTheConfirmedCopyOrExistingWarnings(int? code, string? expected)
+    {
+        const string result = """{"success":true,"targetFile":"copy.xlsx","targetSheetName":"Data (2)","warnings":[{"code":"Original"}]}""";
+        var response = ExcelMcpService.WithExitObservation(result, new(new ExcelProcessIdentity(1234, 5678),
+            ExcelNativeProcessState.Exited, unchecked((uint?)code), null));
+        var outcome = response.ReadCommandResult("sheet.copy-to-file");
+        Assert.True(outcome.Success);
+        Assert.Equal("Data (2)", outcome.Data!["targetSheetName"]!.GetValue<string>());
+        var warnings = outcome.Warnings!.AsArray();
+        Assert.Equal("Original", warnings[0]!["code"]!.GetValue<string>());
+        Assert.Equal(expected is null ? 1 : 2, warnings.Count);
+        if (expected is not null)
+        {
+            var diagnostic = warnings[1]!;
+            Assert.Equal(expected, diagnostic["code"]!.GetValue<string>());
+            Assert.Equal(code.HasValue ? "0xC0000005" : null, diagnostic["nativeProcess"]!["exitCodeHex"]?.GetValue<string>());
+        }
     }
 
     [Theory]
@@ -206,9 +359,307 @@ public sealed partial class SessionCloseRegressionTests
     }
 
     [Theory(Timeout = 15000)]
+    [InlineData((int)WorkbookRefreshState.DialogOpen, false)]
+    [InlineData((int)WorkbookRefreshState.Refreshing, false)]
+    [InlineData((int)WorkbookRefreshState.DialogOpen, true)]
+    [InlineData((int)WorkbookRefreshState.Refreshing, true)]
+    [InlineData((int)WorkbookRefreshState.Busy, true)]
+    [InlineData((int)WorkbookRefreshState.Unknown, true)]
+    [InlineData((int)WorkbookRefreshState.DialogOpen, true, true)]
+    public async Task WorkerShutdown_ChecksLiveReadinessBeforeRetainingOrReleasing(
+        int state, bool busyAtShutdown, bool probeFails = false)
+    {
+        var batch = new FakeBatch
+        {
+            WorkbookPath = CreateFakeWorkbookPath(),
+            RefreshState = busyAtShutdown ? WorkbookRefreshState.Ready : (WorkbookRefreshState)state
+        };
+        var saveAttempts = 0;
+        batch.BeforeSave = () => saveAttempts++;
+        await WithShutdownControllerAsync(batch, async (controller, worker) =>
+        {
+            using var cached = JsonDocument.Parse(worker.Snapshot!.SessionList.Result!);
+            var session = Assert.Single(cached.RootElement.GetProperty("sessions").EnumerateArray());
+            Assert.Equal(!busyAtShutdown, session.GetProperty("operationPending").GetBoolean());
+            batch.RefreshState = busyAtShutdown ? (WorkbookRefreshState)state : WorkbookRefreshState.Ready;
+            if (probeFails)
+                batch.BeforeRefreshProbe = () => throw new IOException("Synthetic status read failed.");
+            var stop = await controller.ProcessAsync(new ServiceRequest { Command = "service.shutdown" });
+
+            Assert.True(stop.Success, stop.ErrorMessage);
+            Assert.Equal(busyAtShutdown, stop.PartialState is not null);
+            Assert.Equal(0, saveAttempts);
+            Assert.Equal(!busyAtShutdown, worker.Registration.ReleaseConfirmed);
+            Assert.Equal(busyAtShutdown ? 0 : 1, batch.DisposeCalls);
+            if (busyAtShutdown)
+            {
+                Assert.False(worker.Snapshot!.Releasing);
+                if (probeFails)
+                {
+                    Assert.Contains("Synthetic status read failed.", stop.PartialState);
+                    batch.BeforeRefreshProbe = null;
+                }
+                else if (batch.RefreshState == WorkbookRefreshState.DialogOpen)
+                {
+                    Assert.Contains(ExcelBusyException.DialogGuidance, stop.PartialState);
+                    Assert.Contains("Readable dialog text is unavailable.", stop.PartialState);
+                    var automatic = await controller.ShutdownAsync();
+                    Assert.Contains("available for explicit reconnection", automatic);
+                    Assert.DoesNotContain(ExcelBusyException.DialogGuidance, automatic);
+                    Assert.DoesNotContain("Readable dialog text is unavailable.", automatic);
+                }
+                else
+                {
+                    Assert.Contains(batch.RefreshState switch
+                    {
+                        WorkbookRefreshState.Refreshing => "data refresh",
+                        WorkbookRefreshState.Unknown => "readiness could not be confirmed",
+                        _ => "Excel is busy"
+                    }, stop.PartialState);
+                }
+
+                var retained = await worker.ExecuteAsync(new ServiceRequest { Command = "session.list" }, CancellationToken.None);
+                Assert.True(retained.Success, retained.ErrorMessage);
+                using var live = JsonDocument.Parse(retained.Result!);
+                var row = Assert.Single(live.RootElement.GetProperty("sessions").EnumerateArray());
+                Assert.Equal("selected", row.GetProperty("sessionId").GetString());
+                Assert.Equal(batch.RefreshState.ToString(), row.GetProperty("excelState").GetString(), ignoreCase: true);
+                Assert.False(row.GetProperty("canClose").GetBoolean());
+
+                batch.RefreshState = WorkbookRefreshState.Ready;
+                var retry = await worker.ReleaseAsync(CancellationToken.None);
+                Assert.True(retry.Success, retry.ErrorMessage);
+                Assert.True(worker.Registration.ReleaseConfirmed);
+                Assert.Equal(1, batch.DisposeCalls);
+                Assert.Equal(0, saveAttempts);
+            }
+        });
+    }
+
+    [Theory]
+    [InlineData(0, null)]
+    [InlineData(-1073740791, "ExcelExitAbnormal")]
+    [InlineData(null, "ExcelExitUnverified")]
+    [InlineData(null, null, true)]
+    [InlineData(-1073740791, "ExcelExitAbnormal", false, true)]
+    public async Task WorkerShutdown_ReportsExitCodeSeparatelyFromWorkerRelease(
+        int? code, string? warning, bool keepOpen = false, bool removedByPoll = false)
+    {
+        var batch = new FakeBatch { WorkbookPath = CreateFakeWorkbookPath() };
+        await WithShutdownControllerAsync(batch, async (controller, worker) =>
+        {
+            // Exercise the real worker status and release messages, but do not launch or terminate Excel.
+            var excel = new ExcelProcessIdentity(int.MaxValue, 134432123456789012);
+            try
+            {
+                SessionManager.TrackExcelProcess(excel);
+                batch.BeforeDispose = () =>
+                {
+                    if (keepOpen)
+                    {
+                        SessionManager.PreserveExcelProcess(excel);
+                        SessionManager.RecordExcelProcessObservation(new(excel, ExcelNativeProcessState.Alive, null, null));
+                        return;
+                    }
+                    SessionManager.RecordExcelProcessObservation(new(excel, ExcelNativeProcessState.Exited, unchecked((uint?)code), null));
+                    SessionManager.UntrackExcelProcess(excel);
+                    // Reproduce the final state seen when polling has already retired this
+                    // worker by the time the shutdown continuation applies its release reply.
+                    if (removedByPoll)
+                        Assert.True(GetPrivateField<ConcurrentDictionary<string, ExcelWorkerClient>>(controller, "_workers")
+                            .TryRemove(worker.Registration.PipeName, out _));
+                };
+                var stop = await controller.ProcessAsync(new ServiceRequest { Command = "service.shutdown" });
+
+                Assert.True(stop.Success, stop.ErrorMessage);
+                Assert.True(worker.Registration.ReleaseConfirmed);
+                Assert.Equal(keepOpen, worker.Registration.ExcelPreserved);
+                Assert.Equal(1, batch.DisposeCalls);
+                Assert.Empty(GetPrivateField<ConcurrentDictionary<string, ExcelWorkerClient>>(controller, "_workers"));
+                Assert.Equal(stop.PartialState, await controller.ShutdownAsync());
+                if (warning is null)
+                    Assert.Null(stop.PartialState);
+                else
+                {
+                    Assert.Contains(warning, stop.PartialState);
+                    Assert.Contains("2147483647", stop.PartialState);
+                    Assert.Contains("134432123456789012", stop.PartialState);
+                    Assert.DoesNotContain("left open", stop.PartialState, StringComparison.OrdinalIgnoreCase);
+                    if (code.HasValue)
+                        Assert.Contains("0xC0000409", stop.PartialState);
+                }
+            }
+            finally
+            {
+                SessionManager.UntrackExcelProcess(excel);
+            }
+        });
+    }
+
+    [Fact]
+    public void WorkerShutdown_DoesNotAttributeAnEarlierExitToAReusedProcessId()
+    {
+        var excel = new ExcelProcessIdentity(42, 134432123456789012);
+        var earlier = excel with { StartedAtUtcFileTime = excel.StartedAtUtcFileTime - 1 };
+        var worker = WorkerProcess.Current;
+        var owned = new WorkerRegistration("pipe", worker, worker, "generation", WorkerRegistry.Build, excel, OwnsExcel: true);
+        var released = owned with
+        {
+            Excel = null,
+            OwnsExcel = false,
+            ReleaseConfirmed = true,
+            ReleasedExcel = earlier,
+            LastExcelObservation = new(earlier, ExcelNativeProcessState.Exited, 42, null)
+        };
+        Assert.Null(ExcelController.ShutdownExitWarning(owned, released));
+        Assert.Null(ExcelController.ShutdownExitWarning(released, released));
+        var exact = released with { ReleasedExcel = excel };
+        Assert.Null(ExcelController.ShutdownExitWarning(owned with { OwnsExcel = false }, exact));
+        Assert.Null(ExcelController.ShutdownExitWarning(owned, exact with { ReleaseConfirmed = false }));
+        var warning = ExcelController.ShutdownExitWarning(owned, exact);
+        Assert.Contains("ExcelExitUnverified", warning);
+        Assert.DoesNotContain("0x0000002A", warning);
+    }
+
+    private static async Task WithShutdownControllerAsync(
+        FakeBatch batch, Func<ExcelController, ExcelWorkerClient, Task> verify)
+    {
+        var directory = Directory.CreateTempSubdirectory("excelmcp-worker-shutdown-");
+        var registry = new WorkerRegistry(directory.FullName);
+        using var controller = new ExcelController(launcher: new ProductProcessLauncher(Environment.ProcessPath!, []), registry: registry);
+        // Keep the worker's last published status unchanged until the shutdown request.
+        await GetPrivateField<CancellationTokenSource>(controller, "_stop").CancelAsync();
+        await GetPrivateField<Task>(controller, "_poll").WaitAsync(TimeSpan.FromSeconds(5));
+        var identity = WorkerProcess.Current;
+        var registration = new WorkerRegistration($"excelmcp-worker-{Guid.NewGuid():N}", identity, identity,
+            GetPrivateField<string>(controller, "_generation"), WorkerRegistry.Build, Excel: null);
+        using var service = new ExcelMcpService();
+        RegisterSession(service, "selected", batch, addKnownSessionId: true);
+        using var host = new ExcelWorkerHost(registration, service, registry);
+        var run = host.RunAsync();
+        try
+        {
+            var worker = new ExcelWorkerClient(registration, identity, registration.Generation);
+            var initial = await worker.ExecuteAsync(new ServiceRequest { Command = "session.list" }, CancellationToken.None);
+            Assert.True(initial.Success, initial.ErrorMessage);
+            var workers = GetPrivateField<ConcurrentDictionary<string, ExcelWorkerClient>>(controller, "_workers");
+            Assert.True(workers.TryAdd(registration.PipeName, worker));
+
+            await verify(controller, worker);
+        }
+        finally
+        {
+            batch.BeforeRefreshProbe = null;
+            batch.RefreshState = WorkbookRefreshState.Ready;
+            GetPrivateField<DaemonHost>(host, "_server").RequestShutdown();
+            await run.WaitAsync(TimeSpan.FromSeconds(5));
+            registry.Remove(registration.PipeName);
+            directory.Delete();
+        }
+    }
+
+    [Fact]
+    public async Task Shutdown_DialogDuringTeardownKeepsDetailsInExplicitResponseOnly()
+    {
+        using var service = new ExcelMcpService();
+        var batch = new FakeBatch
+        {
+            WorkbookPath = CreateFakeWorkbookPath(),
+            RefreshState = WorkbookRefreshState.DialogOpen
+        };
+        RegisterSession(service, "dialog", batch, addKnownSessionId: true);
+        try
+        {
+            var stop = await service.ProcessAsync(new ServiceRequest { Command = "service.shutdown" });
+            Assert.True(stop.Success, stop.ErrorMessage);
+            Assert.Contains("Readable dialog text is unavailable.", stop.PartialState);
+            var automatic = service.RequestShutdown();
+            Assert.Contains(ExcelBusyException.DialogGuidance, automatic);
+            Assert.DoesNotContain("Readable dialog text is unavailable.", automatic);
+            Assert.Same(batch, service.SessionManager.GetSession("dialog"));
+            Assert.Equal(0, batch.DisposeCalls);
+        }
+        finally
+        {
+            batch.RefreshState = WorkbookRefreshState.Ready;
+            service.SessionManager.Dispose();
+        }
+    }
+
+    [Fact(Timeout = 15000)]
+    public Task WorkerRelease_DiscardsUnknownReadinessWhenInventoryChanges()
+    {
+        var batch = new FakeBatch { WorkbookPath = CreateFakeWorkbookPath() };
+        return WithReleaseWorkerAsync(batch, ownsExcel: true, async (service, host, worker) =>
+        {
+            var attempts = 0;
+            host.AfterOperationStatusCaptureForTests = () =>
+            {
+                if (++attempts == 1)
+                {
+                    // A change during the first scan invalidates its inconclusive answer.
+                    RegisterSession(service, "second", new FakeBatch { WorkbookPath = CreateFakeWorkbookPath() },
+                        addKnownSessionId: true);
+                    batch.RefreshState = WorkbookRefreshState.Unknown;
+                }
+                else
+                    batch.RefreshState = WorkbookRefreshState.Ready;
+            };
+
+            var response = await worker.ReleaseAsync(CancellationToken.None);
+            Assert.Equal(2, attempts);
+            Assert.True(response.Success, response.ErrorMessage);
+            Assert.Null(response.PartialState);
+            Assert.True(worker.Registration.ReleaseConfirmed);
+            Assert.Equal(1, batch.DisposeCalls);
+        });
+    }
+
+    [Theory(Timeout = 15000)]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task WorkerShutdown_UnconfirmedReleaseKeepsItsRecoveryRegistration(bool ownsExcel)
+    [InlineData(true, true)]
+    public Task WorkerShutdown_UnconfirmedReleaseKeepsItsRecoveryRegistration(bool ownsExcel, bool lateDialog = false)
+    {
+        var batch = new FakeBatch
+        {
+            WorkbookPath = CreateFakeWorkbookPath(),
+            DisposeException = new IOException("Synthetic Excel teardown remains unconfirmed.")
+        };
+        if (lateDialog)
+        {
+            batch.DisposeException = null;
+            // The release preflight sees Ready. The dialog appears only inside teardown.
+            batch.BeforeRefreshProbe = () =>
+            {
+                if (batch.RefreshProbeCalls > 0)
+                    batch.RefreshState = WorkbookRefreshState.DialogOpen;
+            };
+        }
+        return WithReleaseWorkerAsync(batch, ownsExcel, async (_, _, worker) =>
+        {
+            var details = new List<string>();
+            var response = await worker.ReleaseAsync(CancellationToken.None, onDialog: details.Add);
+            Assert.True(response.Success);
+            Assert.False(worker.Registration.ReleaseConfirmed);
+            if (lateDialog)
+            {
+                Assert.Contains(ExcelBusyException.DialogGuidance, response.PartialState);
+                Assert.Contains("Readable dialog text is unavailable.", Assert.Single(details));
+                Assert.DoesNotContain("Readable dialog text is unavailable.", response.PartialState);
+                Assert.Equal(0, batch.DisposeCalls);
+            }
+            else
+            {
+                Assert.Empty(details);
+                Assert.Contains("Synthetic Excel teardown remains unconfirmed.", response.PartialState);
+                Assert.Equal(1, batch.DisposeCalls);
+            }
+        });
+    }
+
+    private static async Task WithReleaseWorkerAsync(
+        FakeBatch batch, bool ownsExcel, Func<ExcelMcpService, ExcelWorkerHost, ExcelWorkerClient, Task> verify)
     {
         var directory = Directory.CreateTempSubdirectory("excelmcp-worker-release-");
         var registry = new WorkerRegistry(directory.FullName);
@@ -217,29 +668,25 @@ public sealed partial class SessionCloseRegressionTests
             "generation", WorkerRegistry.Build, new ExcelProcessIdentity(identity.ProcessId, identity.StartedAtUtcFileTime),
             OwnsExcel: ownsExcel);
         using var service = new ExcelMcpService();
-        var batch = new FakeBatch
-        {
-            WorkbookPath = CreateFakeWorkbookPath(),
-            DisposeException = new IOException("Synthetic Excel teardown remains unconfirmed.")
-        };
         RegisterSession(service, "retained", batch, addKnownSessionId: true);
         using var host = new ExcelWorkerHost(registration, service, registry);
         var run = host.RunAsync();
         try
         {
             var worker = new ExcelWorkerClient(registration, identity, registration.Generation);
-            var response = await worker.ReleaseAsync(CancellationToken.None);
-            Assert.True(response.Success);
-            Assert.Contains("Synthetic Excel teardown remains unconfirmed.", response.PartialState);
-            Assert.False(worker.Registration.ReleaseConfirmed);
-            Assert.Equal(1, batch.DisposeCalls);
+            await verify(service, host, worker);
             await run.WaitAsync(TimeSpan.FromSeconds(5));
 
-            Assert.Equal(registration, registry.Read(registration.PipeName));
-            Assert.Equal(registration, Assert.Single(registry.Read()));
+            if (!worker.Registration.ReleaseConfirmed)
+            {
+                Assert.Equal(registration, registry.Read(registration.PipeName));
+                Assert.Equal(registration, Assert.Single(registry.Read()));
+            }
         }
         finally
         {
+            batch.BeforeRefreshProbe = null;
+            batch.RefreshState = WorkbookRefreshState.Ready;
             GetPrivateField<DaemonHost>(host, "_server").RequestShutdown();
             await run.WaitAsync(TimeSpan.FromSeconds(5));
             registry.Remove(registration.PipeName);
@@ -1043,6 +1490,7 @@ public sealed partial class SessionCloseRegressionTests
         public Exception? SaveException { get; set; }
         public bool IsAlive { get; set; } = true;
         public bool TeardownConfirmed { get; set; }
+        public bool OwnedProcessExitConfirmed { get; set; }
         public ExcelNativeProcessObservation? ProcessObservation { get; set; }
         public int DisposeCalls { get; private set; }
         public int ExecuteCalls { get; private set; }

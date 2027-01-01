@@ -185,7 +185,9 @@ excelcli session open "D:\Docs\Protected.xlsx" --show --timeout-seconds 120
 files report `canOpen:false` until interactive Excel authentication occurs. Use
 `--show` whenever hidden automation would block on a sign-in, consent, or
 information-protection prompt. Ordinary files are opened read-only in a temporary
-Excel session and closed without saving.
+Excel session and closed without saving. Check `excelProcessExited` separately
+from `canOpen`. When that process exits, `nativeExit` includes available
+identity and exit details. Check `warnings` for a nonzero or unavailable code.
 
 Protection detection does not force read-only access. After visible authentication,
 Excel decides the signed-in user's editing rights. `willOpenReadOnly:false` is not
@@ -195,25 +197,29 @@ error and leave the session open with any unsaved changes available for inspecti
 
 ### Daemon Status and Session Discovery
 
-`excelcli -q service status` reports `daemonState` as `stopped`, `starting`,
-`running`, or `unresponsive`. A stopped daemon is a successful status result with
-`running:false`; a transport timeout is an error with `running:true` and
-`daemonState:"unresponsive"`.
+Check the exit code and `success` first. After a connection failure, run
+`excelcli -q service status`. If the daemon is `running`, use
+`excelcli -q session list` to check which sessions it still owns.
+Both commands observe the existing service. `session discover` can start a
+new daemon. Compare `data.controllerId` across list and discovery results
+before relying on an earlier session ID.
 
-`excelcli -q session list` returns an empty `sessions` array only when the daemon
-is confirmed stopped or a responsive daemon confirms it has no sessions.
-Compare `data.controllerId` across `session list` and `session discover` responses
-to detect a daemon change. A stopped daemon has no ID. When a list call
-returns partial state, inspect `partialState` and the error before continuing,
-even if the daemon has since stopped. Transport failures with an unresponsive
-daemon exit nonzero without a `data.sessions` property. Status and list
-allow up to 10 seconds for daemon transport readiness, while daemon startup
-allows up to 30 seconds.
+| `daemonState` | How to interpret it |
+| --- | --- |
+| `stopped` | No service is currently visible. If no request was accepted, status can succeed with `running:false` and list can return an empty array. A stopped service has no controller ID. |
+| `starting` | Startup is in progress. Wait for readiness before checking again. |
+| `running` | The service responded. Only a successful list confirms its inventory. |
+| `unresponsive` | The daemon or its control pipe is present but communication failed. A timeout reports `running:true` and a nonzero exit code without `data.sessions`. |
 
-When neither a running daemon nor startup is observed, status and list use a
-brief connection check instead of waiting two seconds. They still discover a
-responsive service without a daemon mutex and recheck startup after a failed
-connection. A service that connects retains the normal response deadline.
+If the endpoint disappears after accepting a call, the outcome can remain
+`unknown` even when the daemon now shows as `stopped`. Check `partialState`
+and the error before continuing. Never infer an empty inventory from a failure.
+
+Status and list allow up to 10 seconds for communication. This includes a
+busy control pipe served by an embedded controller without a CLI startup
+marker. When no daemon, startup or control pipe is detected, both commands
+use a brief connection check and recheck availability after a failed connection.
+Daemon startup allows up to 30 seconds.
 
 An expired command or shutdown wait does not authorize terminating the service
 or Excel. The affected workbook remains open and may still change. If the service
@@ -237,9 +243,34 @@ Commands for workbooks in the same Excel application share one execution owner.
 If a stopped service retained a worker, explicit discovery can reconnect to it
 after the old service process exits; pending edits are not repeated. A different
 product build or another running owner is reported rather than replaced.
-Tray exit does not keep a report window's process alive. When Excel must remain
-open, its shutdown details are saved beside the private service tracking record
-under `%TEMP%\ExcelMcp\cli-daemon` as `<pipe-hash>.json.shutdown.txt`.
+
+**Close All Sessions** in the CLI tray includes attached workbooks. Review
+the list before choosing **Yes** to save, **No** to discard changes, or
+**Cancel** to leave the entire selection open. A failed close or an unconfirmed
+save stops the sequence. Earlier closes still count. Inspect the remaining
+sessions individually before retrying. **Exit** offers to save only workbooks
+opened by ExcelMCP and leaves attached workbooks open. Choosing **No** on
+**Exit** keeps unsaved workbooks open and makes them visible.
+
+The menu keeps its order while open. If two files have the same name, check
+the parent folder or session ID. After Save As, a reopen, or a switch from
+Protected View to editing, a previous selection can expire. Reopen the menu
+and check the new location before deciding again. If a location is missing
+or stale, run `excelcli session list` and `excelcli session discover`. Use
+`excelcli session attach` for a workbook that needs reconnecting. Review
+all workbooks in a recovery session before closing it explicitly from the CLI.
+
+A close can stop after its initial save. If the response includes
+`initialSaveConfirmed: true`, check the file already written and the live
+workbook before deciding how to handle any further edits.
+
+A successful command and a clean Excel exit are separate outcomes.
+`ExcelExitAbnormal` means Excel exited with a nonzero code.
+`ExcelExitUnverified` means Excel exited but its exit code was unavailable.
+Inspect the saved workbook before continuing. Do not replay a confirmed write.
+On tray exit, shutdown warnings are saved beside the private service tracking
+record under `%TEMP%\ExcelMcp\cli-daemon` as `<pipe-hash>.json.shutdown.txt`.
+The process does not wait for you to dismiss a notification.
 
 ---
 
@@ -306,7 +337,14 @@ Each command prints a JSON result and exits with code 0 on success. It exits
 with code 1 when the command fails or its result reports `success: false` (for
 example, a `powerquery refresh-all` where one query failed), so scripts can
 check `$LASTEXITCODE`. In `batch` output, such a line has `success: false`, and
-`--stop-on-error` stops there.
+`--stop-on-error` stops there. In the portable fork through 5.24.0, a rejected
+save can otherwise be followed by a close. Check the result before closing
+in a separate call.
+
+In current source, unconfirmed Excel operations, failed save commands
+(including `session.close` with `save:true`) and failures with `partialState.save`
+or `partialState.targetSaveConfirmed: true` stop the batch even without this option. A failed CLI `service.status` or
+`service.ping` check allows the next command by default.
 
 Individual commands and batch items return `command`, `success`, `durationMs`,
 and optional `data`, `warnings`, `error`, and `partialState`. Batch items add
@@ -332,9 +370,11 @@ Streaming uses the same `group.action`, camelCase `args`, session selection,
 result schema, and `--stop-on-error` policy as ordinary batch. It accepts stdin
 only (`--input -` is also allowed), ignores blank lines, and does not accept JSON
 arrays or multiline objects. A failed initial connection produces an indexed error for
-that line, and the next valid line retries unless execution stops. If an
-in-flight command has an unknown outcome, the stream stops. Check the
-operation before retrying a write. The final
+that line, and the next valid line retries unless execution stops. A line
+with an invalid command object (for example, `targetPath` outside `args`)
+fails before the CLI can identify a save. Without `--stop-on-error`, the next
+line can still close the workbook and discard edits. If an Excel operation has
+an unknown outcome, the stream stops. Check it before retrying a write. The final
 exit code is nonzero if any entry failed.
 
 ### CI/CD Integration

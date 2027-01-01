@@ -8,7 +8,15 @@ namespace Sbroenne.ExcelMcp.Core.Commands;
 
 public partial class PowerQueryCommands
 {
-    internal static bool CanReportMutationFailure(Exception exception)
+    // A native Refresh(false) veto is synchronous. Keep facts known before
+    // refresh without calling back into Excel to inspect the surviving loads.
+    private static bool IsRefreshVeto(Exception cause) =>
+        cause is OperationFailureException { ErrorCategory: OperationFailureCategory.Cancelled, InnerException: null };
+
+    private static bool CanReportMutationFailure(Exception exception) =>
+        IsRefreshVeto(exception) || CanInspectMutationFailure(exception);
+
+    internal static bool CanInspectMutationFailure(Exception exception)
     {
         if (!CreatedObjectFailure.CanReport(exception))
             return false;
@@ -16,7 +24,7 @@ public partial class PowerQueryCommands
         for (Exception? current = exception; current != null; current = current.InnerException)
         {
             if (current is AggregateException aggregate)
-                return aggregate.InnerExceptions.All(CanReportMutationFailure);
+                return aggregate.InnerExceptions.All(CanInspectMutationFailure);
             if (current is TimeoutException or OperationCanceledException or InvalidComObjectException
                 or OperationFailureException { ErrorCategory: OperationFailureCategory.Cancelled })
                 return false;
@@ -40,13 +48,16 @@ public partial class PowerQueryCommands
             QueryCreated = queryCreated ? true : null,
             MCodeUpdated = queryCreated || loadDestinationChanged ? null : true
         };
-        try
+        if (!IsRefreshVeto(cause))
         {
-            inspectState(state);
-        }
-        catch (Exception inspectionError) when (CanReportMutationFailure(inspectionError))
-        {
-            state.StateInspectionError = $"{inspectionError.GetType().Name}: {inspectionError.Message}";
+            try
+            {
+                inspectState(state);
+            }
+            catch (Exception inspectionError) when (CanInspectMutationFailure(inspectionError))
+            {
+                state.StateInspectionError = $"{inspectionError.GetType().Name}: {inspectionError.Message}";
+            }
         }
 
         var mutation = loadDestinationChanged

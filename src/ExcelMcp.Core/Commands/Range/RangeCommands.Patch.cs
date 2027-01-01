@@ -132,7 +132,7 @@ public partial class RangeCommands
             if (edit?.Address is null || !RangeHelpers.TryParseCellReference(edit.Address, out int column, out int row))
                 throw new ArgumentException("Every edit needs one sheet-local A1 cell address.", nameof(options));
 
-            string address = $"{GetColumnLetter(column)}{row}";
+            string address = $"{RangeHelpers.ColumnLetters(column)}{row}";
             if (!addresses.Add((row, column)))
                 throw new ArgumentException($"Duplicate target {address}.", nameof(options));
 

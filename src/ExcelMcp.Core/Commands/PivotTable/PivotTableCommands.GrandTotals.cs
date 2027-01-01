@@ -13,13 +13,13 @@ public partial class PivotTableCommands
     /// </summary>
     /// <param name="batch">The Excel batch session containing the workbook.</param>
     /// <param name="pivotTableName">Name of the PivotTable to configure.</param>
-    /// <param name="showRowGrandTotals">Show row grand totals (bottom summary row).</param>
-    /// <param name="showColumnGrandTotals">Show column grand totals (right summary column).</param>
+    /// <param name="showRowGrandTotals">Show row grand totals (right summary column).</param>
+    /// <param name="showColumnGrandTotals">Show column grand totals (bottom summary row).</param>
     /// <returns>Operation result indicating success or failure.</returns>
     /// <remarks>
     /// GRAND TOTALS:
-    /// - Row Grand Totals: Summary row displayed at the bottom of the PivotTable
-    /// - Column Grand Totals: Summary column displayed at the right of the PivotTable
+    /// - Row Grand Totals: Total across each row, shown on the right
+    /// - Column Grand Totals: Total down each column, shown at the bottom
     /// - Independent control: Can show/hide row and column totals separately
     ///
     /// SUPPORT:

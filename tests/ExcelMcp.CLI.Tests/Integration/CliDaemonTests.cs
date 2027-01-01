@@ -343,14 +343,18 @@ public sealed class CliDaemonObservationTests(ITestOutputHelper output) : CliDae
     [Fact]
     public async Task SessionList_LostReplyWithoutMutex_ReportsUnknownInsteadOfEmptySuccess()
     {
-        using var server = ServiceSecurity.CreateSecureServer(ServiceClient.GetControlPipeName(_testPipeName));
-        Assert.True(DaemonConnectionPolicy.Observe(_testPipeName).IsStopped);
-        var command = CliProcessHelper.RunAsync("session list", timeoutMs: 15000, environmentVariables: TestEnv);
-        using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-        await server.WaitForConnectionAsync(cancellation.Token);
-        // Wait for the request before disconnecting. A connect failure has different semantics.
-        Assert.Equal(1, await server.ReadAsync(new byte[1], cancellation.Token));
-        server.Disconnect();
+        Task<CliResult> command;
+        using (var server = ServiceSecurity.CreateSecureServer(ServiceClient.GetControlPipeName(_testPipeName)))
+        {
+            Assert.True(DaemonConnectionPolicy.Observe(_testPipeName).IsStopped);
+            using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            var accepted = server.WaitForConnectionAsync(cancellation.Token);
+            command = CliProcessHelper.RunAsync("session list", timeoutMs: 15000, environmentVariables: TestEnv);
+            await RequireControlConnectionAsync(accepted, command);
+            // Close the entire endpoint after the request starts. A disconnected
+            // server handle alone still advertises a pipe that could accept more work.
+            Assert.Equal(1, await server.ReadAsync(new byte[1], cancellation.Token));
+        }
 
         var result = await command;
         Assert.Equal(1, result.ExitCode);
@@ -359,7 +363,116 @@ public sealed class CliDaemonObservationTests(ITestOutputHelper output) : CliDae
         Assert.False(root.GetProperty("success").GetBoolean());
         Assert.Equal("ServiceUnavailable", root.GetProperty("error").GetProperty("category").GetString());
         Assert.Equal("unknown", root.GetProperty("partialState").GetProperty("outcome").GetString());
-        Assert.False(root.GetProperty("data").TryGetProperty("sessions", out _));
+        var data = root.GetProperty("data");
+        Assert.Equal("stopped", data.GetProperty("daemonState").GetString());
+        Assert.False(data.GetProperty("running").GetBoolean());
+        Assert.False(data.TryGetProperty("count", out _));
+        Assert.False(data.TryGetProperty("sessions", out _));
+    }
+
+    private static async Task RequireControlConnectionAsync(Task connected, Task<CliResult> command)
+    {
+        await Task.WhenAny(connected, command);
+        if (!connected.IsCompletedSuccessfully)
+        {
+            var result = await command;
+            Assert.Fail($"No control connection. CLI exited with {result.ExitCode}. " +
+                $"stdout={result.Stdout} stderr={result.Stderr}");
+        }
+    }
+
+    private async Task OccupyControlPipeWithoutMutexAsync(
+        NamedPipeServerStream busy, NamedPipeClientStream blocker, CancellationToken token)
+    {
+        await Task.WhenAll(busy.WaitForConnectionAsync(token), blocker.ConnectAsync(token));
+        Assert.True(DaemonConnectionPolicy.Observe(_testPipeName).IsStopped);
+    }
+
+    [Theory]
+    [InlineData("session.list")]
+    [InlineData("service.status")]
+    public async Task Observation_OccupiedControlPipeWithoutMutex_WaitsForTheNextListener(string command)
+    {
+        var name = ServiceClient.GetControlPipeName(_testPipeName);
+        using var busy = ServiceSecurity.CreateSecureServer(name);
+        using var blocker = ServiceSecurity.CreateClient(name);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        await OccupyControlPipeWithoutMutexAsync(busy, blocker, deadline.Token);
+
+        var request = DaemonConnectionPolicy.SendObservedControlRequestAsync(
+            _testPipeName, new ServiceRequest { Command = command }, deadline.Token);
+
+        // A live controller can lack a startup marker and still be serving a
+        // previous caller beyond the fast probe for an absent service.
+        await Task.Delay(DaemonConnectionPolicy.StoppedConnectTimeout + TimeSpan.FromMilliseconds(250), deadline.Token);
+        using var listener = ServiceSecurity.CreateSecureServer(name);
+        var accepted = listener.WaitForConnectionAsync(deadline.Token);
+        await Task.WhenAny(accepted, request);
+        if (!accepted.IsCompletedSuccessfully)
+            Assert.Fail($"No connection to the next listener. {(await request).ErrorMessage}");
+
+        var target = new DelayedObservationRpcTarget(Task.CompletedTask);
+        using var rpc = JsonRpc.Attach(listener, target);
+        var response = await request;
+        Assert.True(response.Success, response.ErrorMessage);
+        Assert.Equal(command, target.Command);
+    }
+
+    [Fact]
+    public async Task Observation_OccupiedControlPipeWithoutMutex_ReportsUnresponsiveAfterTimeout()
+    {
+        var name = ServiceClient.GetControlPipeName(_testPipeName);
+        using var busy = ServiceSecurity.CreateSecureServer(name);
+        using var blocker = ServiceSecurity.CreateClient(name);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        await OccupyControlPipeWithoutMutexAsync(busy, blocker, deadline.Token);
+
+        var failure = await DaemonConnectionPolicy.SendObservedControlRequestAsync(
+            _testPipeName, new ServiceRequest { Command = "session.list" }, deadline.Token, TimeSpan.FromMilliseconds(500));
+        Assert.Equal("Timeout", failure.ErrorCategory);
+        Assert.Null(failure.PartialState);
+        var state = DaemonConnectionPolicy.ResolveFailureState(_testPipeName, failure);
+        Assert.Equal(DaemonConnectionPolicy.UnresponsiveState, state.Name);
+        Assert.True(state.Running);
+    }
+
+    [Theory]
+    [InlineData("service status")]
+    [InlineData("session list")]
+    public async Task Observation_AcceptedRequestTimesOutWithoutMutex_ReportsUnknown(string command)
+    {
+        using var server = ServiceSecurity.CreateSecureServer(ServiceClient.GetControlPipeName(_testPipeName));
+        Assert.True(DaemonConnectionPolicy.Observe(_testPipeName).IsStopped);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        var connected = server.WaitForConnectionAsync(deadline.Token);
+        var commandTask = CliProcessHelper.RunAsync(command, timeoutMs: 20000, environmentVariables: TestEnv);
+        await RequireControlConnectionAsync(connected, commandTask);
+
+        // Keep the accepted call and pipe alive through the real client deadline.
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var target = new DelayedObservationRpcTarget(release.Task);
+        using var rpc = JsonRpc.Attach(server, target);
+        try
+        {
+            var result = await commandTask;
+            Assert.Equal(command.Replace(' ', '.'), target.Command);
+            Assert.Equal(1, result.ExitCode);
+            using var json = JsonDocument.Parse(result.Stdout);
+            var root = json.RootElement;
+            Assert.False(root.GetProperty("success").GetBoolean());
+            Assert.Equal("Timeout", root.GetProperty("error").GetProperty("category").GetString());
+            Assert.Equal("unknown", root.GetProperty("partialState").GetProperty("outcome").GetString());
+            if (root.TryGetProperty("data", out var data))
+            {
+                Assert.False(data.TryGetProperty("sessions", out _));
+                Assert.False(data.TryGetProperty("count", out _));
+                Assert.False(data.TryGetProperty("processId", out _));
+            }
+        }
+        finally
+        {
+            release.TrySetResult();
+        }
     }
 
     [Theory]
@@ -374,7 +487,7 @@ public sealed class CliDaemonObservationTests(ITestOutputHelper output) : CliDae
             timeoutMs: 15000,
             environmentVariables: TestEnv);
         using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-        await server.WaitForConnectionAsync(cancellation.Token);
+        await RequireControlConnectionAsync(server.WaitForConnectionAsync(cancellation.Token), commandTask);
         var target = new DelayedObservationRpcTarget();
         using var rpc = JsonRpc.Attach(server, target);
         var result = await commandTask;
@@ -465,14 +578,14 @@ public sealed class CliDaemonObservationTests(ITestOutputHelper output) : CliDae
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => requestTask);
     }
 
-    private sealed class DelayedObservationRpcTarget
+    private sealed class DelayedObservationRpcTarget(Task? responseGate = null)
     {
         internal string? Command { get; private set; }
 
         public async Task<ServiceResponse> ProcessCommandAsync(ServiceRequest request)
         {
             Command = request.Command;
-            await Task.Delay(TimeSpan.FromMilliseconds(300));
+            await (responseGate ?? Task.Delay(TimeSpan.FromMilliseconds(300)));
             return new ServiceResponse
             {
                 Success = true,
@@ -684,7 +797,7 @@ public sealed class CliDaemonObservationTests(ITestOutputHelper output) : CliDae
     }
 
     [Fact]
-    public async Task SessionList_WhenDaemonDisappearsDuringRequest_ReturnsConfirmedStoppedEmptyList()
+    public async Task SessionList_WhenMutexDisappearsButControlPipeRemains_DoesNotInventEmptyInventory()
     {
         HeldMutex? heldMutex = await HeldMutex.AcquireAsync(DaemonAutoStart.GetDaemonMutexName(_testPipeName));
         await using var stalledDaemon = new StalledPipeServer(_testPipeName, _output);
@@ -698,19 +811,24 @@ public sealed class CliDaemonObservationTests(ITestOutputHelper output) : CliDae
             await stalledDaemon.WaitForConnectionAsync();
             await heldMutex.DisposeAsync();
             heldMutex = null;
+            Assert.False(DaemonAutoStart.IsDaemonMutexHeld(_testPipeName));
+            Assert.True(DaemonAutoStart.ControlPipeExists(_testPipeName));
 
             var result = await commandTask;
-            _output.WriteLine($"Disappeared daemon response: {result.Stdout}");
-            _output.WriteLine($"Disappeared daemon stderr: {result.Stderr}");
+            _output.WriteLine($"Stalled endpoint response: {result.Stdout}");
+            _output.WriteLine($"Stalled endpoint stderr: {result.Stderr}");
 
             using var json = JsonDocument.Parse(result.Stdout);
-            Assert.Equal(0, result.ExitCode);
-            Assert.True(json.RootElement.GetProperty("success").GetBoolean());
-            Assert.Equal("stopped", json.RootElement.GetProperty("data").GetProperty("daemonState").GetString());
-            Assert.Equal(0, json.RootElement.GetProperty("data").GetProperty("count").GetInt32());
-            Assert.Empty(json.RootElement.GetProperty("data").GetProperty("sessions").EnumerateArray());
-            Assert.False(json.RootElement.TryGetProperty("error", out _));
-            Assert.False(json.RootElement.TryGetProperty("isError", out _));
+            Assert.Equal(1, result.ExitCode);
+            var root = json.RootElement;
+            Assert.False(root.GetProperty("success").GetBoolean());
+            Assert.Equal("Timeout", root.GetProperty("error").GetProperty("category").GetString());
+            Assert.Equal("unknown", root.GetProperty("partialState").GetProperty("outcome").GetString());
+            var data = root.GetProperty("data");
+            Assert.Equal("unresponsive", data.GetProperty("daemonState").GetString());
+            Assert.True(data.GetProperty("running").GetBoolean());
+            Assert.False(data.TryGetProperty("count", out _));
+            Assert.False(data.TryGetProperty("sessions", out _));
         }
         finally
         {

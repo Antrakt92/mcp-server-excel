@@ -177,7 +177,7 @@ public partial class TableCommands
 
             for (int columnOffset = 0; columnOffset < columnCount; columnOffset++)
             {
-                string address = GetAbsoluteAddress(firstColumn + columnOffset, headerRow);
+                string address = RangeHelpers.AbsoluteAddress(firstColumn + columnOffset, headerRow);
                 string header = Convert.ToString(
                     GetMatrixValue(values, 0, columnOffset),
                     CultureInfo.InvariantCulture)?.Trim() ?? string.Empty;
@@ -357,7 +357,7 @@ public partial class TableCommands
                     int formulaRow = firstRow + rowOffset;
                     if (HasSortSensitiveReference(formula, formulaRow, firstColumn, lastColumn))
                     {
-                        warningAddresses.Add(GetAbsoluteAddress(firstColumn + columnOffset, formulaRow));
+                        warningAddresses.Add(RangeHelpers.AbsoluteAddress(firstColumn + columnOffset, formulaRow));
                     }
                 }
             }
@@ -475,21 +475,5 @@ public partial class TableCommands
         int firstRow,
         int lastColumn,
         int lastRow) =>
-        $"{GetAbsoluteAddress(firstColumn, firstRow)}:{GetAbsoluteAddress(lastColumn, lastRow)}";
-
-    private static string GetAbsoluteAddress(int column, int row) =>
-        $"${GetColumnName(column)}${row}";
-
-    private static string GetColumnName(int column)
-    {
-        string name = string.Empty;
-        while (column > 0)
-        {
-            column--;
-            name = Convert.ToChar('A' + column % 26) + name;
-            column /= 26;
-        }
-
-        return name;
-    }
+        $"{RangeHelpers.AbsoluteAddress(firstColumn, firstRow)}:{RangeHelpers.AbsoluteAddress(lastColumn, lastRow)}";
 }

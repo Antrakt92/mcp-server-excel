@@ -7,12 +7,12 @@ namespace Sbroenne.ExcelMcp.Core.Commands;
 /// <summary>
 /// Data connections (OLEDB, ODBC, ODC import) and read-only external OLAP schema discovery.
 /// TEXT/WEB/CSV: Use querytable for direct local imports or powerquery for transformations.
-/// Power Query connections auto-redirect to powerquery.
+/// Use powerquery for operations on a Power Query by its query name.
 /// TIMEOUT: Refresh accepts a caller timeout; load-to uses the 30-minute data-operation timeout.
 /// </summary>
 [ServiceCategory("Connection")]
 [McpTool("connection", Title = "Data Connection Operations", Destructive = true, Category = "query",
-    Description = "Create, change, import, delete, load, refresh, and cancel refreshes for data connections (OLEDB, ODBC, ODC import). Discover external OLAP dimensions, hierarchies, levels, and bounded member pages through an existing connection without refreshing data. Discovery requires Excel to expose the connection's active ADO session; an unavailable session returns recovery guidance. Credentials and connection strings are never accepted or returned. Use querytable for direct text/web/CSV imports or powerquery for transformations. Power Query connections redirect by exact mashup Location identity. Delete/load-to cleanup follows the exact WorkbookConnection and preserves unrelated similarly named QueryTables. OLAP/MSOLAP connections refresh synchronously; background mode cannot be enabled. Refresh cancellation uses typed OLEDB/ODBC helpers. Refresh accepts a caller timeout; load-to uses the 30-minute data-operation timeout.")]
+    Description = "Manage workbook connections. For create, supply a new connection_name and an OLEDB or ODBC connection_string. Other actions use the exact existing connection name. For Power Query refresh, load-to and delete, use powerquery with the query name. Use querytable for direct text, web and CSV imports. Delete and load-to check the original connection when replacing QueryTables. Check for partial changes before retrying. OLAP/MSOLAP refresh is synchronous. Cancel-refresh supports active OLEDB or ODBC background refreshes. Refresh accepts a caller timeout. Load-to uses the 30-minute data-operation timeout.")]
 [McpReadOnlyActions("list", "view", "test", "get-refresh-status", "get-properties", "get-account-settings", "discover-olap-schema", "search-olap-members")]
 public interface IConnectionCommands
 {
@@ -30,7 +30,7 @@ public interface IConnectionCommands
     /// Unique names are returned separately from provider display captions. Connection strings and credentials are never returned.
     /// </summary>
     /// <param name="batch">Excel batch session</param>
-    /// <param name="connectionName">Exact name of the existing external OLAP workbook connection</param>
+    /// <param name="connectionName">Workbook connection name</param>
     /// <param name="hierarchyUniqueName">Optional exact provider hierarchy unique name filter</param>
     /// <param name="levelUniqueName">Optional exact provider level unique name filter; must belong to the selected hierarchy when one is supplied</param>
     [ServiceAction("discover-olap-schema")]
@@ -50,7 +50,7 @@ public interface IConnectionCommands
     /// Provider totals are returned when available; totals for text-filtered searches may be unknown.
     /// </summary>
     /// <param name="batch">Excel batch session</param>
-    /// <param name="connectionName">Exact name of the existing external OLAP workbook connection</param>
+    /// <param name="connectionName">Workbook connection name</param>
     /// <param name="hierarchyUniqueName">Exact provider hierarchy unique name</param>
     /// <param name="levelUniqueName">Exact provider level unique name in that hierarchy</param>
     /// <param name="searchText">Optional case-insensitive text filter for member names, captions, and unique names</param>
@@ -77,10 +77,10 @@ public interface IConnectionCommands
         [RequiredParameter, FromString("connectionName")] string connectionName);
 
     /// <summary>
-    /// Creates a new connection in the workbook
+    /// Creates a workbook connection with a new name and an OLEDB or ODBC connection string.
     /// </summary>
     /// <param name="batch">Excel batch session</param>
-    /// <param name="connectionName">Name for the new connection</param>
+    /// <param name="connectionName">Workbook connection name</param>
     /// <param name="connectionString">OLEDB or ODBC connection string</param>
     /// <param name="commandText">SQL query or table name</param>
     /// <param name="description">Optional description for the connection</param>
@@ -129,6 +129,7 @@ public interface IConnectionCommands
 
     /// <summary>
     /// Deletes a connection and QueryTables owned by that exact WorkbookConnection.
+    /// Use powerquery delete for an active Power Query. An orphaned connection can be deleted here.
     /// </summary>
     /// <param name="batch">Excel batch session</param>
     /// <param name="connectionName">Name of the connection to delete</param>
@@ -139,7 +140,7 @@ public interface IConnectionCommands
 
     /// <summary>
     /// Loads connection data to a worksheet, replacing only QueryTables owned by
-    /// the exact WorkbookConnection.
+    /// the exact WorkbookConnection. Use powerquery load-to for a Power Query.
     /// Existing text/web imports retain their extraction, formatting and refresh settings.
     /// Moving one requires exactly one linked import; loading again at its existing A1 refreshes it.
     /// A failure after copying reports both import locations and the copied connection.

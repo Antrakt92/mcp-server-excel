@@ -23,17 +23,9 @@ internal sealed class CloseHistory
         ExcelOperationBlocker? priorSaveBlocker = null, bool owned = false)
     {
         var recordingFailures = new List<Failure>();
-        var close = response;
-        bool confirmed = true;
-        // The worker and controller may each wrap the original close in a failed completion publication.
-        while (recordingFailures.Count < 2 && close.ReadCompletionFailure() is { } retained)
-        {
-            recordingFailures.Add(new(close.ErrorCategory, close.ExceptionType, close.HResult));
-            confirmed &= retained.CompletionKnown;
-            close = retained.Response;
-        }
-
-        confirmed &= close.Success;
+        var (close, unknown) = response.ReadCompletion(failure =>
+            recordingFailures.Add(new(failure.ErrorCategory, failure.ExceptionType, failure.HResult)));
+        bool confirmed = !unknown && close.Success;
         bool saved = confirmed && HasTrueFlag(close.Result, "saved");
         bool initialSaveConfirmed = saved || HasTrueFlag(close.PartialState, "initialSaveConfirmed");
         lock (_gate)
@@ -162,6 +154,15 @@ internal sealed class CloseHistory
 
         return null;
     }
+
+    internal static string? ExitWarningCode(ExcelNativeProcessObservation? observation, bool exitConfirmed) =>
+        observation switch
+        {
+            { State: ExcelNativeProcessState.Exited, ExitCode: 0 } => null,
+            { State: ExcelNativeProcessState.Exited, ExitCode: not null } => "ExcelExitAbnormal",
+            { State: ExcelNativeProcessState.Exited } => "ExcelExitUnverified",
+            _ => exitConfirmed ? "ExcelExitUnverified" : null
+        };
 
     internal static JsonObject NativeDiagnostic(ExcelNativeProcessObservation observation) => new()
     {

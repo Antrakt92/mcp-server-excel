@@ -25,6 +25,45 @@ public sealed class SheetDeleteConfirmationTests
     }
 
     [Theory]
+    [InlineData(1, "worksheet count")]
+    [InlineData(3, "worksheet count")]
+    [InlineData(2, "identify the copied worksheet")]
+    public void Copy_OriginalIsStillTheOnlyIdentifiableSheet_ExplainsUnconfirmedResult(
+        int reportedCount, string reason)
+    {
+        int copyCalls = 0;
+        var source = ExcelInterfaceProxy.Create<Excel.Worksheet>((method, _) =>
+        {
+            if (method.Name == "get_Name") return "Source";
+            if (method.Name != "Copy") throw new NotSupportedException(method.Name);
+            copyCalls++;
+            return null;
+        });
+        var sheets = ExcelInterfaceProxy.Create<Excel.Sheets>((method, _) => method.Name switch
+        {
+            "get_Count" => copyCalls == 0 ? 1 : reportedCount,
+            "get__Default" or "get_Item" => source,
+            _ => throw new NotSupportedException(method.Name)
+        }, typeof(ExcelContext).Assembly);
+        var workbook = ExcelInterfaceProxy.Create<Excel.Workbook>((method, _) => method.Name switch
+        {
+            "get_Sheets" or "get_Worksheets" => sheets,
+            "get_ProtectStructure" => false,
+            _ => throw new NotSupportedException(method.Name)
+        });
+        using var batch = Batch(workbook, CancellationToken.None);
+
+        var failure = Assert.Throws<OperationCompletionUnconfirmedException>(
+            () => new SheetCommands().Copy(batch, "Source", "Draft"));
+
+        Assert.Equal(1, copyCalls);
+        Assert.Contains(reason, failure.Message, StringComparison.OrdinalIgnoreCase);
+        var cause = Assert.IsType<InvalidOperationException>(failure.InnerException);
+        if (reportedCount != 2)
+            Assert.Contains($"worksheet count of 2, but Excel reported {reportedCount}.", cause.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
     [InlineData("no-op", false)]
     [InlineData("renamed-original", false)]
     [InlineData("same-name-replacement", false)]

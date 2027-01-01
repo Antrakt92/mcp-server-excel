@@ -1,6 +1,4 @@
-using System.Collections.Concurrent;
 using System.ComponentModel;
-using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
@@ -8,7 +6,6 @@ using System.Text.Json;
 using Microsoft.Win32.SafeHandles;
 using Sbroenne.ExcelMcp.ComInterop;
 using Sbroenne.ExcelMcp.ComInterop.Session;
-using Sbroenne.ExcelMcp.Service.Workers;
 using Xunit;
 
 namespace Sbroenne.ExcelMcp.Service.Tests;
@@ -107,6 +104,109 @@ public sealed partial class ServiceWorkbookLifecycleTests
         });
     }
 
+    [Theory]
+    [InlineData("session.close")]
+    [InlineData("workbook.save-as")]
+    [InlineData("workbook.save-copy-as")]
+    public async Task Controller_BusySaveDirectoryPreservesEditsAndAllowsOtherDirectories(string command)
+    {
+        await WithPhysicalWorkbookAsync(async (controller, original, junction, workerStarts) =>
+        {
+            var sibling = Path.Join(Path.GetDirectoryName(junction)!, "independent.xlsx");
+            File.Copy(original, sibling);
+            var baseline = Path.Join(Path.GetDirectoryName(original)!, "baseline.xlsx");
+            File.Copy(original, baseline);
+            var first = await OpenAsync(original);
+            var second = await OpenAsync(sibling);
+            Assert.Equal(2, workerStarts());
+            var target = Path.Join(junction, "output.xlsx");
+            var before = await HashPhysicalWorkbookAsync(original);
+            var edit = new { sheetName = "Sheet1", rangeAddress = "A1", overwritePolicy = "allow", values = (string[][])[["local edit"]] };
+            RequireSuccess(await SendAsync("range.set-values", first, edit));
+            RequireSuccess(await SendAsync("range.set-values", second, edit));
+
+            // Hold the alias of the first folder in this process. Each Excel worker
+            // must coordinate by directory identity without blocking the other folder.
+            await WhileSaveFolderBusyAsync(Path.Join(junction, "another.xlsx"), async () =>
+            {
+                RequireSuccess(await SendAsync("session.close", second, new { save = true }));
+                // A checked copy must not pin the baseline before its turn to write.
+                // Keep an existing writer open without changing any bytes.
+                using var writer = command == "workbook.save-copy-as"
+                    ? new FileStream(baseline, FileMode.Open, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete)
+                    : null;
+                object args = command switch
+                {
+                    "session.close" => new { save = true },
+                    "workbook.save-copy-as" => new
+                    {
+                        targetPath = target,
+                        packageCheck = new { baselinePath = baseline, allowedParts = Array.Empty<string>() }
+                    },
+                    _ => new { targetPath = target }
+                };
+                var refused = await SendAsync(command, first, args);
+                Assert.False(refused.Success, $"Excel started {command} in an occupied save directory.");
+                Assert.True(refused.ErrorCategory == "Busy", $"{refused.ErrorCategory}: {refused.ErrorMessage}");
+                Assert.Contains("folder", refused.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+                Assert.Equal(first, Assert.Single(controller.Sessions).SessionId);
+                Assert.Equal("local edit", await ReadPhysicalMarkerAsync(controller, first));
+            });
+
+            Assert.Equal(before, await HashPhysicalWorkbookAsync(original));
+            Assert.False(File.Exists(target));
+            Assert.Equal(before, await HashPhysicalWorkbookAsync(baseline));
+            if (command != "session.close")
+                RequireSuccess(await SendAsync(command, first, new { targetPath = target }));
+            RequireSuccess(await SendAsync("session.close", first, new { save = command == "session.close" }));
+            foreach (var path in new[] { command == "session.close" ? original : target, sibling })
+            {
+                var reopened = await OpenAsync(path);
+                Assert.Equal("local edit", await ReadPhysicalMarkerAsync(controller, reopened));
+                RequireSuccess(await SendAsync("session.close", reopened, new { save = false }));
+            }
+            if (command != "session.close")
+                Assert.Equal(before, await HashPhysicalWorkbookAsync(original));
+
+            async Task<string> OpenAsync(string path)
+            {
+                var result = await SendAsync("session.open", null, new { filePath = path });
+                RequireSuccess(result);
+                return Assert.IsType<string>(result.SessionId);
+            }
+            Task<ServiceResponse> SendAsync(string action, string? session, object args) =>
+                controller.ProcessAsync(new ServiceRequest
+                {
+                    Command = action,
+                    SessionId = session,
+                    Args = JsonSerializer.Serialize(args)
+                });
+        });
+    }
+
+    private static async Task WhileSaveFolderBusyAsync(string path, Func<Task> action)
+    {
+        using var release = new ManualResetEventSlim();
+        var acquired = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var holder = Task.Run(() =>
+        {
+            using var lease = WorkbookSaveLease.Acquire(path);
+            Assert.NotNull(lease);
+            acquired.SetResult();
+            Assert.True(release.Wait(TimeSpan.FromSeconds(60)));
+        });
+        var failure = await Record.ExceptionAsync(async () =>
+        {
+            await acquired.Task.WaitAsync(TimeSpan.FromSeconds(15));
+            await action();
+        });
+        release.Set();
+        var holderFailure = await Record.ExceptionAsync(() => holder);
+        if (holderFailure is not null)
+            failure = PersistentServiceCleanupFailures.Combine(failure, holderFailure);
+        PersistentServiceCleanupFailures.ThrowIfFailed(failure);
+    }
+
     private static async Task<byte[]> HashPhysicalWorkbookAsync(string path)
     {
         await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read,
@@ -115,7 +215,7 @@ public sealed partial class ServiceWorkbookLifecycleTests
     }
     private static async Task WithPhysicalWorkbookAsync(Func<ExcelController, string, string, Func<int>, Task> body)
     {
-        await RunWithCleanupAsync(async (service, directory, sessions) =>
+        await RunWithCleanupAsync(async (service, directory, sessions, processes) =>
         {
             var actual = Path.Combine(directory, "actual");
             var junction = Path.Combine(directory, "junction");
@@ -128,35 +228,16 @@ public sealed partial class ServiceWorkbookLifecycleTests
             sessions.TryRemove(seed, out _);
             CreatePhysicalJunction(junction, actual);
             var starts = 0;
-            var observed = new ConcurrentDictionary<ExcelProcessIdentity, byte>();
-            var executable = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,
-                @"..\..\..\..\..\src\ExcelMcp.CLI\bin\Release\net10.0-windows\excelcli.exe"));
-            var controller = new ExcelController(launcher: new ProductProcessLauncher(executable, []), initializeWorker: async worker =>
-            {
-                Interlocked.Increment(ref starts);
-                await worker.InitializeAsync();
-            });
-            controller.ExcelProcessObserved += identity => observed.TryAdd(identity, 0);
-            Exception? failure = await Record.ExceptionAsync(() => body(controller, path, junction, () => Volatile.Read(ref starts)));
-            foreach (var session in controller.Sessions)
-            {
-                var cleanup = await Record.ExceptionAsync(async () => RequireSuccess(await controller.ProcessAsync(new ServiceRequest
+            var failure = await Record.ExceptionAsync(() => RunWithWorkerControllerAsync(processes,
+                (controller, _) => body(controller, path, junction, () => Volatile.Read(ref starts)),
+                initializeWorker: async worker =>
                 {
-                    Command = "session.close",
-                    SessionId = session.SessionId,
-                    Args = "{\"save\":false}"
-                })));
-                if (cleanup is not null) failure = PersistentServiceCleanupFailures.Combine(failure, cleanup);
-            }
-            var shutdown = await Record.ExceptionAsync(async () => Assert.Null(await controller.RequestShutdownAsync()));
-            if (shutdown is not null) failure = PersistentServiceCleanupFailures.Combine(failure, shutdown);
-            var disposal = Record.Exception(controller.Dispose);
-            if (disposal is not null) failure = PersistentServiceCleanupFailures.Combine(failure, disposal);
-            if (TestExcelProcessScope.FindLeftovers(observed.Keys.ToArray()) is { } leftover)
-                failure = PersistentServiceCleanupFailures.Combine(failure, leftover);
+                    Interlocked.Increment(ref starts);
+                    await worker.InitializeAsync();
+                }));
             var unlink = Record.Exception(() => Directory.Delete(junction));
             if (unlink is not null) failure = PersistentServiceCleanupFailures.Combine(failure, unlink);
-            if (failure is not null) ExceptionDispatchInfo.Capture(failure).Throw();
+            PersistentServiceCleanupFailures.ThrowIfFailed(failure);
         });
     }
 

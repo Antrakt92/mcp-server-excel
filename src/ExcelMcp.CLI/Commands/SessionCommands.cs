@@ -268,30 +268,14 @@ internal sealed class SessionListCommand : AsyncCommand<SessionListCommand.Setti
         JsonDocumentOptions documentOptions = default)
     {
         const string command = "session.list";
-        if (response.Success && !string.IsNullOrWhiteSpace(response.Result))
-        {
-            try
-            {
-                var result = JsonNode.Parse(response.Result, documentOptions: documentOptions) as JsonObject
-                    ?? throw new JsonException("Service returned an invalid session list response.");
-                result["daemonState"] = DaemonConnectionPolicy.RunningState;
-                return ResultJson.Read(result.ToJsonString(ServiceProtocol.JsonOptions), command);
-            }
-            catch (JsonException)
-            {
-                CliTelemetry.RecordFinalFailure("InvalidResponse");
-                throw;
-            }
-        }
-
         if (response.Success)
         {
-            response = new ServiceResponse
-            {
-                ErrorCategory = "InvalidResponse",
-                ErrorMessage = "Service returned an invalid session list response."
-            };
-            CliTelemetry.RecordFinalFailure(response.ErrorCategory);
+            var result = response.ReadCommandResult(command, documentOptions);
+            if (result.Data is JsonObject inventory)
+                inventory["daemonState"] = DaemonConnectionPolicy.RunningState;
+            if (!result.Success)
+                CliTelemetry.RecordFinalFailure(result.Error?["category"]?.GetValue<string>() ?? "InvalidResponse");
+            return result;
         }
 
         var failureState = connection.ResolveFailureState(pipeName, response);

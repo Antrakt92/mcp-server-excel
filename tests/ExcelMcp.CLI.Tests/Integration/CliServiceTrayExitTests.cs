@@ -5,6 +5,7 @@ using Sbroenne.ExcelMcp.CLI.Tests.Unit;
 using Sbroenne.ExcelMcp.ComInterop;
 using Sbroenne.ExcelMcp.ComInterop.Session;
 using Sbroenne.ExcelMcp.Service;
+using Sbroenne.ExcelMcp.Tests.Shared;
 using Xunit;
 using Excel = Microsoft.Office.Interop.Excel;
 
@@ -48,29 +49,17 @@ public sealed class CliServiceTrayExitTests
         {
             var sessionId = await OpenAsync(service, "session.create", Path.Join(directory, "closed-by-user.xlsx"));
             var batch = GetBatch(service, sessionId);
-            var neighborName = batch.Execute((context, _) =>
-            {
-                Excel.Workbooks? books = null;
-                Excel.Workbook? book = null;
-                try
-                {
-                    books = context.App.Workbooks;
-                    book = books.Add();
-                    SetMarker(book, "keep neighboring workbook");
-                    return book.Name;
-                }
-                finally
-                {
-                    ComUtilities.Release(ref book);
-                    ComUtilities.Release(ref books);
-                }
-            });
+            var neighborName = AddNeighbor(batch, "keep neighboring workbook");
             var observer = new SessionManager();
             cleanup.Add(observer.Dispose);
             cleanup.Add(() => CloseRetainedWorkbook(observer, batch, neighborName));
-            batch.Execute((context, _) => context.Book.Close(SaveChanges: false));
-            using var excel = System.Diagnostics.Process.GetProcessById(batch.ExcelProcessId!.Value);
-            Assert.Equal(IntPtr.Zero, excel.MainWindowHandle);
+            var identity = Assert.IsType<ExcelProcessIdentity>(service.SessionManager.GetSessionProcessIdentity(sessionId));
+            var hwnd = batch.Execute((context, _) =>
+            {
+                context.Book.Close(SaveChanges: false);
+                return context.App.Hwnd;
+            });
+            var hiddenWindow = ExcelWindowAssertions.RequireHidden(identity, hwnd);
             var shutdowns = 0;
             var notifications = new List<(string Title, string Message, ToolTipIcon Icon)>();
 
@@ -81,11 +70,9 @@ public sealed class CliServiceTrayExitTests
             Assert.Equal(1, shutdowns);
             Assert.DoesNotContain(notifications, notification => notification.Icon == ToolTipIcon.Error);
             Assert.True(batch.IsExcelProcessAlive());
-            Assert.True(SpinWait.SpinUntil(() =>
-            {
-                excel.Refresh();
-                return excel.MainWindowHandle != IntPtr.Zero;
-            }, TimeSpan.FromSeconds(5)), "Excel left open with another workbook must be visible.");
+            Assert.True(SpinWait.SpinUntil(
+                () => ExcelWindowAssertions.IsVisible(identity, hiddenWindow),
+                TimeSpan.FromSeconds(5)), "Excel left open with another workbook must be visible.");
             var retained = AttachRetainedWorkbook(observer, batch, neighborName);
             AssertWorkbook(retained.Batch, "keep neighboring workbook", saved: false, path: string.Empty);
         });
@@ -156,28 +143,12 @@ public sealed class CliServiceTrayExitTests
         await RunWithCleanupAsync(async (service, directory, cleanup) =>
         {
             var owner = new SessionManager();
-            cleanup.Add(owner.Dispose);
+            cleanup.Insert(cleanup.IndexOf(service.Dispose), owner.Dispose);
             var ownerId = owner.CreateSessionForNewFile(Path.Join(directory, "owner.xlsx"));
             var ownerBatch = Assert.IsAssignableFrom<IExcelBatch>(owner.GetSession(ownerId));
-            var name = ownerBatch.Execute((context, _) =>
-            {
-                Excel.Workbooks? books = null;
-                Excel.Workbook? book = null;
-                try
-                {
-                    books = context.App.Workbooks;
-                    book = books.Add();
-                    SetMarker(book, "keep attached edits");
-                    return book.Name;
-                }
-                finally
-                {
-                    ComUtilities.Release(ref book);
-                    ComUtilities.Release(ref books);
-                }
-            });
-            cleanup.Add(() => CloseNeighbor(ownerBatch, name));
-            var discovery = await service.SessionManager.DiscoverOpenWorkbooksAsync();
+            var name = AddNeighbor(ownerBatch, "keep attached edits");
+            cleanup.Insert(cleanup.IndexOf(service.Dispose), () => CloseNeighbor(ownerBatch, name));
+            var discovery = await service.SessionManager.DiscoverOpenWorkbooksAsync(ProcessOf(ownerBatch));
             var selection = Assert.Single(discovery.Workbooks, book =>
                 book.Name == name && book.ProcessId == ownerBatch.ExcelProcessId);
             var attached = service.SessionManager.AttachWorkbook(selection.WorkbookId);
@@ -384,30 +355,217 @@ public sealed class CliServiceTrayExitTests
         });
     }
 
+    [Theory]
+    [InlineData(DialogResult.Yes)]
+    [InlineData(DialogResult.No)]
+    [InlineData(DialogResult.Cancel)]
+    public async Task CloseAll_OnlyWritesConfirmedChoiceToBothWorkbooks(DialogResult choice)
+    {
+        await RunWithCleanupAsync(async (service, directory, cleanup) =>
+        {
+            var owner = new SessionManager();
+            cleanup.Insert(cleanup.IndexOf(service.Dispose), owner.Dispose);
+            var ownerId = owner.CreateSessionForNewFile(Path.Join(directory, "unlisted.xlsx"));
+            cleanup.Insert(cleanup.IndexOf(service.Dispose), () => owner.CloseSession(ownerId, save: false));
+            var neighbor = Assert.IsAssignableFrom<IExcelBatch>(owner.GetSession(ownerId));
+            neighbor.Execute((context, _) => SetMarker(context.Book, "unlisted edits"));
+
+            var paths = new[] { Path.Join(directory, "first.xlsx"), Path.Join(directory, "second.xlsx") };
+            var first = await OpenAsync(service, "session.create", paths[0]);
+            await WriteMarkerAsync(service, first, "saved first.xlsx");
+            GetBatch(service, first).Save();
+            var name = AddNeighbor(neighbor, "saved second.xlsx", paths[1]);
+            cleanup.Insert(cleanup.IndexOf(service.Dispose), () => CloseNeighbor(neighbor, name));
+            var discovered = await service.SessionManager.DiscoverOpenWorkbooksAsync(ProcessOf(neighbor));
+            var selected = Assert.Single(discovered.Workbooks, book => book.ProcessId == neighbor.ExcelProcessId && book.Name == name);
+            Assert.Equal(paths[1], selected.Location, ignoreCase: true);
+            var attached = service.SessionManager.AttachWorkbook(selected.WorkbookId);
+            var sessions = new[] { first, attached.SessionId };
+            for (var index = 0; index < sessions.Length; index++)
+                await WriteMarkerAsync(service, sessions[index], "edited " + Path.GetFileName(paths[index]));
+
+            var notifications = new List<(string Title, string Message, ToolTipIcon Icon)>();
+            var closes = new List<(string SessionId, bool Save, ServiceResponse Response)>();
+            var prompts = new List<string>();
+            var shutdowns = 0;
+            await CliServiceTrayTestHost.RunAsync(
+                () => CreateTray(service, choice, prompts, notifications, () => shutdowns++, closes, closeAll: true),
+                tray => tray.CloseAllSessionsAsync());
+
+            var prompt = Assert.Single(prompts);
+            Assert.Contains("second.xlsx (attached)", prompt, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("unlisted.xlsx", prompt, StringComparison.OrdinalIgnoreCase);
+            AssertWorkbook(neighbor, "unlisted edits", saved: false, directory);
+            neighbor.Execute((context, _) =>
+            {
+                Excel.Workbooks? books = null;
+                try
+                {
+                    books = context.App.Workbooks;
+                    Assert.Equal(choice == DialogResult.Cancel ? 2 : 1, books.Count);
+                }
+                finally
+                {
+                    ComUtilities.Release(ref books);
+                }
+            });
+            Assert.Equal(0, shutdowns);
+            if (choice == DialogResult.Cancel)
+            {
+                Assert.Empty(notifications);
+                Assert.Empty(closes);
+                for (var i = 0; i < sessions.Length; i++)
+                {
+                    AssertWorkbook(GetBatch(service, sessions[i]), "edited " + Path.GetFileName(paths[i]), saved: false, directory);
+                    RequireSuccess(await CloseAsync(service, sessions[i], save: false));
+                }
+            }
+            else
+            {
+                Assert.Equal(ToolTipIcon.Info, Assert.Single(notifications).Icon);
+                Assert.Equal(sessions.Order(), closes.Select(close => close.SessionId).Order());
+                Assert.All(closes, close => Assert.Equal(choice == DialogResult.Yes, close.Save));
+            }
+
+            Assert.Empty(service.SessionManager.ActiveSessionIds);
+            foreach (var path in paths)
+            {
+                var reopened = await OpenAsync(service, "session.open", path);
+                var expected = (choice == DialogResult.Yes ? "edited " : "saved ") + Path.GetFileName(path);
+                AssertWorkbook(GetBatch(service, reopened), expected, saved: true, directory);
+                RequireSuccess(await CloseAsync(service, reopened, save: false));
+            }
+        });
+    }
+
+    [Theory]
+    [InlineData(true, DialogResult.No)]
+    [InlineData(true, DialogResult.Yes)]
+    [InlineData(false, DialogResult.No)]
+    [InlineData(false, DialogResult.Yes)]
+    [InlineData(true, DialogResult.Yes, true)]
+    [InlineData(false, DialogResult.Yes, true)]
+    public async Task TrayClose_RefusesNativeSaveAsAfterConfirmation(bool attached, DialogResult choice, bool afterSave = false)
+    {
+        await RunWithCleanupAsync(async (service, directory, cleanup) =>
+        {
+            var original = Path.Join(directory, "before.xlsx");
+            var newer = Path.Join(directory, "after.xlsx");
+            string id;
+            if (attached)
+            {
+                var owner = new SessionManager();
+                cleanup.Insert(cleanup.IndexOf(service.Dispose), owner.Dispose);
+                var neighborId = owner.CreateSessionForNewFile(Path.Join(directory, "neighbor.xlsx"));
+                cleanup.Insert(cleanup.IndexOf(service.Dispose), () => owner.CloseSession(neighborId, save: false));
+                var neighbor = Assert.IsAssignableFrom<IExcelBatch>(owner.GetSession(neighborId));
+                var name = AddNeighbor(neighbor, "original", original);
+                cleanup.Insert(cleanup.IndexOf(service.Dispose), () => CloseNeighbor(neighbor, name));
+                cleanup.Insert(cleanup.IndexOf(service.Dispose), () => CloseNeighbor(neighbor, Path.GetFileName(newer)));
+                var found = await service.SessionManager.DiscoverOpenWorkbooksAsync(ProcessOf(neighbor));
+                var target = Assert.Single(found.Workbooks, book => book.ProcessId == neighbor.ExcelProcessId && book.Name == name);
+                Assert.Equal(original, target.Location, ignoreCase: true);
+                id = service.SessionManager.AttachWorkbook(target.WorkbookId).SessionId;
+            }
+            else
+                id = await OpenAsync(service, "session.create", original);
+
+            var batch = GetBatch(service, id);
+            batch.Execute((context, _) => SetMarker(context.Book, "before save as"));
+            string? prompt = null;
+            ServiceResponse? response = null;
+            var notices = new List<ToolTipIcon>();
+            await CliServiceTrayTestHost.RunAsync(
+                () => new CliServiceTray(() => service.SessionManager.GetActiveSessions(statusOnly: true),
+                    async (session, save) =>
+                    {
+                        // Change location either before the worker runs or between its save and close.
+                        void Rename() => batch.Execute((context, _) =>
+                        {
+                            context.Book.SaveAs(newer);
+                            SetMarker(context.Book, "edits after save as");
+                        });
+                        if (afterSave)
+                            service.SessionManager.BeforeCloseSessionHookForTests = Rename;
+                        else
+                            Rename();
+                        try
+                        {
+                            response = await service.ProcessAsync(ServiceRequest.CloseFromTray(session, save));
+                            return response;
+                        }
+                        finally
+                        {
+                            service.SessionManager.BeforeCloseSessionHookForTests = null;
+                        }
+                    },
+                    _ => throw new InvalidOperationException("Unexpected shutdown"),
+                    (message, _, _, _) =>
+                    {
+                        prompt = message;
+                        return choice;
+                    },
+                    (_, _, icon) => notices.Add(icon)),
+                tray => tray.CloseAllSessionsAsync());
+
+            Assert.Contains("before.xlsx", prompt, StringComparison.OrdinalIgnoreCase);
+            Assert.NotNull(response);
+            Assert.False(response.Success, "The close was accepted after Excel changed the selected workbook location.");
+            Assert.Contains("changed", response.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+            if (afterSave)
+            {
+                using var partial = JsonDocument.Parse(response.PartialState!);
+                Assert.True(partial.RootElement.GetProperty("initialSaveConfirmed").GetBoolean());
+            }
+            Assert.NotEqual(ToolTipIcon.Info, Assert.Single(notices));
+            Assert.Contains(id, service.SessionManager.ActiveSessionIds);
+            AssertWorkbook(batch, "edits after save as", saved: false, directory);
+
+            var identity = Assert.IsType<ExcelProcessIdentity>(service.SessionManager.GetSessionProcessIdentity(id));
+            var rediscovered = await service.SessionManager.DiscoverOpenWorkbooksAsync(identity);
+            Assert.Contains(rediscovered.Workbooks, entry =>
+                string.Equals(newer, entry.Location, StringComparison.OrdinalIgnoreCase));
+            var current = Assert.Single(service.SessionManager.GetActiveSessions(statusOnly: true), row => row.SessionId == id);
+            Assert.Equal(newer, current.FilePath, ignoreCase: true);
+            RequireSuccess(await service.ProcessAsync(ServiceRequest.CloseFromTray(current, save: false)));
+
+            var verify = await OpenAsync(service, "session.open", newer);
+            AssertWorkbook(GetBatch(service, verify), "before save as", saved: true, directory);
+            RequireSuccess(await CloseAsync(service, verify, save: false));
+            if (afterSave)
+            {
+                verify = await OpenAsync(service, "session.open", original);
+                AssertWorkbook(GetBatch(service, verify), "before save as", saved: true, directory);
+                RequireSuccess(await CloseAsync(service, verify, save: false));
+            }
+        });
+    }
+
     private static CliServiceTray CreateTray(
         ExcelMcpService service,
         DialogResult choice,
         List<string> prompts,
         List<(string Title, string Message, ToolTipIcon Icon)> notifications,
         Action shutdown,
-        List<(string SessionId, bool Save, ServiceResponse Response)>? closes = null) =>
+        List<(string SessionId, bool Save, ServiceResponse Response)>? closes = null,
+        bool closeAll = false) =>
         new(() => service.SessionManager.GetActiveSessions(statusOnly: true),
-            async (sessionId, save) =>
+            async (session, save) =>
             {
-                var response = await CloseAsync(service, sessionId, save);
-                closes?.Add((sessionId, save, response));
+                var response = await service.ProcessAsync(ServiceRequest.CloseFromTray(session, save));
+                closes?.Add((session.SessionId, save, response));
                 return response;
             },
-            () =>
+            prior =>
             {
                 shutdown();
-                return Task.FromResult(service.RequestShutdown());
+                return Task.FromResult(prior.ShutdownReport(service.RequestShutdown()));
             },
             (message, title, buttons, icon) =>
             {
-                Assert.Equal("Exit ExcelMCP CLI", title);
+                Assert.Equal(closeAll ? "Close All Sessions" : "Exit ExcelMCP CLI", title);
                 Assert.Equal(MessageBoxButtons.YesNoCancel, buttons);
-                Assert.Equal(MessageBoxIcon.Question, icon);
+                Assert.Equal(closeAll ? MessageBoxIcon.Warning : MessageBoxIcon.Question, icon);
                 prompts.Add(message);
                 return choice;
             },
@@ -419,9 +577,22 @@ public sealed class CliServiceTrayExitTests
         var directory = Path.Join(Path.GetTempPath(), $"CliServiceTrayExitTests_{Guid.NewGuid():N}");
         Directory.CreateDirectory(directory);
         var service = new ExcelMcpService();
+        // Cleanup runs in reverse. External owners are inserted before service.Dispose so
+        // that discovery releases its COM references before those owners close Excel.
+        using var exits = new TestRunExcelLeftoverCheck();
+        SessionManager.ExcelProcessIdentityTracked += exits.Record;
         var cleanup = new List<Action>
         {
-            () => Directory.Delete(directory, recursive: true),
+            () =>
+            {
+                if (exits.AllRecordedExited)
+                    Directory.Delete(directory, recursive: true);
+            },
+            () =>
+            {
+                SessionManager.ExcelProcessIdentityTracked -= exits.Record;
+                exits.VerifyExits();
+            },
             service.Dispose,
             () => CloseOwnedTestSessions(service)
         };
@@ -568,6 +739,9 @@ public sealed class CliServiceTrayExitTests
         }
     }
 
+    private static ExcelProcessIdentity ProcessOf(IExcelBatch original) =>
+        Assert.IsType<ExcelProcessIdentity>(Assert.IsType<ExcelBatch>(original).ProcessIdentity);
+
     private static (string SessionId, IExcelBatch Batch) AttachRetainedWorkbook(
         SessionManager observer, IExcelBatch original, string name)
     {
@@ -575,7 +749,7 @@ public sealed class CliServiceTrayExitTests
             .SingleOrDefault(session => session.WorkbookName == name);
         if (existing is not null)
             return (existing.SessionId, Assert.IsAssignableFrom<IExcelBatch>(observer.GetSession(existing.SessionId)));
-        var discovery = observer.DiscoverOpenWorkbooksAsync().GetAwaiter().GetResult();
+        var discovery = observer.DiscoverOpenWorkbooksAsync(ProcessOf(original)).GetAwaiter().GetResult();
         var selection = Assert.Single(discovery.Workbooks, book =>
             book.Name == name && book.ProcessId == original.ExcelProcessId);
         var attached = observer.AttachWorkbook(selection.WorkbookId);
@@ -593,7 +767,7 @@ public sealed class CliServiceTrayExitTests
             observer.CloseSession(existing.SessionId, save: false);
             return;
         }
-        var discovery = observer.DiscoverOpenWorkbooksAsync().GetAwaiter().GetResult();
+        var discovery = observer.DiscoverOpenWorkbooksAsync(ProcessOf(original)).GetAwaiter().GetResult();
         var selection = discovery.Workbooks.SingleOrDefault(book =>
             book.Name == name && book.ProcessId == original.ExcelProcessId);
         if (selection is not null)
@@ -602,6 +776,39 @@ public sealed class CliServiceTrayExitTests
             observer.CloseSession(attached.SessionId, save: false);
         }
     }
+
+    private static string AddNeighbor(IExcelBatch owner, string marker, string? path = null) =>
+        owner.Execute((context, _) =>
+        {
+            Excel.Workbooks? books = null;
+            Excel.Workbook? book = null;
+            try
+            {
+                books = context.App.Workbooks;
+                book = books.Add();
+                SetMarker(book, marker);
+                if (path is not null)
+                    book.SaveAs(path, Excel.XlFileFormat.xlOpenXMLWorkbook);
+                return book.Name;
+            }
+            catch (Exception setup)
+            {
+                try
+                {
+                    book?.Close(SaveChanges: false);
+                }
+                catch (Exception cleanup)
+                {
+                    throw new AggregateException(setup, cleanup);
+                }
+                throw;
+            }
+            finally
+            {
+                ComUtilities.Release(ref book);
+                ComUtilities.Release(ref books);
+            }
+        });
 
     private static void CloseNeighbor(IExcelBatch owner, string name) =>
         owner.Execute((context, _) =>

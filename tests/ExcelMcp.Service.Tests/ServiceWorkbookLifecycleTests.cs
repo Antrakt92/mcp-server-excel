@@ -3,6 +3,7 @@ using System.Runtime.ExceptionServices;
 using System.Text.Json;
 using Sbroenne.ExcelMcp.ComInterop;
 using Sbroenne.ExcelMcp.ComInterop.Session;
+using Sbroenne.ExcelMcp.Service.Workers;
 using Xunit;
 using Excel = Microsoft.Office.Interop.Excel;
 
@@ -826,6 +827,7 @@ public sealed partial class ServiceWorkbookLifecycleTests
             var targetPath = Path.Join(directory, "cancelled-save-as.xlsx");
             var sessionId = await CreateSessionAsync(service, path);
             sessions[sessionId] = 0;
+            PrepareSaveMarkerWorkbook(Assert.IsType<ExcelBatch>(service.SessionManager.GetSession(sessionId)));
             await WriteMarkerAsync(service, sessionId, "Saved baseline");
             await CloseSessionAsync(service, sessionId, save: true);
             sessions.TryRemove(sessionId, out _);
@@ -865,6 +867,10 @@ public sealed partial class ServiceWorkbookLifecycleTests
                 Assert.Equal(path, batch.WorkbookPath, ignoreCase: true);
                 Assert.Equal("Unsaved marker", await ReadMarkerAsync(service, sessionId));
                 Assert.False(File.Exists(targetPath));
+                using var state = JsonDocument.Parse(Assert.IsType<string>(response.PartialState));
+                var save = state.RootElement.GetProperty("save");
+                Assert.True(save.GetProperty("hasUnsavedChanges").GetBoolean());
+                Assert.True(save.GetProperty("excelReportedSaveSucceeded").ValueKind is JsonValueKind.Null or JsonValueKind.False);
             }
             finally
             {
@@ -883,33 +889,297 @@ public sealed partial class ServiceWorkbookLifecycleTests
     }
 
     [Fact]
+    public async Task Controller_TrayExitKeepsSavedWorkbookOpenedAfterSelection()
+    {
+        await RunWithCleanupAsync(async (_, directory, _, processes) =>
+        {
+            await RunWithWorkerControllerAsync(processes, async (controller, observed) =>
+            {
+                var emptyMenu = controller.Sessions;
+                Assert.Empty(emptyMenu);
+                var filePath = Path.Join(directory, "opened-after-click.xlsx");
+                var id = GetSessionId(await controller.ProcessAsync(new ServiceRequest
+                {
+                    Command = "session.create",
+                    Args = JsonSerializer.Serialize(new { filePath })
+                }));
+                using var observer = ExcelNativeProcessObserver.Capture(Assert.Single(observed()));
+                var status = new ServiceRequest { Command = "workbook.get-info", SessionId = id };
+                var info = await controller.ProcessAsync(status);
+                RequireSuccess(info);
+                using var data = JsonDocument.Parse(info.Result!);
+                Assert.True(data.RootElement.GetProperty("saved").GetBoolean());
+
+                await Assert.ThrowsAsync<InvalidOperationException>(() => controller.ShutdownFromTrayAsync(emptyMenu));
+                Assert.Equal(ExcelNativeProcessState.Alive, observer.Observe().State);
+                RequireSuccess(await controller.ProcessAsync(status));
+                var current = Assert.Single(controller.Sessions);
+                Assert.Equal(id, current.SessionId);
+                Assert.Null(await controller.ShutdownFromTrayAsync([current]));
+                Assert.Empty(controller.Sessions);
+                var exit = observer.Observe();
+                Assert.Equal(ExcelNativeProcessState.Exited, exit.State);
+                Assert.Equal(0u, exit.ExitCode);
+            });
+        });
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    public async Task Controller_TrayCloseRequiresTheWorkbookThatWasShown(bool save, bool reopen)
+    {
+        await RunWithCleanupAsync(async (service, directory, sessions, processes) =>
+        {
+            var original = Path.Join(directory, reopen ? "example.xlsm" : "R&D.xlsx");
+            var targetPath = reopen ? original
+                : Path.Join(Directory.CreateDirectory(Path.Join(directory, "Other folder")).FullName, "R&D.xlsx");
+            if (reopen)
+            {
+                var author = await CreateSessionAsync(service, original);
+                sessions[author] = 0;
+                var batch = Assert.IsType<ExcelBatch>(service.SessionManager.GetSession(author));
+                PrepareSaveMarkerWorkbook(batch);
+                const string events = """
+                    Private Sub Workbook_Open()
+                        Me.Worksheets(1).Range("A1").Value2 = "new edits"
+                    End Sub
+                    """;
+                batch.Execute((context, _) => PersistentServiceVbaFixture.AddEventCode(context.Book, events));
+                await CloseSessionAsync(service, author, save: true);
+                sessions.TryRemove(author, out _);
+            }
+
+            await RunWithWorkerControllerAsync(processes, async (controller, observed) =>
+            {
+                var id = GetSessionId(await controller.ProcessAsync(new ServiceRequest
+                {
+                    Command = reopen ? "session.open" : "session.create",
+                    Args = JsonSerializer.Serialize(new { filePath = original })
+                }));
+                var selection = Assert.Single(controller.Sessions);
+                Assert.Equal(original, selection.FilePath, ignoreCase: true);
+                if (reopen)
+                {
+                    var enabled = await controller.ProcessAsync(new ServiceRequest
+                    {
+                        Command = "session.enable-macros",
+                        SessionId = id,
+                        Args = """{"approved":true,"allowReopen":true}"""
+                    });
+                    RequireSuccess(enabled);
+                    using var data = JsonDocument.Parse(enabled.Result!);
+                    Assert.True(data.RootElement.GetProperty("security").GetProperty("reopened").GetBoolean());
+                }
+                else
+                {
+                    RequireSuccess(await controller.ProcessAsync(new ServiceRequest
+                    {
+                        Command = "workbook.save-as",
+                        SessionId = id,
+                        Args = JsonSerializer.Serialize(new { targetPath })
+                    }));
+                    RequireSuccess(await controller.ProcessAsync(new ServiceRequest
+                    {
+                        Command = "range.set-values",
+                        SessionId = id,
+                        Args = """{"sheetName":"Sheet1","rangeAddress":"A1","overwritePolicy":"allow","values":[["new edits"]]}"""
+                    }));
+                }
+
+                var visible = await controller.ProcessAsync(new ServiceRequest
+                {
+                    Command = "range.get-values",
+                    SessionId = id,
+                    Args = """{"sheetName":"Sheet1","rangeAddress":"A1"}"""
+                });
+                RequireSuccess(visible);
+                Assert.Contains("new edits", visible.Result, StringComparison.Ordinal);
+
+                var baseline = await HashPhysicalWorkbookAsync(targetPath);
+                var stale = await controller.ProcessAsync(ServiceRequest.CloseFromTray(selection, save));
+                Assert.False(stale.Success, "An old choice closed the replacement workbook.");
+                Assert.Equal(baseline, await HashPhysicalWorkbookAsync(targetPath));
+                Assert.Contains("changed", stale.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+                var current = Assert.Single(controller.Sessions);
+                Assert.Equal(id, current.SessionId);
+                Assert.NotEqual(selection.LocationRevision, current.LocationRevision);
+                Assert.Equal(targetPath, current.FilePath, ignoreCase: true);
+                using var observer = ExcelNativeProcessObserver.Capture(Assert.Single(observed()));
+                RequireSuccess(await controller.ProcessAsync(ServiceRequest.CloseFromTray(current, save: true)));
+                Assert.Empty(controller.Sessions);
+                var exit = observer.Observe();
+                Assert.Equal(ExcelNativeProcessState.Exited, exit.State);
+                Assert.Equal(0u, exit.ExitCode);
+            });
+            var reopened = await OpenSessionAsync(service, targetPath);
+            sessions[reopened] = 0;
+            Assert.Equal("new edits", await ReadMarkerAsync(service, reopened));
+        });
+    }
+
+    [Theory]
+    [InlineData("workbook.save-as", false)]
+    [InlineData("workbook.save-as", true)]
+    [InlineData("session.save", true)]
+    public async Task Controller_CleanWorkbookVeto_AllowsVerifiedRetryToSameDestination(string command, bool samePath)
+    {
+        await RunWithCleanupAsync(async (service, directory, sessions, processes) =>
+        {
+            var source = Path.Join(directory, "clean.xlsm");
+            var targetPath = samePath ? source : Path.Join(directory, "retry.xlsm");
+            var saveArguments = command == "session.save" ? null : new { targetPath, overwrite = samePath };
+            var author = await CreateSessionAsync(service, source);
+            sessions[author] = 0;
+            var batch = Assert.IsType<ExcelBatch>(service.SessionManager.GetSession(author));
+            PrepareSaveMarkerWorkbook(batch);
+            await WriteMarkerAsync(service, author, "Saved baseline");
+            // Arm only on a fresh open. Cancelling must not dirty the fixture or veto authoring.
+            const string events = """
+                Private vetoNext As Boolean
+                Private markRetry As Boolean
+                Private Sub Workbook_Open()
+                    vetoNext = True
+                End Sub
+                Private Sub Workbook_BeforeSave(ByVal SaveAsUI As Boolean, Cancel As Boolean)
+                    If vetoNext Then
+                        Cancel = True
+                        vetoNext = False
+                        markRetry = True
+                    ElseIf markRetry Then
+                        Me.Worksheets(1).Range("B1").Value2 = "Verified retry"
+                        markRetry = False
+                    End If
+                End Sub
+                """;
+            batch.Execute((context, _) => PersistentServiceVbaFixture.AddEventCode(context.Book, events));
+            await CloseSessionAsync(service, author, save: true);
+            sessions.TryRemove(author, out _);
+            var baseline = await HashPhysicalWorkbookAsync(source);
+
+            await RunWithWorkerControllerAsync(processes, async (controller, observedProcesses) =>
+            {
+                var session = GetSessionId(await controller.ProcessAsync(new ServiceRequest
+                {
+                    Command = "session.open",
+                    Args = JsonSerializer.Serialize(new { filePath = source })
+                }));
+                Task<ServiceResponse> SendAsync(string command, object? args = null) =>
+                    controller.ProcessAsync(new ServiceRequest
+                    {
+                        Command = command,
+                        SessionId = session,
+                        Args = args is null ? null : JsonSerializer.Serialize(args)
+                    });
+                async Task CheckCleanAsync(string path)
+                {
+                    var info = await SendAsync("workbook.get-info");
+                    RequireSuccess(info);
+                    using var data = JsonDocument.Parse(info.Result!);
+                    Assert.True(data.RootElement.GetProperty("saved").GetBoolean());
+                    Assert.Equal(path, data.RootElement.GetProperty("fullName").GetString(), ignoreCase: true);
+                    Assert.Equal(path, Assert.Single(controller.Sessions).FilePath, ignoreCase: true);
+                }
+
+                var enabled = await SendAsync("session.enable-macros", new { approved = true, allowReopen = true });
+                RequireSuccess(enabled);
+                using var enabledData = JsonDocument.Parse(enabled.Result!);
+                Assert.True(enabledData.RootElement.GetProperty("security").GetProperty("reopened").GetBoolean());
+                var process = enabledData.RootElement.GetProperty("excelProcess");
+                Assert.Equal("confirmed", process.GetProperty("status").GetString());
+                var identity = Assert.Single(observedProcesses());
+                var started = identity.StartedAtUtcFileTime.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                Assert.Equal(identity.ProcessId, process.GetProperty("processId").GetInt32());
+                Assert.Equal(started, process.GetProperty("startedAtUtcFileTime").GetString());
+                using var observer = ExcelNativeProcessObserver.Capture(identity);
+                Assert.Equal(ExcelNativeProcessState.Alive, observer.Observe().State);
+
+                await CheckCleanAsync(source);
+                var cancelled = await SendAsync(command, saveArguments);
+                await CheckCleanAsync(source);
+                if (!samePath)
+                    Assert.False(File.Exists(targetPath));
+                Assert.Equal(baseline, await HashPhysicalWorkbookAsync(source));
+                Assert.False(cancelled.Success, $"Workbook_BeforeSave vetoed {command} on a clean workbook.");
+                using var state = JsonDocument.Parse(Assert.IsType<string>(cancelled.PartialState));
+                Assert.Equal("unknown", state.RootElement.GetProperty("outcome").GetString());
+                if (command == "session.save")
+                {
+                    var evidence = state.RootElement.GetProperty("save");
+                    Assert.False(evidence.GetProperty("hasUnsavedChanges").GetBoolean());
+                    Assert.True(evidence.GetProperty("excelReportedSaveSucceeded").ValueKind is JsonValueKind.Null or JsonValueKind.False);
+                }
+
+                RequireSuccess(await SendAsync(command, saveArguments));
+                await CheckCleanAsync(targetPath);
+                var closed = await SendAsync("session.close", new { save = false });
+                RequireSuccess(closed);
+                Assert.Null(closed.ReadCommandResult("session.close", requestSessionId: session).Warnings);
+                Assert.Empty(controller.Sessions);
+                var exit = observer.Observe();
+                Assert.Equal(ExcelNativeProcessState.Exited, exit.State);
+                Assert.Equal(0u, exit.ExitCode);
+
+                var list = await controller.ProcessAsync(new ServiceRequest { Command = "session.list" });
+                RequireSuccess(list);
+                using var history = JsonDocument.Parse(list.Result!);
+                var receipt = Assert.Single(history.RootElement.GetProperty("recentCloseAttempts").EnumerateArray());
+                Assert.Equal(session, receipt.GetProperty("sessionId").GetString());
+                Assert.True(receipt.GetProperty("closeConfirmed").GetBoolean());
+                Assert.True(receipt.GetProperty("sessionReleased").GetBoolean());
+                Assert.False(receipt.GetProperty("saveConfirmed").GetBoolean());
+                var native = receipt.GetProperty("nativeExit");
+                Assert.Equal(identity.ProcessId, native.GetProperty("processId").GetInt32());
+                Assert.Equal(started, native.GetProperty("startedAtUtcFileTime").GetString());
+                Assert.Equal("Exited", native.GetProperty("state").GetString());
+                Assert.Equal(0u, native.GetProperty("exitCode").GetUInt32());
+            });
+
+            if (!samePath)
+                Assert.Equal(baseline, await HashPhysicalWorkbookAsync(source));
+            var reopened = await OpenSessionAsync(service, targetPath);
+            sessions[reopened] = 0;
+            Assert.Equal("Saved baseline", await ReadMarkerAsync(service, reopened));
+            Assert.Equal("Verified retry", await ReadMarkerAsync(service, reopened, rangeAddress: "B1"));
+        });
+    }
+
+    [Fact]
     public async Task SaveAs_AfterSaveEdits_ReturnsFailureAndTracksNewPath()
     {
         await RunWithCleanupAsync(async (service, directory, sessions) =>
         {
+            const string baselineMarker = "Saved baseline";
+            const string requestedMarker = "Requested Save As edit";
+            const string lateMarker = "Edited by AfterSave";
             var path = Path.Join(directory, "before-save-as.xlsx");
             var targetPath = Path.Join(directory, "after-save-as.xlsx");
             var sessionId = await CreateSessionAsync(service, path);
             sessions[sessionId] = 0;
-            await WriteMarkerAsync(service, sessionId, "Saved baseline");
+            PrepareSaveMarkerWorkbook(Assert.IsType<ExcelBatch>(service.SessionManager.GetSession(sessionId)));
+            await WriteMarkerAsync(service, sessionId, baselineMarker);
             await CloseSessionAsync(service, sessionId, save: true);
             sessions.TryRemove(sessionId, out _);
             sessionId = await OpenSessionAsync(service, path);
             sessions[sessionId] = 0;
+            await WriteMarkerAsync(service, sessionId, requestedMarker);
             var batch = Assert.IsAssignableFrom<IExcelBatch>(
                 service.SessionManager.GetSession(sessionId));
             var eventCount = 0;
             Excel.AppEvents_WorkbookAfterSaveEventHandler dirtyAfterSave =
                 (Excel.Workbook workbook, bool success) =>
                 {
-                    Assert.True(success);
+                    if (!success || !string.Equals(workbook.FullName, targetPath, StringComparison.OrdinalIgnoreCase))
+                        return;
                     eventCount++;
-                    workbook.Saved = false;
+                    WriteLateCloseSaveMarker(workbook, lateMarker);
                 };
+            ServiceResponse response;
             batch.Execute((context, _) => context.App.WorkbookAfterSave += dirtyAfterSave);
             try
             {
-                var response = await service.ProcessAsync(new ServiceRequest
+                response = await service.ProcessAsync(new ServiceRequest
                 {
                     Command = "workbook.save-as",
                     SessionId = sessionId,
@@ -918,9 +1188,9 @@ public sealed partial class ServiceWorkbookLifecycleTests
 
                 Assert.Equal(1, eventCount);
                 Assert.False(response.Success);
-                Assert.Contains("not saved", response.ErrorMessage, StringComparison.OrdinalIgnoreCase);
                 Assert.Same(batch, service.SessionManager.GetSession(sessionId));
                 Assert.False(batch.Execute((context, _) => context.Book.Saved));
+                Assert.Equal(lateMarker, await ReadMarkerAsync(service, sessionId));
                 Assert.Equal(targetPath, batch.Execute((context, _) => context.Book.FullName), ignoreCase: true);
                 Assert.Equal(targetPath, batch.WorkbookPath, ignoreCase: true);
                 Assert.True(service.SessionManager.TryGetFilePath(sessionId, out var trackedPath));
@@ -940,14 +1210,79 @@ public sealed partial class ServiceWorkbookLifecycleTests
 
             await CloseSessionAsync(service, sessionId, save: false);
             sessions.TryRemove(sessionId, out _);
-            foreach (var savedPath in new[] { path, targetPath })
+            foreach (var (savedPath, marker) in new[] { (path, baselineMarker), (targetPath, requestedMarker) })
             {
                 var reopened = await OpenSessionAsync(service, savedPath);
                 sessions[reopened] = 0;
-                Assert.Equal("Saved baseline", await ReadMarkerAsync(service, reopened));
+                Assert.Equal(marker, await ReadMarkerAsync(service, reopened));
                 await CloseSessionAsync(service, reopened, save: false);
                 sessions.TryRemove(reopened, out _);
             }
+
+            Assert.DoesNotContain("was not saved", response.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("unsaved changes", response.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+            using var state = JsonDocument.Parse(Assert.IsType<string>(response.PartialState));
+            var save = state.RootElement.GetProperty("save");
+            Assert.True(save.GetProperty("hasUnsavedChanges").GetBoolean());
+            Assert.True(save.GetProperty("excelReportedSaveSucceeded").GetBoolean());
+            Assert.False(save.TryGetProperty("observationError", out _));
+            Assert.False(state.RootElement.TryGetProperty("initialSaveConfirmed", out _));
+        });
+    }
+
+    [Fact]
+    public async Task SaveCopyAs_AfterNativeFormatChange_UsesLiveWorkbookBeforeRediscovery()
+    {
+        await RunWithCleanupAsync(async (service, directory, sessions) =>
+        {
+            var source = Path.Join(directory, "original.xlsx");
+            var converted = Path.Join(directory, "converted.xlsm");
+            var copy = Path.Join(directory, "copy.xlsm");
+            var wrongFormat = Path.Join(directory, "wrong-format.xlsx");
+            var session = await CreateSessionAsync(service, source);
+            sessions[session] = 0;
+            var batch = Assert.IsType<ExcelBatch>(service.SessionManager.GetSession(session));
+            PrepareSaveMarkerWorkbook(batch);
+            await WriteMarkerAsync(service, session, "original");
+            RequireSuccess(await service.ProcessAsync(new ServiceRequest { Command = "session.save", SessionId = session }));
+            var originalHash = await HashPhysicalWorkbookAsync(source);
+
+            // Excel or a macro can change the live format before the next discovery.
+            await WriteMarkerAsync(service, session, "converted");
+            batch.Execute((context, _) => context.Book.SaveAs(converted, Excel.XlFileFormat.xlOpenXMLWorkbookMacroEnabled));
+            Assert.Equal(converted, batch.Execute((context, _) => context.Book.FullName), ignoreCase: true);
+            Assert.Equal(Excel.XlFileFormat.xlOpenXMLWorkbookMacroEnabled, batch.Execute((context, _) => context.Book.FileFormat));
+            var convertedHash = await HashPhysicalWorkbookAsync(converted);
+            await WriteMarkerAsync(service, session, "copy only");
+
+            var accepted = await SaveCheckedCopyAsync(service, session, copy);
+            RequireSuccess(accepted);
+            using var receipt = JsonDocument.Parse(accepted.Result!);
+            Assert.Equal(copy, receipt.RootElement.GetProperty("filePath").GetString(), ignoreCase: true);
+            var rejected = await SaveCheckedCopyAsync(service, session, wrongFormat);
+            Assert.False(rejected.Success);
+            Assert.Equal("InvalidInput", rejected.ErrorCategory);
+            Assert.Contains(".xlsm", rejected.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+            Assert.False(File.Exists(wrongFormat));
+            var activeTarget = await SaveCheckedCopyAsync(service, session, converted,
+                new { baselinePath = copy, allowedParts = Array.Empty<string>() }, overwrite: true);
+            Assert.False(activeTarget.Success);
+            Assert.Equal("InvalidInput", activeTarget.ErrorCategory);
+            Assert.Contains("active workbook", activeTarget.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+            Assert.Empty(Directory.GetFiles(directory, ".excelmcp.*.tmp.*"));
+            Assert.Equal(converted, batch.Execute((context, _) => context.Book.FullName), ignoreCase: true);
+            Assert.False(batch.Execute((context, _) => context.Book.Saved));
+            Assert.Equal("copy only", await ReadMarkerAsync(service, session));
+            await CloseSessionAsync(service, session, save: false);
+            sessions.TryRemove(session, out _);
+
+            Assert.Equal(originalHash, await HashPhysicalWorkbookAsync(source));
+            Assert.Equal(convertedHash, await HashPhysicalWorkbookAsync(converted));
+            var reopened = await OpenSessionAsync(service, copy);
+            sessions[reopened] = 0;
+            var copied = Assert.IsType<ExcelBatch>(service.SessionManager.GetSession(reopened));
+            Assert.Equal(Excel.XlFileFormat.xlOpenXMLWorkbookMacroEnabled, copied.Execute((context, _) => context.Book.FileFormat));
+            Assert.Equal("copy only", await ReadMarkerAsync(service, reopened));
         });
     }
 
@@ -1056,12 +1391,14 @@ public sealed partial class ServiceWorkbookLifecycleTests
                     Assert.False(saveState.HasReadOnlyAttribute);
                     Assert.False(saveState.Saved);
                     Assert.True(saveState.ProcessAlive);
-                    Assert.NotNull(saveState.ExcelProcessId);
+                    Assert.True(saveState.Identity.StartedAtUtcFileTime > 0);
                     Assert.Equal(
                         Path.GetFullPath(workbookPath),
                         saveState.ExcelFullName,
                         ignoreCase: true);
-                    await CloseSessionAsync(service, sessionId, save: true, saveState: saveState);
+                    var closed = await CloseSessionAsync(service, sessionId, save: true, saveState: saveState);
+                    using (var receipt = JsonDocument.Parse(closed.Result!))
+                        Assert.True(receipt.RootElement.GetProperty("saved").GetBoolean());
                     sessions.TryRemove(sessionId, out _);
 
                     Assert.True(File.Exists(workbookPath), $"Expected workbook to exist: {workbookPath}");
@@ -1069,13 +1406,28 @@ public sealed partial class ServiceWorkbookLifecycleTests
                     sessions[reopenedSessionId] = 0;
                     Assert.NotEqual(sessionId, reopenedSessionId);
                     var persisted = await ReadMarkerAsync(service, reopenedSessionId, sheetName);
+                    Assert.Equal($"File-{index}", await ReadMarkerAsync(service, reopenedSessionId, sheetName, "A2"));
+                    var format = await service.ProcessAsync(new ServiceRequest
+                    {
+                        Command = "rangeformat.get-format",
+                        SessionId = reopenedSessionId,
+                        Args = JsonSerializer.Serialize(new { sheetName, rangeAddress = "A1:A2" }, ServiceProtocol.JsonOptions)
+                    });
+                    RequireSuccess(format);
+                    using (var snapshot = JsonDocument.Parse(format.Result!))
+                    {
+                        var cells = snapshot.RootElement.GetProperty("cells");
+                        Assert.Equal(2, cells.GetArrayLength());
+                        Assert.All(cells.EnumerateArray(), cell =>
+                            Assert.True(cell.GetProperty("stored").GetProperty("font").GetProperty("bold").GetBoolean()));
+                    }
                     await CloseSessionAsync(service, reopenedSessionId, save: false);
                     sessions.TryRemove(reopenedSessionId, out _);
                     return new WorkflowResult(
                         index,
                         workbookPath,
                         persisted,
-                        saveState.ExcelProcessId!.Value);
+                        saveState.Identity.ProcessId);
                 }
                 catch (Exception ex)
                 {
@@ -1116,15 +1468,18 @@ public sealed partial class ServiceWorkbookLifecycleTests
             finally
             {
                 releaseWorkflows.TrySetResult(true);
+                var completed = Task.WhenAll(workflows);
                 try
                 {
-                    results = await Task.WhenAll(workflows);
+                    results = await completed;
                 }
                 catch (Exception ex)
                 {
-                    workflowFailure = PersistentServiceCleanupFailures.Combine(
-                        workflowFailure,
-                        ex);
+                    // Await throws only one failure. Include all peers and count a startup failure once.
+                    IEnumerable<Exception> failures = completed.Exception?.InnerExceptions ?? [ex];
+                    if (workflowFailure is not null)
+                        failures = failures.Prepend(workflowFailure);
+                    workflowFailure = new AggregateException("Concurrent workbook workflows failed.", failures.Distinct());
                 }
             }
 
@@ -1178,8 +1533,54 @@ public sealed partial class ServiceWorkbookLifecycleTests
         }
     }
 
+    private static async Task RunWithWorkerControllerAsync(
+        TestExcelProcessScope processes,
+        Func<ExcelController, Func<ExcelProcessIdentity[]>, Task> test,
+        Func<ExcelWorkerClient, Task>? initializeWorker = null)
+    {
+        var executable = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,
+            @"..\..\..\..\..\src\ExcelMcp.CLI\bin\Release\net10.0-windows\excelcli.exe"));
+        var controller = new ExcelController(launcher: new(executable, []), initializeWorker: initializeWorker);
+        var observed = new ConcurrentDictionary<ExcelProcessIdentity, byte>();
+        controller.ExcelProcessObserved += identity =>
+        {
+            if (observed.TryAdd(identity, 0))
+                processes.RecordWorkerProcess(identity);
+        };
+        ExcelProcessIdentity[] ObservedProcesses() => observed.Keys.ToArray();
+
+        var failure = await Record.ExceptionAsync(() => test(controller, ObservedProcesses));
+        void Collect(Exception? error)
+        {
+            if (error is not null)
+                failure = PersistentServiceCleanupFailures.Combine(failure, error);
+        }
+
+        // This private controller only opens workbooks created by the current test.
+        foreach (var session in controller.Sessions)
+        {
+            Collect(await Record.ExceptionAsync(async () =>
+            {
+                var response = await controller.ProcessAsync(new ServiceRequest
+                {
+                    Command = "session.close",
+                    SessionId = session.SessionId,
+                    Args = "{\"save\":false}"
+                });
+                RequireSuccess(response);
+            }));
+        }
+        Collect(await Record.ExceptionAsync(async () => Assert.Null(await controller.RequestShutdownAsync())));
+        Collect(Record.Exception(controller.Dispose));
+        PersistentServiceCleanupFailures.ThrowIfFailed(failure);
+    }
+
+    private static Task RunWithCleanupAsync(
+        Func<ExcelMcpService, string, ConcurrentDictionary<string, byte>, Task> test) =>
+        RunWithCleanupAsync((service, directory, sessions, _) => test(service, directory, sessions));
+
     private static async Task RunWithCleanupAsync(
-        Func<ExcelMcpService, string, ConcurrentDictionary<string, byte>, Task> test)
+        Func<ExcelMcpService, string, ConcurrentDictionary<string, byte>, TestExcelProcessScope, Task> test)
     {
         var directory = Path.Join(
             Path.GetTempPath(),
@@ -1192,7 +1593,7 @@ public sealed partial class ServiceWorkbookLifecycleTests
 
         try
         {
-            await test(service, directory, sessions);
+            await test(service, directory, sessions, excelProcesses);
         }
         catch (Exception ex)
         {
@@ -1225,25 +1626,30 @@ public sealed partial class ServiceWorkbookLifecycleTests
                 failure = PersistentServiceCleanupFailures.Combine(failure, ex);
             }
 
-            if (excelProcesses.FindLeftovers() is { } leftover)
-            {
-                failure = PersistentServiceCleanupFailures.Combine(failure, leftover);
-            }
-
-            try
-            {
-                Directory.Delete(directory, recursive: true);
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                failure = PersistentServiceCleanupFailures.Combine(failure, ex);
-            }
+            failure = CheckFixtureCleanup(excelProcesses, directory, failure);
         }
 
-        if (failure is not null)
+        PersistentServiceCleanupFailures.ThrowIfFailed(failure);
+    }
+
+    private static Exception? CheckFixtureCleanup(
+        TestExcelProcessScope processes, string directory, Exception? failure, Exception? cleanup = null)
+    {
+        if (cleanup is not null)
+            failure = PersistentServiceCleanupFailures.Combine(failure, cleanup);
+        var leftover = processes.FindLeftovers();
+        if (leftover is not null)
+            failure = PersistentServiceCleanupFailures.Combine(failure, leftover);
+
+        // Retain the fixture for unresolved workers or Excel instances. A
+        // confirmed nonzero exit alone need not prevent directory cleanup.
+        if (cleanup is null && (leftover is null || processes.AllExited) &&
+            Record.Exception(() => Directory.Delete(directory, recursive: true)) is { } deletion)
         {
-            ExceptionDispatchInfo.Capture(failure).Throw();
+            failure = PersistentServiceCleanupFailures.Combine(failure, deletion);
         }
+
+        return failure;
     }
 
     private static async Task<string> CreateSessionAsync(
@@ -1417,9 +1823,11 @@ public sealed partial class ServiceWorkbookLifecycleTests
         Assert.True(
             response.Success,
             $"{response.ErrorMessage}{Environment.NewLine}" +
-            $"HRESULT: {response.HResult ?? "<none>"}{Environment.NewLine}" +
+            $"Category: {response.ErrorCategory}, exception: {response.ExceptionType}, HRESULT: {response.HResult ?? "<none>"}{Environment.NewLine}" +
             $"Inner error: {response.InnerError ?? "<none>"}{Environment.NewLine}" +
-            $"Pre-save state: {saveState?.ToString() ?? "<not captured>"}");
+            $"Pre-save state: {saveState?.ToString() ?? "<not captured>"}{Environment.NewLine}" +
+            $"Save evidence: {response.PartialState ?? "<none>"}{Environment.NewLine}" +
+            $"Close result: {response.Result ?? "<none>"}");
         Assert.True(string.IsNullOrEmpty(response.ErrorMessage), response.ErrorMessage);
         return response;
     }
@@ -1440,6 +1848,8 @@ public sealed partial class ServiceWorkbookLifecycleTests
         var file = new FileInfo(workbookPath);
         file.Refresh();
 
+        var identity = Assert.IsType<ExcelProcessIdentity>(service.SessionManager.GetSessionProcessIdentity(sessionId));
+        Assert.Equal(batch.ExcelProcessId, identity.ProcessId);
         return new WorkbookSaveState(
             workbookPath,
             excelState.FullName,
@@ -1449,7 +1859,7 @@ public sealed partial class ServiceWorkbookLifecycleTests
             file.Exists && file.IsReadOnly,
             file.Exists ? file.Length : null,
             file.Exists ? file.LastWriteTimeUtc : null,
-            batch.ExcelProcessId,
+            identity,
             batch.IsExcelProcessAlive());
     }
 
@@ -1494,6 +1904,6 @@ public sealed partial class ServiceWorkbookLifecycleTests
         bool HasReadOnlyAttribute,
         long? FileLength,
         DateTime? LastWriteTimeUtc,
-        int? ExcelProcessId,
+        ExcelProcessIdentity Identity,
         bool ProcessAlive);
 }

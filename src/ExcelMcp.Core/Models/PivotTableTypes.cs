@@ -720,12 +720,12 @@ public class PivotTableDataResult : ResultBase
     public List<List<object?>> Values { get; set; } = [];
 
     /// <summary>
-    /// Labels in the first report header row, excluding report filters and the row-label column when present.
+    /// Data-column keys in worksheet order. Blank or repeated labels are qualified by column.
     /// </summary>
     public List<string> ColumnHeaders { get; set; } = [];
 
     /// <summary>
-    /// Labels in the first row-label column, excluding the header and grand-total row.
+    /// First row-label column within the data body, excluding header rows and the bottom grand total.
     /// </summary>
     public List<string> RowHeaders { get; set; } = [];
 

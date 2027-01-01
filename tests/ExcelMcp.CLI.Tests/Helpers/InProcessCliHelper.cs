@@ -187,7 +187,7 @@ internal static class InProcessCliHelper
         }
     }
 
-    private sealed class RecordingClientFactory(IEnumerable<ServiceResponse> responses)
+    internal sealed class RecordingClientFactory(IEnumerable<ServiceResponse> responses)
         : ICliRequestClientFactory
     {
         private readonly Queue<ServiceResponse> _responses = new(responses);

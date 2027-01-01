@@ -191,9 +191,12 @@ including while a command is waiting. `blockingReason: "dialogOpen"` and
 Readable dialog titles and message labels are automatically included in
 `blockingMessage` and timeout errors for troubleshooting. The same text is
 included immediately when a confirmed dialog blocks Save, Save As, closing,
-service shutdown, refresh-status or cancellation requests, or connection
+explicit service shutdown, refresh-status or cancellation requests, or connection
 account-settings requests. If text cannot be read, the error explains that
-instead. A busy failure during command execution, or a new command refused after
+instead. Automatic shutdown reports omit dialog text. A worker that detects a
+dialog or running refresh during the final readiness check stays available for
+reconnection. If a dialog appears after teardown begins, inspect the shutdown
+warning and check the workbook in Excel before trying to reconnect. A busy failure during command execution, or a new command refused after
 an earlier wait expired, also includes these details when window ownership confirms
 a blocking dialog. A busy error code alone does not establish a dialog and does
 not trigger a text read. Returning this
@@ -338,10 +341,12 @@ full connection strings. Generic failures do not prove a missing provider.
 
 ## Python in Excel
 
-Python in Excel runs in Microsoft's cloud, not local Python. It needs licensed
-Microsoft 365 Python in Excel and network access. `#NAME?` means unavailable,
-not pending. A successful formula write does not establish cloud completion;
-inspect the result through the supported waiting operation.
+Python in Excel runs in Microsoft's cloud and requires a licensed Microsoft 365
+account with network access. Use `get-result` on a single cell containing a
+`PY` formula after writing it. A native `#NAME?` error there means the function
+is unavailable. A literal string such as `"#NAME?"` or `"#BUSY!"` can be a
+valid result. If Excel asks for a license, stop and check the account before
+trying again.
 
 Its wait must fit within the session's operation timeout; use current help for
 the inputs. Cloud startup can take time, but policy or connection failures

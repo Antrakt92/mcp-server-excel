@@ -5,6 +5,7 @@ using System.IO.Pipelines;
 using System.Text.Json;
 using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
+using Sbroenne.ExcelMcp.Tests.Shared;
 using Xunit;
 using Xunit.Abstractions;
 
@@ -47,6 +48,7 @@ public class McpServerSmokeTests : IAsyncLifetime, IAsyncDisposable
     private readonly string _tempDir;
     private readonly string _testExcelFile;
     private readonly HashSet<string> _trackedSessionIds = new(StringComparer.Ordinal);
+    private readonly ExcelExitChecks _exits = new();
 
     // MCP transport pipes
     private readonly Pipe _clientToServerPipe = new();
@@ -128,6 +130,7 @@ public class McpServerSmokeTests : IAsyncLifetime, IAsyncDisposable
         }
         finally
         {
+            _exits.VerifyAndDispose(failures);
             _cts.Dispose();
             try
             {
@@ -220,6 +223,8 @@ public class McpServerSmokeTests : IAsyncLifetime, IAsyncDisposable
             ["persisted-smoke-value", "before-failure", "after-failure", "default-session"],
             [null, "before-stop", null, null]
         ]);
+        using var history = JsonDocument.Parse(await CallSuccessfulToolAsync("file_read", new() { ["action"] = "list" }));
+        _exits.VerifyReceipts(history.RootElement);
     }
 
     private async Task VerifyBatchFailuresAsync(string sessionId)
@@ -450,16 +455,27 @@ public class McpServerSmokeTests : IAsyncLifetime, IAsyncDisposable
             foreach (var item in items.EnumerateArray().Where(item =>
                 item.GetProperty("command").GetString() is "session.create" or "session.open" or "session.attach" &&
                 item.GetProperty("success").GetBoolean()))
-                _trackedSessionIds.Add(item.GetProperty("workbook_session_id").GetString()!);
+                TrackSession(item, owned: item.GetProperty("command").GetString() != "session.attach");
         }
         if (toolName == "file" && json.RootElement.GetProperty("success").GetBoolean())
         {
             if (arguments["action"] is "create" or "open")
-                _trackedSessionIds.Add(json.RootElement.GetProperty("workbook_session_id").GetString()!);
+                TrackSession(json.RootElement, owned: true);
             if (arguments["action"] is "close" && arguments["workbook_session_id"] is string closedSessionId)
+            {
                 _trackedSessionIds.Remove(closedSessionId);
+                ExcelExitChecks.RequireNoCloseWarnings(json.RootElement);
+            }
         }
         return McpResponseAssertions.ReadText(result, expectedError);
+
+        void TrackSession(JsonElement opened, bool owned)
+        {
+            var sessionId = opened.GetProperty("workbook_session_id").GetString()!;
+            _trackedSessionIds.Add(sessionId);
+            if (owned)
+                _exits.Track(sessionId, opened);
+        }
     }
 
     /// <summary>

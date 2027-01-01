@@ -38,6 +38,11 @@ public sealed class ResultJson
         ReadString(PartialState as JsonObject, "outcome") == "unknown" ||
         !Success && PartialState is JsonObject state && CallbackReturned(state["diagnostics"]);
 
+    /// <summary>A failed save can leave changes in memory even if Excel acknowledged writing the file.</summary>
+    public bool MustStopBatch => CompletionUnconfirmed || !Success && PartialState is JsonObject state &&
+        (state["save"] is JsonObject ||
+         state["targetSaveConfirmed"] is JsonValue confirmed && confirmed.TryGetValue<bool>(out var saved) && saved);
+
     private static bool CallbackReturned(JsonNode? diagnostics) =>
         diagnostics is JsonObject details && details["execution"] is JsonObject execution &&
         execution["complete"] is JsonValue complete && complete.TryGetValue<bool>(out var exact) && exact &&
@@ -81,17 +86,18 @@ public sealed class ResultJson
         ResultContract? contract = null)
     {
         bool fileTest = command.Equals("session.test", StringComparison.OrdinalIgnoreCase);
-        if ((fileTest || contract is { ReadOnly: true }) && string.IsNullOrWhiteSpace(json))
+        bool inventory = command.Equals("session.list", StringComparison.OrdinalIgnoreCase);
+        if ((fileTest || inventory || contract is { ReadOnly: true }) && string.IsNullOrWhiteSpace(json))
             json = null;
         JsonNode? data;
         try
         {
             var resultOptions = documentOptions;
-            if (fileTest)
+            if (fileTest || inventory)
                 resultOptions.AllowDuplicateProperties = false;
             data = json is null ? null : JsonNode.Parse(json, documentOptions: resultOptions);
         }
-        catch (JsonException) when (fileTest)
+        catch (JsonException) when (fileTest || inventory)
         {
             data = null;
         }
@@ -101,11 +107,13 @@ public sealed class ResultJson
             canOpen.TryGetValue(out openable);
         bool negative = IsNegative(root);
         bool malformedFileTest = fileTest && delivered && !negative && !hasOpenable;
+        bool malformedInventory = inventory && delivered && !negative && !IsSessionInventory(root);
         bool missingReadResult = !fileTest && delivered && contract is { ReadOnly: true } && data is null;
         string? invalidResponse = malformedFileTest
             ? "Excel file validation returned an invalid result. Expected one boolean canOpen field."
+            : malformedInventory ? "Service returned an invalid session list. Check the original controller before continuing."
             : missingReadResult ? $"Read operation '{command}' returned no result." : null;
-        var failed = !delivered || negative || (fileTest && !openable) || missingReadResult;
+        var failed = !delivered || negative || (fileTest && !openable) || invalidResponse is not null;
         JsonObject? nestedFailure = null;
         if (contract is not null)
         {
@@ -119,8 +127,8 @@ public sealed class ResultJson
         var result = new ResultJson
         {
             Success = !failed,
-            Data = data,
-            HasData = json is not null && !missingReadResult,
+            Data = malformedInventory ? null : data,
+            HasData = json is not null && !missingReadResult && !malformedInventory,
             Warnings = ReadWarnings(root),
             PartialState = ReadPartialState(root?["partialState"], partialState, documentOptions)
         };
@@ -249,6 +257,32 @@ public sealed class ResultJson
         else if (node is JsonObject obj && obj.TryGetPropertyValue(path[offset], out var child))
             foreach (var value in EnumerateAt(child, path, offset + 1))
                 yield return value;
+    }
+
+    private static bool IsSessionInventory(JsonObject? root)
+    {
+        if (root?["sessions"] is not JsonArray sessions)
+            return false;
+        // Older endpoints may omit these fields. Supplied metadata must agree with the inventory.
+        if (root.TryGetPropertyValue("success", out var success) && success?.GetValueKind() != JsonValueKind.True ||
+            root.TryGetPropertyValue("isError", out var error) && error?.GetValueKind() != JsonValueKind.False)
+            return false;
+        if (root.TryGetPropertyValue("count", out var count) &&
+            (count is not JsonValue value || !value.TryGetValue<int>(out var n) || n != sessions.Count))
+            return false;
+        if (root.TryGetPropertyValue("complete", out var complete) && complete?.GetValueKind() != JsonValueKind.True)
+            return false;
+        var ids = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var item in sessions)
+        {
+            if (item is not JsonObject session)
+                return false;
+            var id = ReadString(session, "sessionId");
+            if (string.IsNullOrWhiteSpace(id) || !ids.Add(id) ||
+                session.ContainsKey("workbook_session_id") && ReadString(session, "workbook_session_id") != id)
+                return false;
+        }
+        return true;
     }
 
     private static bool IsNegative(JsonObject? root) =>

@@ -66,11 +66,13 @@ internal sealed partial class ExcelController
     }
 
     private bool WasOwnedSession(ExcelWorkerClient worker, string sessionId, ExcelProcessIdentity? identity) =>
-        identity is not null && _publishedSnapshots.TryGetValue(worker.Registration.PipeName, out var published)
-        && (published.Registration.ReleasedExcel == identity
-            || published.Registration is { OwnsExcel: true, ExcelPreserved: false }
-                && published.Registration.Excel == identity)
-        && published.Sessions.Any(session => session.SessionId == sessionId && !session.IsAttached);
+        identity is not null && (
+            _unconfirmedCloseAttempts.TryGetValue(sessionId, out var close) && close.Owned && close.Excel == identity
+            || _publishedSnapshots.TryGetValue(worker.Registration.PipeName, out var published)
+                && (published.Registration.ReleasedExcel == identity
+                    || published.Registration is { OwnsExcel: true, ExcelPreserved: false }
+                        && published.Registration.Excel == identity)
+                && published.Sessions.Any(session => session.SessionId == sessionId && !session.IsAttached));
 
     private static bool HasCurrentOwnedProcess(WorkerSnapshot published, WorkerSnapshot? live) =>
         live is { Releasing: false, Registration: { OwnsExcel: true, ExcelPreserved: false, ReleaseConfirmed: false, Excel: { } identity } }

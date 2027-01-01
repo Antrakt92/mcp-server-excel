@@ -140,6 +140,7 @@ public partial class VbaCommands
             Vbe.VBComponents? vbComponents = null;
             Vbe.VBComponent? component = null;
             Vbe.CodeModule? codeModule = null;
+            bool reinsertProcedure = false;
             try
             {
                 vbaProject = ctx.Book.VBProject;
@@ -175,6 +176,7 @@ public partial class VbaCommands
                     procedure.LineCount - (procedure.BodyStartLine - procedure.StartLine));
                 int bodyLineCount = VbaProcedureSource.GetBodyLineCount(bodySource, procedure.Kind);
                 var bodyEdit = VbaProcedureSource.PlanBodyEdit(bodySource, bodyLineCount, vbaCode);
+                reinsertProcedure = !bodyEdit.HasValue;
                 int editStartLine = procedure.BodyStartLine + (bodyEdit?.DeclarationLines ?? 0);
                 int deleteCount = bodyEdit?.DeleteCount ?? bodyLineCount;
                 string? insertText = bodyEdit.HasValue ? bodyEdit.Value.InsertText : vbaCode;
@@ -205,14 +207,19 @@ public partial class VbaCommands
                     FilePath = batch.WorkbookPath,
                     Action = "replace-procedure",
                     Message = "The procedure source was read back. This does not confirm that it compiles or runs correctly." +
-                        (bodyEdit.HasValue ? "" :
-                            " The procedure was reinserted. Check any assigned shortcut and other macro options after saving."),
+                        (reinsertProcedure ?
+                            " The procedure was reinserted. Check any assigned shortcut and other macro options after saving." : ""),
                     ProcedureName = updatedProcedure!.Name,
                     ProcedureKind = updatedProcedure.Kind,
                     SourceHash = VbaProcedureSource.ComputeHash(storedSource),
                     StartLine = updatedProcedure.StartLine,
                     LineCount = updatedProcedure.LineCount
                 };
+            }
+            catch (VbaSourceEditException ex) when (reinsertProcedure)
+            {
+                throw new VbaSourceEditException($"{ex.Message} Reinserting a procedure can discard its assigned shortcut and other macro options.",
+                    ex.InnerException!, ex.State);
             }
             catch (COMException comEx) when (IsVbaTrustError(comEx))
             {

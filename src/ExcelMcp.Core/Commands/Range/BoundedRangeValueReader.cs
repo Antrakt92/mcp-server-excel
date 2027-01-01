@@ -1,6 +1,7 @@
 using System.Globalization;
 using Sbroenne.ExcelMcp.ComInterop;
 using Sbroenne.ExcelMcp.ComInterop.Session;
+using Sbroenne.ExcelMcp.Core.Models;
 using Sbroenne.ExcelMcp.Core.Utilities;
 using Excel = Microsoft.Office.Interop.Excel;
 
@@ -9,9 +10,6 @@ namespace Sbroenne.ExcelMcp.Core.Commands.Range;
 /// <summary>Reads native values from one rectangle without materializing its entire COM array.</summary>
 internal static class BoundedRangeValueReader
 {
-    internal readonly record struct CellError(
-        int SourceRowOffset, int OutputRowOffset, int ColumnOffset, int ErrorCode, string ErrorName);
-
     internal static void EnsureCellLimit((int Rows, int Columns) size) =>
         RangeReadWindow.EnsureCellLimit(size.Rows, size.Columns, RangeReadWindow.MaximumReadCells,
             "Use range get-values-page with the named range or a table worksheet range. No values were read.");
@@ -19,7 +17,7 @@ internal static class BoundedRangeValueReader
     internal static List<List<object?>> Read(
         ExcelContext context, Excel.Range range, (int Rows, int Columns) size, RangeReadBudget budget,
         CancellationToken ct, Func<int, bool>? includeRow = null, Func<object?, object?>? convertValue = null,
-        Action<CellError>? reportError = null)
+        List<TableDataCellError>? errors = null)
     {
         EnsureCellLimit(size);
         int[]? outputRows = null;
@@ -53,6 +51,7 @@ internal static class BoundedRangeValueReader
         for (int row = 0; row < rowCount; row++)
             rows.Add(new List<object?>(size.Columns));
 
+        (string SheetName, int Row, int Column)? origin = null;
         Excel.Range? cells = null;
         Excel.WorksheetFunction? functions = null;
         try
@@ -91,9 +90,17 @@ internal static class BoundedRangeValueReader
                                 ref tileCells, ref functions);
                             var value = error?.Name ?? (convertValue is null ? raw : convertValue(raw));
                             budget.AddScalar(value);
-                            if (error is { } mapped && reportError is not null)
+                            if (error is { } mapped && errors is not null)
                             {
-                                reportError(new(sourceRow, outputRow, window.ColumnOffset + column,
+                                // Resolve coordinates once and only for an error in a returned row.
+                                var (sheet, firstRow, firstColumn) = origin ??= GetDataOrigin(range);
+                                int offset = window.ColumnOffset + column;
+                                string address = RangeHelpers.AbsoluteAddress(firstColumn + offset, firstRow + sourceRow);
+                                budget.ReserveRecord(6);
+                                budget.AddScalar(sheet);
+                                budget.AddScalar(address);
+                                budget.AddScalar(mapped.Name);
+                                errors.Add(new(outputRow + 1, offset + 1, sheet, address,
                                     Convert.ToInt32(raw, CultureInfo.InvariantCulture), mapped.Name));
                             }
                             rows[outputRow].Add(value);
@@ -114,6 +121,20 @@ internal static class BoundedRangeValueReader
         {
             ComUtilities.Release(ref functions);
             ComUtilities.Release(ref cells);
+        }
+    }
+
+    private static (string SheetName, int Row, int Column) GetDataOrigin(Excel.Range range)
+    {
+        Excel.Worksheet? sheet = null;
+        try
+        {
+            sheet = range.Worksheet;
+            return (sheet.Name, range.Row, range.Column);
+        }
+        finally
+        {
+            ComUtilities.Release(ref sheet);
         }
     }
 

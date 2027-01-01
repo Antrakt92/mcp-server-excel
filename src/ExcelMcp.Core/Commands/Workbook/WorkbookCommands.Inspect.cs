@@ -256,7 +256,7 @@ public partial class WorkbookCommands
                             ? previewRange.Formula2
                             : previewRange.Formula;
                         var previewFormulas = ExcelValueNormalizer.Normalize(formulaValues);
-                        NormalizePreviewErrors(previewValues, previewFormulas, previewRange);
+                        NormalizePreviewErrors(ctx, previewValues, previewRange);
                         if (result.ApplicationMap is not null)
                             ReadPreviewReferences(result.ApplicationMap, worksheet.Name, previewRange, previewFormulas, maxItems, ct);
 
@@ -411,45 +411,26 @@ public partial class WorkbookCommands
             || localName.Equals("_FilterDatabase", StringComparison.OrdinalIgnoreCase);
     }
 
-    private static void NormalizePreviewErrors(
-        ExcelValueGrid grid,
-        ExcelValueGrid? formulas = null,
-        Excel.Range? sourceRange = null)
+    private static void NormalizePreviewErrors(ExcelContext context, ExcelValueGrid grid, Excel.Range source)
     {
-        for (int row = 0; row < grid.RowCount; row++)
+        Excel.Range? cells = null;
+        Excel.WorksheetFunction? functions = null;
+        try
         {
-            for (int column = 0; column < grid.ColumnCount; column++)
+            for (int row = 0; row < grid.RowCount; row++)
             {
-                object? value = grid.Values[row][column];
-                if (!ExcelErrorMapper.TryGet(value, out _, out var error))
-                    continue;
-
-                if (value is double)
+                for (int column = 0; column < grid.ColumnCount; column++)
                 {
-                    if (formulas?.Values[row][column] is not string formula
-                        || !formula.StartsWith('='))
-                        continue;
-                    if (sourceRange is null)
-                        throw new InvalidOperationException("A preview range is required to verify Excel error values.");
-
-                    Excel.Range? cells = null;
-                    Excel.Range? cell = null;
-                    try
-                    {
-                        cells = sourceRange.Cells;
-                        cell = (Excel.Range)cells[row + 1, column + 1];
-                        if (!string.Equals(((object?)cell.Text)?.ToString(), error.Name, StringComparison.Ordinal))
-                            continue;
-                    }
-                    finally
-                    {
-                        ComUtilities.Release(ref cell);
-                        ComUtilities.Release(ref cells);
-                    }
+                    if (RangeCommands.ReadNativeError(context, source, row + 1, column + 1,
+                        grid.Values[row][column], ref cells, ref functions) is { } error)
+                        grid.Values[row][column] = error.Name;
                 }
-
-                grid.Values[row][column] = error.Name;
             }
+        }
+        finally
+        {
+            ComUtilities.Release(ref functions);
+            ComUtilities.Release(ref cells);
         }
     }
 

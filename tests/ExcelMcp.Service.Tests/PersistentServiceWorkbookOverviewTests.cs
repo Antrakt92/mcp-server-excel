@@ -319,6 +319,27 @@ public sealed class PersistentServiceWorkbookOverviewTests(
         Assert.True(_commands.SetFormulas(_fixture.BatchToken, sheetName, "A1",
             [["=1/0"]], overwritePolicy: Sbroenne.ExcelMcp.Core.Commands.Range.OverwritePolicy.Allow).Success);
 
+        RequireSuccess(_commands.SetFormulas(_fixture.BatchToken, sheetName, "A3", [["=-2146826281"]]));
+        _fixture.ExecuteRawVerification((context, _) =>
+        {
+            Excel.Worksheet? sheet = null;
+            Excel.Range? number = null;
+            try
+            {
+                sheet = ComUtilities.FindSheet(context.Book, sheetName);
+                Assert.NotNull(sheet);
+                number = sheet.Range["A3"];
+                number.NumberFormat = "0;\"#DIV/0!\";0";
+                Assert.Equal("#DIV/0!", (string)number.Text);
+                Assert.Equal(-2146826281d, Convert.ToDouble((object)number.Value2, System.Globalization.CultureInfo.InvariantCulture));
+            }
+            finally
+            {
+                ComUtilities.Release(ref number);
+                ComUtilities.Release(ref sheet);
+            }
+        });
+
         var response = _fixture.Send("workbook.inspect", new
         {
             sheetName,
@@ -326,13 +347,14 @@ public sealed class PersistentServiceWorkbookOverviewTests(
             includeTables = false,
             includeDefinedNames = false,
             includePreview = true,
-            rangeAddress = "A1:A2"
+            rangeAddress = "A1:A3"
         });
 
         using var result = JsonDocument.Parse(response.Result!);
         var preview = result.RootElement.GetProperty("preview");
         Assert.Equal("#DIV/0!", preview.GetProperty("values")[0][0].GetString());
         Assert.Equal(-2146826281d, preview.GetProperty("values")[1][0].GetDouble());
+        Assert.Equal(-2146826281d, preview.GetProperty("values")[2][0].GetDouble());
         Assert.Equal("=1/0", preview.GetProperty("formulas")[0][0].GetString());
         Assert.Equal("-2146826281", preview.GetProperty("formulas")[1][0].GetString());
     }

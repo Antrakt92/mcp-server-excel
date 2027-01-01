@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Sbroenne.ExcelMcp.ComInterop;
 using Sbroenne.ExcelMcp.ComInterop.Session;
+using Sbroenne.ExcelMcp.Core.Models;
 using Sbroenne.ExcelMcp.Core.Utilities;
 using Sbroenne.ExcelMcp.Generated;
 using Sbroenne.ExcelMcp.Service.Rpc;
@@ -41,7 +42,7 @@ internal sealed partial class ExcelController : IDisposable
     private readonly record struct EndedSession(SessionEnd Reason, ExcelProcessIdentity? Excel = null, bool Owned = false);
     private readonly ConcurrentDictionary<string, EndedSession> _closedSessions = new(StringComparer.Ordinal);
     // Active close outcomes must survive eviction from the bounded diagnostic history.
-    private readonly Dictionary<string, ExcelProcessIdentity> _unconfirmedCloseAttempts = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (ExcelProcessIdentity Excel, bool Owned)> _unconfirmedCloseAttempts = new(StringComparer.Ordinal);
     private readonly CloseHistory _closeHistory = new();
     private readonly OperationReceipts _operationReceipts;
     private readonly SemaphoreSlim _packageInspections = new(1, 1);
@@ -52,6 +53,7 @@ internal sealed partial class ExcelController : IDisposable
     private readonly Lock _recentExcelExitLock = new();
     private readonly LinkedList<ExcelNativeProcessObservation> _recentExcelExits = new();
     private Task<string?>? _shutdown;
+    private readonly ConcurrentBag<string> _shutdownDialogDetails = [];
     private readonly Task _poll;
     private readonly Lock _utilityLock = new();
     private Task<ExcelWorkerClient>? _utility;
@@ -255,6 +257,10 @@ internal sealed partial class ExcelController : IDisposable
     internal static bool SelectsWorkbookWithoutSession(string command) =>
         StartsWorkbookWorker(command) || command == "session.attach";
 
+    // Discovery can visit existing workers, but it never targets a particular workbook session.
+    internal static bool IsSessionlessWorkbookWork(string command) =>
+        StartsWorkbookWorker(command) || command == "session.discover";
+
     private static bool StartsWorkbookWorker(string command) =>
         command is "session.open" or "session.create" or "session.test" or "sheet.copy-to-file" or "sheet.move-to-file";
 
@@ -303,6 +309,10 @@ internal sealed partial class ExcelController : IDisposable
             if (request.Command == "service.shutdown")
             {
                 var report = await ShutdownAsync();
+                // Only an explicit shutdown response may include dialog text. ShutdownAsync
+                // also feeds automatic disposal logs and the tray's local status file.
+                if (report is not null && !_shutdownDialogDetails.IsEmpty)
+                    report += Environment.NewLine + string.Join(Environment.NewLine, _shutdownDialogDetails);
                 _host.RequestShutdownAfterResponse();
                 _controlHost.RequestShutdownAfterResponse();
                 return new ServiceResponse { Success = true, PartialState = report };
@@ -386,9 +396,10 @@ internal sealed partial class ExcelController : IDisposable
                 && _closedSessions.TryGetValue(closedId, out var end) && end.Reason is SessionEnd.Closed or SessionEnd.SavedAndClosed)
                 return ExcelMcpService.AlreadyClosedResponse(request, saved: end.Reason == SessionEnd.SavedAndClosed)
                     .WithCloseTimings(new Dictionary<string, double>());
-            else if (!ExcelMcpService.IsSessionlessCommand(request.Command) && request.SessionId is { } lostId
-                && _closedSessions.TryGetValue(lostId, out var lostEnd) && lostEnd.Reason is SessionEnd.WorkerExited or SessionEnd.ExcelExited)
-                return LostSessionResponse(request, lostId, lostEnd);
+            else if (request.Command == "workbook.save-as")
+                return SaveAsWithoutOwner(request);
+            else if (!ExcelMcpService.IsSessionlessCommand(request.Command) && LostSessionResponse(request) is { } lost)
+                return lost;
             else if (request.Command == "session.close" && !string.IsNullOrWhiteSpace(request.SessionId))
                 return ExcelWorkerHost.Failure(request, "SessionNotFound",
                     "Session not found. This controller has no active session or retained close result for that ID. No close or save was started.");
@@ -423,12 +434,22 @@ internal sealed partial class ExcelController : IDisposable
                     && target.ValueKind == JsonValueKind.String && target.GetString() is { } targetPath)
                 {
                     var normalized = WorkbookLocation.GetOwnershipKey(FilePathValidation.NormalizeAbsoluteWindowsPath(targetPath));
-                    if (!_paths.TryReserveAlias(normalized, reservation,
-                        existing => existing.Token == "recorded" && existing.SessionId == request.SessionId,
-                        out var added))
-                        return ExcelWorkerHost.Failure(request, "Conflict", "The Save As destination belongs to another session or pending request.");
-                    if (added)
-                        reservedPaths.Add(normalized);
+                    // A close can settle after routing. Never add a claim after that session's last sweep.
+                    lock (_shutdownLock)
+                    {
+                        if (_shutdown is not null)
+                            return ExcelWorkerHost.Failure(request, "SessionUnavailable", "The service is stopping. No new work was started.");
+                        if (request.SessionId is not { } id || _closedSessions.ContainsKey(id)
+                            || !_sessions.TryGetValue(id, out var current) || current != worker)
+                            return SaveAsWithoutOwner(request);
+
+                        if (!_paths.TryReserveAlias(normalized, reservation,
+                            existing => existing.Token == "recorded" && existing.SessionId == id,
+                            out var added))
+                            return ExcelWorkerHost.Failure(request, "Conflict", "The Save As destination belongs to another session or pending request.");
+                        if (added)
+                            reservedPaths.Add(normalized);
+                    }
                 }
             }
             if (!worker.Registration.Worker.IsAlive())
@@ -494,14 +515,13 @@ internal sealed partial class ExcelController : IDisposable
                 foreach (var path in reservedPaths)
                     _paths.TryRemove(new KeyValuePair<string, PathReservation>(path, reservation));
             if (execution.Accepted && request.Command == "workbook.save-as" && reservedPaths.Count > 0
-                && CanReconcileSaveAsClaim(response))
+                && CanReconcileSaveAsClaim(response, out var requireLocation))
             {
                 // A dialog, pending native work, or a failed status capture can defer reconciliation.
                 // Wait for a settled snapshot at or after this reply before dropping the claim.
-                // A native wait may have given an untitled workbook a path before Excel could report it.
+                // An interrupted save still needs a location. A completed veto can leave a book untitled.
                 lock (_shutdownLock)
-                    reservation.SaveAsReply = (execution.Snapshot.Revision,
-                        response.PartialState is not null && response.ErrorCategory is "Timeout" or "Cancelled");
+                    reservation.SaveAsReply = (execution.Snapshot.Revision, requireLocation);
             }
             var applied = ApplyWorkerSnapshot(worker);
             lock (_shutdownLock)
@@ -546,7 +566,10 @@ internal sealed partial class ExcelController : IDisposable
                         _paths.TryRemove(path);
                     _sessions.TryRemove(closed, out _);
                 }
-                if (worker.StatusError is null && worker.Snapshot is { StatusError: null } snapshot
+                // Save As claims are reconciled by ApplyWorkerSnapshot against the accepted reply revision.
+                // A missing partial state alone cannot settle an unconfirmed save.
+                if (request.Command != "workbook.save-as" && worker.StatusError is null
+                    && worker.Snapshot is { StatusError: null } snapshot
                     && !HasPendingWork(snapshot) && (response.Success || response.PartialState is null))
                 {
                     var retainedPaths = snapshot.Sessions.SelectMany(session => RecordedPaths(snapshot, session.SessionId))
@@ -600,7 +623,9 @@ internal sealed partial class ExcelController : IDisposable
         lock (_shutdownLock)
             if (_sessions.TryGetValue(target.SessionId, out var owner) && owner == worker
                 && !_closedSessions.ContainsKey(target.SessionId))
-                _unconfirmedCloseAttempts[target.SessionId] = identity;
+                // A status poll can remove just this row before the reply. Keep the binding
+                // for this exact close without freezing changes in other workbooks.
+                _unconfirmedCloseAttempts[target.SessionId] = (identity, WasOwnedSession(worker, target.SessionId, identity));
     }
 
     private void RecordCloseAttempt(CloseHistory.Target target, ServiceResponse response, JsonObject? priorStatus,
@@ -662,8 +687,18 @@ internal sealed partial class ExcelController : IDisposable
             }, ServiceProtocol.JsonOptions)
         };
 
-    private ServiceResponse LostSessionResponse(ServiceRequest request, string sessionId, EndedSession session)
+    private ServiceResponse SaveAsWithoutOwner(ServiceRequest request) =>
+        string.IsNullOrWhiteSpace(request.SessionId)
+            ? ExcelWorkerHost.Failure(request, "InvalidInput", "sessionId is required")
+            : LostSessionResponse(request) ?? ExcelWorkerHost.Failure(request, "SessionNotFound",
+                $"Session '{request.SessionId}' not found");
+
+    private ServiceResponse? LostSessionResponse(ServiceRequest request)
     {
+        if (request.SessionId is not { } sessionId || !_closedSessions.TryGetValue(sessionId, out var session)
+            || session.Reason is not (SessionEnd.WorkerExited or SessionEnd.ExcelExited))
+            return null;
+
         var exit = session.Excel is { } excel ? FindNativeExit(excel) : null;
         var excelExited = session.Reason == SessionEnd.ExcelExited || exit is not null;
         if (exit is null && excelExited && session.Excel is { } identity)
@@ -685,10 +720,35 @@ internal sealed partial class ExcelController : IDisposable
         || JsonNode.Parse(snapshot.SessionList.Result!)!["sessions"]!.AsArray()
             .Any(session => session?["operationPending"]?.GetValue<bool>() == true);
 
-    private static bool CanReconcileSaveAsClaim(ServiceResponse response)
+    private static bool CanReconcileSaveAsClaim(ServiceResponse response, out bool requireLocation)
     {
-        if (response.Success || response.PartialState is null || response.ErrorCategory is "Timeout" or "Cancelled")
+        requireLocation = false;
+        if (response.Success)
             return true;
+
+        // A veto can leave Saved unchanged on a clean book or false after edits.
+        // Reconcile only the path, from a settled snapshot. Neither outcome proves a save.
+        if (response.ExceptionType is nameof(WorkbookSaveIncompleteException) or nameof(OperationCompletionUnconfirmedException))
+        {
+            if (response.ErrorCategory is not null || response.InnerError is not null || response.PartialState is null ||
+                JsonNode.Parse(response.PartialState) is not JsonObject { Count: 1 } report)
+                return false;
+            if (response.ExceptionType == nameof(OperationCompletionUnconfirmedException))
+                return report["outcome"] is JsonValue outcome && outcome.TryGetValue<string>(out var value) && value == "unknown";
+            return report["save"] is JsonObject { Count: 2 } save
+                && save["hasUnsavedChanges"]?.GetValueKind() == JsonValueKind.True
+                && save.TryGetPropertyValue("excelReportedSaveSucceeded", out var written)
+                && (written is null || written.GetValueKind() == JsonValueKind.False);
+        }
+
+        if (response.PartialState is null)
+            return true;
+
+        if (response.ErrorCategory is "Timeout" or "Cancelled")
+        {
+            requireLocation = true;
+            return true;
+        }
 
         // Input or readiness checks can fail before the new callback starts. Only
         // legacy wait diagnostics from a finished callback may accompany that failure.
@@ -841,8 +901,15 @@ internal sealed partial class ExcelController : IDisposable
                 || worker.Snapshot is not { } snapshot)
                 return null;
             PublishProcessIdentity(snapshot.Registration);
-            var sessions = snapshot.Sessions.Where(session => !_closedSessions.ContainsKey(session.SessionId)).ToArray();
             var settled = !HasPendingWork(snapshot) && snapshot.StatusError is null;
+            // A release can be acknowledged only after the session and path claims settle.
+            // Keep the last published rows during an empty intermediate close update.
+            if (!settled && (snapshot.Registration.ReleaseConfirmed
+                || snapshot is { PendingCommand: "session.close", Sessions.Count: 0 }
+                    && _publishedSnapshots.ContainsKey(snapshot.Registration.PipeName)))
+                return null;
+
+            var sessions = snapshot.Sessions.Where(session => !_closedSessions.ContainsKey(session.SessionId)).ToArray();
             // Keep the previous published metadata and its claims until every new path is owned.
             // A failed registration deliberately retains any partial claims for safe reconciliation.
             foreach (var session in sessions)
@@ -880,7 +947,7 @@ internal sealed partial class ExcelController : IDisposable
                     {
                         var end = observedEnd ??= InferSettledSessionEnd(snapshot.Registration);
                         if (end is { Reason: SessionEnd.Closed, Excel: { } identity }
-                            && (_unconfirmedCloseAttempts.TryGetValue(removed.Key, out var dispatched) && dispatched == identity
+                            && (_unconfirmedCloseAttempts.TryGetValue(removed.Key, out var dispatched) && dispatched.Excel == identity
                                 || _closeHistory.HasUnconfirmedFailure(new(removed.Key, identity))))
                             end = new(SessionEnd.ExcelExited, identity);
                         _closedSessions.TryAdd(removed.Key, end with
@@ -1414,10 +1481,46 @@ internal sealed partial class ExcelController : IDisposable
             worker.Registration.Worker.ProcessId, error);
     }
 
-    internal Task<string?> ShutdownAsync()
+    internal Task<string?> ShutdownFromTrayAsync(IReadOnlyList<SessionDescriptor> expectedOwned)
+    {
+        ArgumentNullException.ThrowIfNull(expectedOwned);
+        return BeginShutdown(expectedOwned);
+    }
+
+    internal Task<string?> ShutdownAsync() => BeginShutdown(null);
+
+    private Task<string?> BeginShutdown(IReadOnlyList<SessionDescriptor>? expectedOwned)
     {
         lock (_shutdownLock)
-            return _shutdown ??= Task.Run(StopWorkersAsync);
+        {
+            if (_shutdown is not null)
+                return _shutdown;
+            if (expectedOwned is not null)
+            {
+                // Open/create reserve a path before registering the worker under this same lock.
+                // A close in progress can keep its recorded paths and report pending as usual.
+                if (_paths.Any(entry => entry.Value.Token != "recorded"))
+                    throw new InvalidOperationException("A workbook path is reserved. Check session list and verify the outcome of any pending open or Save As before exiting.");
+
+                // A claimed worker can own a workbook before it appears in Sessions. Check both
+                // snapshots because a newer worker reply may still be awaiting publication.
+                bool Unselected(SessionDescriptor session) => !session.IsAttached && !expectedOwned.Contains(session);
+                foreach (var worker in _workers.Values)
+                {
+                    if (worker.Snapshot is not { } live)
+                        throw new InvalidOperationException("Worker registration is not confirmed. Reopen the tray menu after registration finishes.");
+                    // A worker claimed during an open has no provisional path in this controller.
+                    if (live.PendingCommand is { } command && (StartsWorkbookWorker(command)
+                        || command is "workbook.save-as" or "session.enable-macros" or "session.enable-editing"))
+                        throw new InvalidOperationException("Excel is changing the workbook selection. Reopen the menu when the operation finishes.");
+                    if (live.Sessions.Any(Unselected) || _publishedSnapshots.TryGetValue(worker.Registration.PipeName, out var published)
+                        && published.Sessions.Any(Unselected))
+                        throw new InvalidOperationException(
+                            "Workbooks changed. Reopen the tray menu. For a missing workbook, use session discover and session attach first.");
+                }
+            }
+            return _shutdown = Task.Run(() => StopWorkersAsync(expectedOwned));
+        }
     }
 
     internal async Task<string?> RequestShutdownAsync()
@@ -1506,32 +1609,64 @@ internal sealed partial class ExcelController : IDisposable
 
     [System.Diagnostics.CodeAnalysis.SuppressMessage("ErrorHandling", "EXL002",
         Justification = "Shutdown reports each worker that could not safely release Excel, retaining worker/process identities for explicit handover. It never waits indefinitely or kills Excel.")]
-    private async Task<string?> StopWorkersAsync()
+    private async Task<string?> StopWorkersAsync(IReadOnlyList<SessionDescriptor>? expectedOwned)
     {
         var reports = new ConcurrentBag<string>();
         await Task.WhenAll(_workers.Values.Select(async worker =>
         {
+            var workerLabel = $"Worker {worker.Registration.Worker.ProcessId}";
             try
             {
                 var snapshot = await worker.ReadSnapshotAsync();
-                if (HasPendingWork(snapshot))
+                // SnapshotAsync verifies the owner and live request ID, but returns cached session rows.
+                // The worker checks current workbook readiness under its execution gate before release.
+                if (snapshot.PendingOperation is not null)
                     throw new InvalidOperationException("An Excel operation is still pending. Its worker was retained for explicit reconnection.");
-                var response = await worker.ReleaseAsync(CancellationToken.None);
+                if (expectedOwned is not null && snapshot.Sessions.Any(session => !session.IsAttached && !expectedOwned.Contains(session)))
+                    throw new InvalidOperationException("The selected workbook changed. Use session discover to reconnect.");
+                var response = await worker.ReleaseAsync(CancellationToken.None, onDialog: details =>
+                    _shutdownDialogDetails.Add($"{workerLabel}: {details}"));
+                // ReleaseAsync has verified the reply. A poll can already have removed this
+                // worker from the index by the time the shutdown continuation runs.
+                if (response.Success && ShutdownExitWarning(snapshot.Registration, worker.Registration) is { } warning)
+                    reports.Add($"{workerLabel}: {warning}");
                 var applied = ApplyWorkerSnapshot(worker);
                 if (!response.Success)
                     throw new InvalidOperationException(response.ErrorMessage);
                 if (response.PartialState is not null)
-                    reports.Add(response.PartialState);
+                    reports.Add($"{workerLabel}: {response.PartialState}");
                 else if (applied is { Registration.ReleaseConfirmed: true })
                     RemoveReleasedWorker(worker);
             }
             catch (Exception ex)
             {
-                reports.Add($"Worker {worker.Registration.Worker.ProcessId}, Excel {worker.Registration.Excel?.ProcessId}: {ex.Message} " +
+                var excel = worker.Registration.Excel is { } process ? $", {ShutdownIdentity(process)}" : "";
+                reports.Add($"{workerLabel}{excel}: {ex.Message} " +
                     "Nothing was saved, discarded, or terminated to end this wait.");
             }
         }));
         return reports.IsEmpty ? null : string.Join(Environment.NewLine, reports);
+    }
+
+    private static string ShutdownIdentity(ExcelProcessIdentity identity) =>
+        FormattableString.Invariant($"Excel {identity.ProcessId} (startedAtUtcFileTime={identity.StartedAtUtcFileTime})");
+
+    internal static string? ShutdownExitWarning(WorkerRegistration before, WorkerRegistration after)
+    {
+        // A released worker can leave Excel running. Only the transition from owned to
+        // untracked for the same process proves its exit during this shutdown.
+        if (before is not { OwnsExcel: true, ReleaseConfirmed: false, Excel: { } identity }
+            || after is not { ReleaseConfirmed: true, OwnsExcel: false, Excel: null }
+            || after.ReleasedExcel != identity)
+            return null;
+
+        var exit = after.LastExcelObservation?.Identity == identity ? after.LastExcelObservation : null;
+        if (CloseHistory.ExitWarningCode(exit, exitConfirmed: true) is not { } code)
+            return null;
+        var reason = exit is { State: ExcelNativeProcessState.Exited, ExitCode: { } value }
+            ? FormattableString.Invariant($"exited with code 0x{value:X8}")
+            : "exited without a verified exit code";
+        return $"{code}: {ShutdownIdentity(identity)} {reason}. Check the saved workbook before continuing.";
     }
 
     public void Dispose()

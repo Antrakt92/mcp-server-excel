@@ -6,6 +6,53 @@ namespace Sbroenne.ExcelMcp.Core.Tests.Unit;
 public sealed partial class WorkbookPackageStructureTests
 {
     [Theory]
+    [InlineData("B2", false, false, "unknown", 0, 0)]
+    [InlineData("B3", false, false, "unknown", 0, 0)]
+    [InlineData("B3", true, false, "visibleErrors", 1, 0)]
+    [InlineData("B2:B3", true, false, "visibleErrors", 1, 0)]
+    [InlineData("B1", true, true, "noVisibleErrors", 0, 1)]
+    public void AuditPrint_DataTableCoverageDependsOnSelectedResults(
+        string selected, bool error, bool complete, string status, int visibleErrors, int outsideErrors)
+    {
+        // Only B2 carries the data table definition. B3 can be absent or have a saved error.
+        string lastResult = error ? """<c r="B3" t="e"><v>#DIV/0!</v></c>""" : "";
+        string sheet = SheetXml($"""
+            <row r="1"><c r="B1"><f>10/D1</f><v>5</v></c><c r="D1"><v>2</v></c></row>
+            <row r="2"><c r="A2"><v>5</v></c><c r="B2"><f t="dataTable" ref="B2:B3" r1="D1"/><v>2</v></c></row>
+            <row r="3"><c r="A3"><v>{(error ? 0 : 10)}</v></c>{lastResult}</row>
+            """);
+        string path = Workbook(extraParts: [("xl/worksheets/sheet1.xml", sheet)], macro: true);
+        foreach (bool summary in new[] { false, true })
+        {
+            var result = WorkbookPackageComparison.AuditPrint(path, "Data", selected, default, summary);
+            Assert.True(result.Success);
+            var audit = Assert.Single(result.Sheets);
+            Assert.Equal(complete, result.ScanComplete);
+            Assert.Equal(complete, audit.ScanComplete);
+            Assert.Equal(complete, result.Complete);
+            Assert.Equal(complete, audit.Complete);
+            Assert.Equal(status, result.PrintAreaStatus);
+            Assert.Equal(status, audit.PrintAreaStatus);
+            Assert.Equal(visibleErrors, audit.VisibleErrors);
+            Assert.Equal(outsideErrors, audit.OutsideErrors);
+            if (complete)
+            {
+                Assert.Empty(result.ReasonCodes);
+                Assert.Empty(audit.ReasonCodes);
+            }
+            else
+            {
+                Assert.Contains("dataTableFormula", result.ReasonCodes);
+                Assert.Contains("dataTableFormula", audit.ReasonCodes);
+            }
+            if (summary)
+                Assert.Empty(audit.Cells);
+            else if (visibleErrors > 0)
+                Assert.Contains(audit.Cells, cell => cell.Address == "B3" && cell.CacheState == "error");
+        }
+    }
+
+    [Theory]
     [InlineData("", 1, "unknown")]
     [InlineData("<row r='2'><c r='A2'/></row>", 1, "unknown")]
     [InlineData("<row r='2' hidden='1'/>", 1, "noVisibleErrors")]

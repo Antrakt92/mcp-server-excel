@@ -124,7 +124,7 @@ public partial class RangeCommands
 
     private static string AbsoluteCellAddress(Rectangle cells)
     {
-        string first = FormattableString.Invariant($"${GetColumnLetter(cells.Left)}${cells.Top}");
-        return CellCount(cells) == 1 ? first : FormattableString.Invariant($"{first}:${GetColumnLetter(cells.Right - 1)}${cells.Bottom - 1}");
+        string first = RangeHelpers.AbsoluteAddress(cells.Left, cells.Top);
+        return CellCount(cells) == 1 ? first : $"{first}:{RangeHelpers.AbsoluteAddress(cells.Right - 1, cells.Bottom - 1)}";
     }
 }

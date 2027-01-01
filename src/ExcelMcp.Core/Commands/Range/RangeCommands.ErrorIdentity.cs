@@ -34,7 +34,7 @@ public partial class RangeCommands
             : null;
 
     // Numeric values can equal error HRESULTs; confirm the cell's native type before mapping.
-    private static bool IsNativeError(ExcelContext context, Excel.Range range, int row, int column)
+    internal static bool IsNativeError(ExcelContext context, Excel.Range range, int row, int column)
     {
         Excel.Range? cells = null;
         Excel.WorksheetFunction? functions = null;

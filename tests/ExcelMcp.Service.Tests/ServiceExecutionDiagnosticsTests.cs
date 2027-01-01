@@ -15,11 +15,15 @@ public sealed partial class ExcelMcpServiceErrorTests
     [InlineData(null, true, "Could not observe the Excel save event.")]
     [InlineData(true, null, null)]
     [InlineData(null, null, null)]
+    [InlineData(false, null, null)]
+    [InlineData(true, true, null, true)]
+    [InlineData(true, false, null, true)]
     public async Task ProcessAsync_SaveSeparatesReportedWriteFromUnsavedChanges(
-        bool? excelReportedSaveSucceeded, bool? hasUnsavedChanges, string? observationError)
+        bool? excelReportedSaveSucceeded, bool? hasUnsavedChanges, string? observationError,
+        bool locationReadFailed = false)
     {
         using var service = new ExcelMcpService();
-        var nativeFailure = hasUnsavedChanges is null
+        var nativeFailure = hasUnsavedChanges is null || locationReadFailed
             ? Assert.IsType<COMException>(Marshal.GetExceptionForHR(unchecked((int)0x800AC472))) : null;
         var failure = new WorkbookSaveIncompleteException("fixture.xlsx",
             excelReportedSaveSucceeded, observationError, hasUnsavedChanges, nativeFailure);
@@ -43,8 +47,9 @@ public sealed partial class ExcelMcpServiceErrorTests
         if (hasUnsavedChanges is { } remainingChanges)
             Assert.Equal(remainingChanges, dirty.GetBoolean());
         else
-        {
             Assert.Equal(JsonValueKind.Null, dirty.ValueKind);
+        if (nativeFailure is not null)
+        {
             Assert.True(result.CompletionUnconfirmed);
             Assert.Equal("unknown", partial.RootElement.GetProperty("outcome").GetString());
             var receipts = new OperationReceipts();
@@ -57,7 +62,7 @@ public sealed partial class ExcelMcpServiceErrorTests
             Assert.Equal("unknown", receipt.RootElement.GetProperty("state").GetString());
             Assert.Equal("Busy", response.ErrorCategory);
             Assert.Equal("0x800AC472", response.HResult);
-            Assert.Contains(nativeFailure!.Message, response.InnerError, StringComparison.Ordinal);
+            Assert.Contains(nativeFailure.Message, response.InnerError, StringComparison.Ordinal);
         }
         var reported = save.GetProperty("excelReportedSaveSucceeded");
         if (excelReportedSaveSucceeded is { } succeeded)

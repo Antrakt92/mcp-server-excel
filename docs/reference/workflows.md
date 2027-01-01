@@ -20,10 +20,23 @@ Both entry points can run a known sequence in one call: MCP uses `batch`
 with action `run`; CLI uses `excelcli batch`. Commands run one at a time,
 not all-or-nothing. Batches do not roll back after failure; individual commands
 can save or discard edits.
-Timeouts, cancellation, and reported unknown completion always stop later
-commands, even when continuing after ordinary errors is enabled. Excel work
-may still be running; inspect the affected session before sending more work.
-Use individual commands when the next step needs inspection.
+If an Excel request times out, is cancelled or reports unknown completion,
+the batch stops. The CLI can continue after a failed `service.status` or
+`service.ping` diagnostic unless you set `--stop-on-error`.
+
+For dependent steps, set `stop_on_error: true` in MCP or `--stop-on-error`
+in the CLI. Check the save result and session state before sending a
+separate close. Even a confirmed disk write can leave new unsaved edits.
+
+**Portable fork through 5.24.0.** Without that option, an ordinary
+rejection of `workbook.save-as` can be followed by a close that discards edits.
+
+**Current source.** A failed `session.save`, `session.close` with `save:true`,
+`workbook.save-as` or `workbook.save-copy-as` stops the batch, even if the
+destination was rejected before Excel wrote anything. Failures with
+`partialState.save` or `partialState.targetSaveConfirmed: true` also stop
+it. Other input errors, such as misspelled commands, still require the
+stop option.
 
 ### MCP batch
 
@@ -145,10 +158,12 @@ For dependent commands chosen from earlier results, use
 Incremental mode accepts stdin only (`--input -` is also allowed), consumes one
 complete NDJSON object per line, and flushes each result before reading the next
 command. JSON arrays and multiline objects are not stream entries. Closing stdin
-ends the client but does not save or close workbook sessions. A failed initial connection
-produces an indexed error result. A later line retries unless
-`--stop-on-error` was selected. If a dispatched command has an unknown
-outcome, the stream stops. Check the operation before retrying a write.
+ends the client but does not save or close workbook sessions. A failed initial
+connection produces an indexed error. The next valid line retries the
+connection only if the [batch rules](#cli-batch-jobs) allow processing to
+continue. For example, in current source a connection failure on
+`session.save` stops the stream even without `--stop-on-error`. Check the
+operation before retrying a write.
 
 An unrecognized space-separated command such as `diag ping` is rejected, with
 the verified dotted spelling suggested when available. It is not automatically
@@ -167,9 +182,9 @@ Batch commands use the same group and action names as the CLI
 camel-case names, not CLI flags; for example, `--timeout-seconds` becomes
 `timeoutSeconds`. Check every NDJSON success
 flag, the exit status, and expected command count. Use `--stop-on-error` to
-stop at the first failed item. Cancellation or an unconfirmed outcome after
-dispatch can stop the batch even without that flag. If the CLI cannot connect
-to the daemon, affected items carry their original indexes and
+stop at the first failed item. The stop rules above apply even without that
+flag. If the CLI cannot connect to the daemon, affected items carry their
+original indexes and
 `partialState.outcome: "not-dispatched"`. Without `--stop-on-error`, independent
 diagnostic reads such as `session.list` can still run. Keep save/close outside
 the batch.

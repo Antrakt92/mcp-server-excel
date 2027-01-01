@@ -77,6 +77,13 @@ public static class ExcelToolsBase
         ExecuteToolActionAsync(toolName, actionName, operation, cancellationToken,
             ExcelMcpTelemetry.TrackToolInvocation);
 
+    // Apply transport aliases only after interpreting the service reply.
+    internal static Task<CallToolResult> ExecuteFormattedToolActionAsync(
+        string toolName, string actionName, Func<Task<ResultJson>> operation,
+        CancellationToken cancellationToken, Func<ResultJson, JsonObject> formatOutcome) =>
+        ExecuteToolActionCoreAsync(toolName, actionName, operation, outcome => outcome,
+            cancellationToken, ExcelMcpTelemetry.TrackToolInvocation, formatOutcome: formatOutcome);
+
     internal static Task<CallToolResult> ExecuteToolActionAsync(
         string toolName,
         string actionName,
@@ -93,7 +100,8 @@ public static class ExcelToolsBase
         Func<T, ResultJson> readOutcome,
         CancellationToken cancellationToken,
         Action<string, string, long, ToolInvocationResult> trackInvocation,
-        Func<string, CallToolResult>? resultFactory = null)
+        Func<string, CallToolResult>? resultFactory = null,
+        Func<ResultJson, JsonObject>? formatOutcome = null)
     {
         var stopwatch = Stopwatch.StartNew();
         var invocation = new ToolInvocationResult(ToolInvocationOutcome.Failed, ToolFailureClass.Unclassified);
@@ -103,7 +111,7 @@ public static class ExcelToolsBase
             var response = await operation();
             cancellationToken.ThrowIfCancellationRequested();
             var outcome = readOutcome(response);
-            var json = outcome.ToToolJson();
+            var json = formatOutcome is null ? outcome.ToToolJson() : formatOutcome(outcome).ToJsonString(ResultJson.Options);
             using var document = JsonDocument.Parse(json);
             invocation = ClassifyToolResponse(toolName, actionName, document.RootElement);
             var result = resultFactory?.Invoke(json)

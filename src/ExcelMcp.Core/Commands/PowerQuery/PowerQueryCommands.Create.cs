@@ -47,13 +47,7 @@ public partial class PowerQueryCommands
             ? MCodeFormatter.FormatAsync(mCode).GetAwaiter().GetResult()
             : mCode;
 
-        // Resolve target sheet name (default to query name)
-        if (loadMode == PowerQueryLoadMode.LoadToTable || loadMode == PowerQueryLoadMode.LoadToBoth)
-        {
-            targetSheet ??= queryName;
-        }
-
-        // Resolve target cell address (default to A1)
+        targetSheet = ResolveLoadWorksheetName(loadMode, queryName, targetSheet);
         targetCellAddress ??= "A1";
 
         var started = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -75,6 +69,9 @@ public partial class PowerQueryCommands
                     throw new InvalidOperationException($"Query '{queryName}' already exists");
                 }
 
+                if (targetSheet is not null)
+                    PreflightWorksheetLoad(ctx.Book, targetSheet, targetCellAddress, ct);
+
                 // Step 1: Create the query (always creates in ConnectionOnly mode initially)
                 query = queries.Add(queryName, mCodeToSave);
                 queryCreated = true;
@@ -85,43 +82,13 @@ public partial class PowerQueryCommands
                     FilePath = batch.WorkbookPath,
                     QueryName = queryName,
                     LoadDestination = loadMode,
-                    WorksheetName = loadMode is PowerQueryLoadMode.LoadToTable or PowerQueryLoadMode.LoadToBoth ? targetSheet : null,
-                    TargetCellAddress = loadMode is PowerQueryLoadMode.LoadToTable or PowerQueryLoadMode.LoadToBoth ? targetCellAddress : null,
+                    WorksheetName = targetSheet,
+                    TargetCellAddress = targetSheet is null ? null : targetCellAddress,
                     QueryCreated = true
                 };
 
-                switch (loadMode)
-                {
-                    case PowerQueryLoadMode.ConnectionOnly:
-                        // Query created, no data loading needed
-                        result.DataLoaded = false;
-                        result.RowsLoaded = 0;
-                        result.TargetCellAddress = null;
-                        result.Success = true;
-                        break;
-
-                    case PowerQueryLoadMode.LoadToTable:
-                        LoadQueryToWorksheet(ctx.Book, queryName, targetSheet!, targetCellAddress!, result, ct);
-                        break;
-
-                    case PowerQueryLoadMode.LoadToDataModel:
-                        LoadQueryToDataModel(ctx.Book, queryName, result, cancellationToken: ct);
-                        break;
-
-                    case PowerQueryLoadMode.LoadToBoth:
-                        // For LoadToBoth, create TWO separate properly-named connections:
-                        // 1. Worksheet connection: "Query - {name}" (created by LoadQueryToWorksheet)
-                        // 2. Data Model connection: "Query - {name} (Data Model)" (with suffix to avoid conflict)
-                        LoadQueryToWorksheet(ctx.Book, queryName, targetSheet!, targetCellAddress!, result, ct);
-                        LoadQueryToDataModel(ctx.Book, queryName, result, " (Data Model)", ct);
-                        break;
-                }
-
-                if (loadMode != PowerQueryLoadMode.ConnectionOnly)
-                {
-                    ReadLoadMetrics(ctx.Book, queryName, result, ct);
-                    result.DataLoaded = true;
-                }
+                ApplyLoadDestination(ctx.Book, result, loadMode, targetSheet, targetCellAddress, ct);
+                result.DataLoaded = loadMode != PowerQueryLoadMode.ConnectionOnly;
                 result.DurationMs = System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
                 return result;
             }

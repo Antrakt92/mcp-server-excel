@@ -187,25 +187,12 @@ public partial class ChartCommands
         ChartAxisType axis,
         string title)
     {
-        return batch.Execute((ctx, ct) =>
+        return WithNativeAxis(batch, chartName, axis, (_, targetAxis) =>
         {
-            // Find chart by name
-            var findResult = FindChart(ctx.Book, chartName);
-            if (findResult.Chart == null)
-            {
-                throw new InvalidOperationException($"Chart '{chartName}' not found in workbook.");
-            }
-
-            Excel.Axes? axes = null;
-            Excel.Axis? targetAxis = null;
             Excel.AxisTitle? axisTitle = null;
 
             try
             {
-                axes = (Excel.Axes)findResult.Chart.Axes();
-                var (axisType, axisGroup) = MapAxisType(axis);
-                targetAxis = axes.Item(axisType, axisGroup);
-
                 // Set axis title (empty string hides title)
                 if (string.IsNullOrEmpty(title))
                 {
@@ -214,19 +201,15 @@ public partial class ChartCommands
                 else
                 {
                     targetAxis.HasTitle = true;
-                    axisTitle = ((Excel.Axis)targetAxis).AxisTitle;
+                    axisTitle = targetAxis.AxisTitle;
                     axisTitle.Text = title;
                 }
 
-                return new OperationResult { Success = true, FilePath = batch.WorkbookPath }; // Void operation completed
+                return new OperationResult { Success = true, FilePath = batch.WorkbookPath };
             }
             finally
             {
                 ComUtilities.Release(ref axisTitle);
-                ComUtilities.Release(ref targetAxis!);
-                ComUtilities.Release(ref axes!);
-                if (findResult.Shape != null) ComUtilities.Release(ref findResult.Shape!);
-                if (findResult.Chart != null) ComUtilities.Release(ref findResult.Chart!);
             }
         });
     }
@@ -237,41 +220,23 @@ public partial class ChartCommands
         string chartName,
         ChartAxisType axis)
     {
-        return batch.Execute((ctx, ct) =>
+        return WithNativeAxis(batch, chartName, axis, (ctx, targetAxis) =>
         {
-            // Find chart by name
-            var findResult = FindChart(ctx.Book, chartName);
-            if (findResult.Chart == null)
-            {
-                throw new InvalidOperationException($"Chart '{chartName}' not found in workbook.");
-            }
-
-            Excel.Axes? axes = null;
-            Excel.Axis? targetAxis = null;
             Excel.TickLabels? tickLabels = null;
 
             try
             {
-                axes = (Excel.Axes)findResult.Chart.Axes();
-
-                var (axisType, axisGroup) = MapAxisType(axis);
-                targetAxis = axes.Item(axisType, axisGroup);
                 tickLabels = targetAxis.TickLabels;
 
-                var labels = (Excel.TickLabels)tickLabels;
-                var invariantKeywords = labels.NumberFormat ?? "General";
+                var invariantKeywords = tickLabels.NumberFormat ?? "General";
                 var storedFormat = Sbroenne.ExcelMcp.ComInterop.Formatting.NumberFormatTranslator.ContainsNamedColor(invariantKeywords)
                     ? invariantKeywords
-                    : (string?)(object?)labels.NumberFormatLocal ?? "General";
+                    : (string?)(object?)tickLabels.NumberFormatLocal ?? "General";
                 return ctx.FormatTranslator.TranslateFromLocale(storedFormat);
             }
             finally
             {
-                ComUtilities.Release(ref tickLabels!);
-                ComUtilities.Release(ref targetAxis!);
-                ComUtilities.Release(ref axes!);
-                if (findResult.Shape != null) ComUtilities.Release(ref findResult.Shape!);
-                if (findResult.Chart != null) ComUtilities.Release(ref findResult.Chart!);
+                ComUtilities.Release(ref tickLabels);
             }
         });
     }
@@ -283,47 +248,30 @@ public partial class ChartCommands
         ChartAxisType axis,
         string numberFormat)
     {
-        return batch.Execute((ctx, ct) =>
+        return WithNativeAxis(batch, chartName, axis, (ctx, targetAxis) =>
         {
-            // Find chart by name
-            var findResult = FindChart(ctx.Book, chartName);
-            if (findResult.Chart == null)
-            {
-                throw new InvalidOperationException($"Chart '{chartName}' not found in workbook.");
-            }
-
-            Excel.Axes? axes = null;
-            Excel.Axis? targetAxis = null;
             Excel.TickLabels? tickLabels = null;
 
             try
             {
-                axes = (Excel.Axes)findResult.Chart.Axes();
-
-                var (axisType, axisGroup) = MapAxisType(axis);
-                targetAxis = axes.Item(axisType, axisGroup);
                 tickLabels = targetAxis.TickLabels;
 
                 // Set the number format for axis tick labels
                 if (Sbroenne.ExcelMcp.ComInterop.Formatting.NumberFormatTranslator.ContainsNamedColor(numberFormat))
                 {
-                    ((Excel.TickLabels)tickLabels).NumberFormat = ctx.FormatTranslator.TranslateForChart(
+                    tickLabels.NumberFormat = ctx.FormatTranslator.TranslateForChart(
                         NumberFormatLiterals.PreserveCurrencyLiterals(numberFormat));
                 }
                 else
                 {
-                    ((Excel.TickLabels)tickLabels).NumberFormatLocal = ctx.FormatTranslator.TranslateToLocale(numberFormat);
+                    tickLabels.NumberFormatLocal = ctx.FormatTranslator.TranslateToLocale(numberFormat);
                 }
 
-                return new OperationResult { Success = true, FilePath = batch.WorkbookPath }; // Void operation completed
+                return new OperationResult { Success = true, FilePath = batch.WorkbookPath };
             }
             finally
             {
-                ComUtilities.Release(ref tickLabels!);
-                ComUtilities.Release(ref targetAxis!);
-                ComUtilities.Release(ref axes!);
-                if (findResult.Shape != null) ComUtilities.Release(ref findResult.Shape!);
-                if (findResult.Chart != null) ComUtilities.Release(ref findResult.Chart!);
+                ComUtilities.Release(ref tickLabels);
             }
         });
     }
@@ -620,59 +568,34 @@ public partial class ChartCommands
         string chartName,
         ChartAxisType axis)
     {
-        return batch.Execute((ctx, ct) =>
+        return WithNativeAxis(batch, chartName, axis, (_, targetAxis) =>
         {
-            var findResult = FindChart(ctx.Book, chartName);
-            if (findResult.Chart == null)
+            var result = new AxisScaleResult
             {
-                throw new InvalidOperationException($"Chart '{chartName}' not found in workbook.");
-            }
+                Success = true,
+                ChartName = chartName,
+                AxisType = axis.ToString()
+            };
 
-            Excel.Axes? axes = null;
-            Excel.Axis? targetAxis = null;
+            // Get scale properties with safe null handling
+            result.MinimumScaleIsAuto = targetAxis.MinimumScaleIsAuto;
+            result.MaximumScaleIsAuto = targetAxis.MaximumScaleIsAuto;
+            result.MajorUnitIsAuto = targetAxis.MajorUnitIsAuto;
+            result.MinorUnitIsAuto = targetAxis.MinorUnitIsAuto;
 
-            try
-            {
-                axes = (Excel.Axes)findResult.Chart.Axes();
+            if (!result.MinimumScaleIsAuto)
+                result.MinimumScale = targetAxis.MinimumScale;
 
-                // Map axis type to Excel constants
-                var (axisType, axisGroup) = MapAxisType(axis);
-                targetAxis = axes.Item(axisType, axisGroup);
+            if (!result.MaximumScaleIsAuto)
+                result.MaximumScale = targetAxis.MaximumScale;
 
-                var result = new AxisScaleResult
-                {
-                    Success = true,
-                    ChartName = chartName,
-                    AxisType = axis.ToString()
-                };
+            if (!result.MajorUnitIsAuto)
+                result.MajorUnit = targetAxis.MajorUnit;
 
-                // Get scale properties with safe null handling
-                result.MinimumScaleIsAuto = targetAxis.MinimumScaleIsAuto;
-                result.MaximumScaleIsAuto = targetAxis.MaximumScaleIsAuto;
-                result.MajorUnitIsAuto = targetAxis.MajorUnitIsAuto;
-                result.MinorUnitIsAuto = targetAxis.MinorUnitIsAuto;
+            if (!result.MinorUnitIsAuto)
+                result.MinorUnit = targetAxis.MinorUnit;
 
-                if (!result.MinimumScaleIsAuto)
-                    result.MinimumScale = targetAxis.MinimumScale;
-
-                if (!result.MaximumScaleIsAuto)
-                    result.MaximumScale = targetAxis.MaximumScale;
-
-                if (!result.MajorUnitIsAuto)
-                    result.MajorUnit = targetAxis.MajorUnit;
-
-                if (!result.MinorUnitIsAuto)
-                    result.MinorUnit = targetAxis.MinorUnit;
-
-                return result;
-            }
-            finally
-            {
-                ComUtilities.Release(ref targetAxis!);
-                ComUtilities.Release(ref axes!);
-                if (findResult.Shape != null) ComUtilities.Release(ref findResult.Shape!);
-                if (findResult.Chart != null) ComUtilities.Release(ref findResult.Chart!);
-            }
+            return result;
         });
     }
 
@@ -684,62 +607,48 @@ public partial class ChartCommands
         double? minimumScale = null,
         double? maximumScale = null,
         double? majorUnit = null,
-        double? minorUnit = null)
+        double? minorUnit = null,
+        bool resetToAuto = false)
     {
-        return batch.Execute((ctx, ct) =>
+        bool hasValues = minimumScale.HasValue || maximumScale.HasValue || majorUnit.HasValue || minorUnit.HasValue;
+        if (resetToAuto == hasValues)
+            throw new ArgumentException("Supply at least one scale value or request an automatic reset, but not both.");
+
+        return WithNativeAxis(batch, chartName, axis, (_, targetAxis) =>
         {
-            var findResult = FindChart(ctx.Book, chartName);
-            if (findResult.Chart == null)
+            if (resetToAuto)
             {
-                throw new InvalidOperationException($"Chart '{chartName}' not found in workbook.");
+                targetAxis.MinimumScaleIsAuto = true;
+                targetAxis.MaximumScaleIsAuto = true;
+                targetAxis.MajorUnitIsAuto = true;
+                targetAxis.MinorUnitIsAuto = true;
             }
 
-            Excel.Axes? axes = null;
-            Excel.Axis? targetAxis = null;
-
-            try
+            if (minimumScale.HasValue)
             {
-                axes = (Excel.Axes)findResult.Chart.Axes();
-
-                // Map axis type to Excel constants
-                var (axisType, axisGroup) = MapAxisType(axis);
-                targetAxis = axes.Item(axisType, axisGroup);
-
-                // Set scale properties
-                // If value is provided, use it; otherwise, set to auto
-                if (minimumScale.HasValue)
-                {
-                    targetAxis.MinimumScaleIsAuto = false;
-                    targetAxis.MinimumScale = minimumScale.Value;
-                }
-
-                if (maximumScale.HasValue)
-                {
-                    targetAxis.MaximumScaleIsAuto = false;
-                    targetAxis.MaximumScale = maximumScale.Value;
-                }
-
-                if (majorUnit.HasValue)
-                {
-                    targetAxis.MajorUnitIsAuto = false;
-                    targetAxis.MajorUnit = majorUnit.Value;
-                }
-
-                if (minorUnit.HasValue)
-                {
-                    targetAxis.MinorUnitIsAuto = false;
-                    targetAxis.MinorUnit = minorUnit.Value;
-                }
-
-                return new OperationResult { Success = true, FilePath = batch.WorkbookPath };
+                targetAxis.MinimumScaleIsAuto = false;
+                targetAxis.MinimumScale = minimumScale.Value;
             }
-            finally
+
+            if (maximumScale.HasValue)
             {
-                ComUtilities.Release(ref targetAxis!);
-                ComUtilities.Release(ref axes!);
-                if (findResult.Shape != null) ComUtilities.Release(ref findResult.Shape!);
-                if (findResult.Chart != null) ComUtilities.Release(ref findResult.Chart!);
+                targetAxis.MaximumScaleIsAuto = false;
+                targetAxis.MaximumScale = maximumScale.Value;
             }
+
+            if (majorUnit.HasValue)
+            {
+                targetAxis.MajorUnitIsAuto = false;
+                targetAxis.MajorUnit = majorUnit.Value;
+            }
+
+            if (minorUnit.HasValue)
+            {
+                targetAxis.MinorUnitIsAuto = false;
+                targetAxis.MinorUnit = minorUnit.Value;
+            }
+
+            return new OperationResult { Success = true, FilePath = batch.WorkbookPath };
         });
     }
 
@@ -808,40 +717,15 @@ public partial class ChartCommands
         bool? showMajor = null,
         bool? showMinor = null)
     {
-        return batch.Execute((ctx, ct) =>
+        return WithNativeAxis(batch, chartName, axis, (_, targetAxis) =>
         {
-            var findResult = FindChart(ctx.Book, chartName);
-            if (findResult.Chart == null)
-            {
-                throw new InvalidOperationException($"Chart '{chartName}' not found in workbook.");
-            }
+            if (showMajor.HasValue)
+                targetAxis.HasMajorGridlines = showMajor.Value;
 
-            Excel.Axes? axes = null;
-            Excel.Axis? targetAxis = null;
+            if (showMinor.HasValue)
+                targetAxis.HasMinorGridlines = showMinor.Value;
 
-            try
-            {
-                axes = (Excel.Axes)findResult.Chart.Axes();
-
-                // Map axis type to Excel constants
-                var (axisType, axisGroup) = MapAxisType(axis);
-                targetAxis = axes.Item(axisType, axisGroup);
-
-                if (showMajor.HasValue)
-                    targetAxis.HasMajorGridlines = showMajor.Value;
-
-                if (showMinor.HasValue)
-                    targetAxis.HasMinorGridlines = showMinor.Value;
-
-                return new OperationResult { Success = true, FilePath = batch.WorkbookPath };
-            }
-            finally
-            {
-                ComUtilities.Release(ref targetAxis!);
-                ComUtilities.Release(ref axes!);
-                if (findResult.Shape != null) ComUtilities.Release(ref findResult.Shape!);
-                if (findResult.Chart != null) ComUtilities.Release(ref findResult.Chart!);
-            }
+            return new OperationResult { Success = true, FilePath = batch.WorkbookPath };
         });
     }
 
@@ -944,6 +828,32 @@ public partial class ChartCommands
     }
 
     // === HELPER METHODS ===
+
+    private static T WithNativeAxis<T>(IExcelBatch batch, string chartName, ChartAxisType axis,
+        Func<ExcelContext, Excel.Axis, T> operation)
+    {
+        return batch.Execute((ctx, _) =>
+        {
+            var found = FindChart(ctx.Book, chartName);
+            Excel.Axes? axes = null;
+            Excel.Axis? targetAxis = null;
+            try
+            {
+                var chart = found.Chart ?? throw new InvalidOperationException($"Chart '{chartName}' not found in workbook.");
+                axes = (Excel.Axes)chart.Axes();
+                var (axisType, axisGroup) = MapAxisType(axis);
+                targetAxis = axes.Item(axisType, axisGroup);
+                return operation(ctx, targetAxis);
+            }
+            finally
+            {
+                ComUtilities.Release(ref targetAxis);
+                ComUtilities.Release(ref axes);
+                ComUtilities.Release(ref found.Chart);
+                ComUtilities.Release(ref found.Shape);
+            }
+        });
+    }
 
     /// <summary>
     /// Maps ChartAxisType to Excel axis type and axis group constants.

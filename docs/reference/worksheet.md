@@ -24,19 +24,24 @@ Use the user's intended source and destination files. Cross-file transfer owns
 opening, saving, and closing those files; do not apply it to workbooks already
 open in unrelated sessions.
 
-Copying keeps the source sheet. Moving removes it and saves both workbooks.
+Copying keeps the source sheet. After `copy-to-file`, use `targetFile` and
+`targetSheetName` in the result to find the saved copy. Excel may rename
+the tab if the destination already contains a sheet with that name.
+Moving removes the source sheet and saves both workbooks.
 Closing another session without saving cannot reverse a saved transfer.
 Failures do not promise rollback across files: inspect both before retrying.
 When an error reports a retained recovery session, that session owns both file
 paths. The error includes its session ID, `filePaths`, and whether the original
 work is still running. Do not repeat the transfer while that work is pending.
 
-The recovery session selects the source workbook; use its Excel window to
-inspect the opened workbooks. A later explicit session save writes remaining
-unsaved changes in both files; unchanged workbooks are not saved again.
-A close without saving discards remaining unsaved changes in both. Inspect their
-actual state before choosing either action. Discovering the destination does
-not change the recovery session's selected workbook or create another owner.
+The recovery session selects the source workbook. Inspect both open books
+before deciding how to continue. An explicit session save retries the destination
+before saving removal of the sheet in the source. It retries an unconfirmed
+write even if a save handler set `Saved` to `true`. A confirmed, unchanged
+destination is skipped. Save As on the source is blocked until the destination
+save is confirmed. Closing without saving discards remaining changes in both
+workbooks. Discovering the destination keeps the same owner and the same
+selected workbook.
 
 ## Styling and outlines
 

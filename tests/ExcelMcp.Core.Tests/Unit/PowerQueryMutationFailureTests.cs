@@ -158,6 +158,27 @@ public sealed class PowerQueryMutationFailureTests
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void RefreshCancelledByExcel_PreservesKnownMutationWithoutReadingExcelAgain(bool created)
+    {
+        var cause = Assert.Throws<OperationFailureException>(() =>
+            QueryTableRefreshHelper.EnsureSucceeded(false, "Refresh"));
+        var inspected = false;
+        var failure = PowerQueryCommands.CreateMutationFailure(
+            cause, "Sales", created, _ => inspected = true);
+
+        Assert.False(inspected);
+        Assert.Same(cause, failure.InnerException);
+        Assert.Equal("Cancelled", failure.ErrorCategory);
+        var state = Assert.IsType<PowerQueryPartialState>(failure.PartialState);
+        Assert.Equal("Sales", state.QueryName);
+        Assert.True(created ? state.QueryCreated : state.MCodeUpdated);
+        Assert.Null(state.QueryExists);
+        Assert.Null(state.StateInspectionError);
+    }
+
+    [Theory]
     [InlineData("cancelled")]
     [InlineData("timeout")]
     [InlineData("invalid-com")]
@@ -165,7 +186,7 @@ public sealed class PowerQueryMutationFailureTests
     [InlineData("disconnected")]
     [InlineData("call-failed")]
     [InlineData("server-unavailable")]
-    public void CanReportMutationFailure_UnsafeSessionErrors_AreNotWrapped(string scenario)
+    public void CanInspectMutationFailure_UnsafeSessionErrors_DisallowInspection(string scenario)
     {
 #pragma warning disable CA2201 // Synthetic native errors for the reporting guard.
         Exception cause = scenario switch
@@ -181,12 +202,12 @@ public sealed class PowerQueryMutationFailureTests
             _ => throw new ArgumentException("Unknown scenario", nameof(scenario))
         };
 #pragma warning restore CA2201
-        Assert.False(PowerQueryCommands.CanReportMutationFailure(cause));
-        Assert.False(PowerQueryCommands.CanReportMutationFailure(
+        Assert.False(PowerQueryCommands.CanInspectMutationFailure(cause));
+        Assert.False(PowerQueryCommands.CanInspectMutationFailure(
             new InvalidOperationException("Outer context", cause)));
-        Assert.False(PowerQueryCommands.CanReportMutationFailure(
+        Assert.False(PowerQueryCommands.CanInspectMutationFailure(
             new AggregateException(new InvalidOperationException("Mutation failed"), cause)));
-        Assert.False(PowerQueryCommands.CanReportMutationFailure(
+        Assert.False(PowerQueryCommands.CanInspectMutationFailure(
             new InvalidOperationException("Outer context",
                 new AggregateException(new InvalidOperationException("Mutation failed"), cause))));
     }

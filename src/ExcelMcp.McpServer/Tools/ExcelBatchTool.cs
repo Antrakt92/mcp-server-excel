@@ -63,7 +63,7 @@ public static partial class ExcelBatchTool
     /// captures the returned workbook session for later entries; closing that default session clears it.
     /// Other returned values are not substituted. Use individual tools when later steps need inspection.
     /// Continues after errors by default; set stop_on_error:true for dependent steps.
-    /// Timeouts, cancellation, and reported unknown completion always stop further commands, because Excel work may still be running.
+    /// Timeouts, cancellation, unknown completion, failed save commands (including session.close with save:true) and failures with partialState.save or partialState.targetSaveConfirmed:true stop the batch.
     /// For range.patch-cells, table.append, session.save, or vba.invoke, supply a caller-generated operationId outside args to track its outcome.
     /// After an uncertain response, query file_read operation-result with that UUID and the same workbook session.
     /// After 8 MiB of result JSON, the batch keeps the last result intact and stops before another command.
@@ -131,21 +131,13 @@ public static partial class ExcelBatchTool
                 cancellationToken.ThrowIfCancellationRequested();
                 var entry = commands[index];
                 var operation = McpActionContract.GetOperation(entry.Command);
+                var command = operation is { } known
+                    ? ServiceRegistry.GetMcpCommand(known.Tool, known.Action)
+                    : entry.Command;
                 var sessionId = operation is { RequiresSession: true } ? entry.SessionId ?? activeSession : null;
                 var outcome = await ExecuteCommandAsync(
-                    bridge, entry, operation, sessionId, cancellationToken, validateArguments, trackInvocation);
-
-                if (outcome.Success && activeSession is null &&
-                    (entry.Command.Equals("session.open", StringComparison.OrdinalIgnoreCase) ||
-                     entry.Command.Equals("session.create", StringComparison.OrdinalIgnoreCase) ||
-                     entry.Command.Equals("session.attach", StringComparison.OrdinalIgnoreCase)))
-                {
-                    activeSession = outcome.Data?["sessionId"]?.GetValue<string>();
-                }
-                if (outcome.Success &&
-                    entry.Command.Equals("session.close", StringComparison.OrdinalIgnoreCase) &&
-                    string.Equals(sessionId, activeSession, StringComparison.OrdinalIgnoreCase))
-                    activeSession = null;
+                    bridge, entry, operation, command, sessionId, cancellationToken, validateArguments, trackInvocation);
+                activeSession = ServiceResponse.NextBatchSession(command, outcome, activeSession, sessionId);
 
                 var filePath = entry.Args is { ValueKind: JsonValueKind.Object } args &&
                     args.TryGetProperty("filePath", out var path) && path.ValueKind == JsonValueKind.String
@@ -163,7 +155,7 @@ public static partial class ExcelBatchTool
                 if (!outcome.Success)
                 {
                     firstFailureCategory ??= outcome.Error?["category"]?.GetValue<string>() ?? "OperationFailed";
-                    if (stop_on_error || outcome.CompletionUnconfirmed)
+                    if (stop_on_error || ServiceResponse.StopBatchAfterFailure(command, entry.Args, outcome))
                         break;
                 }
                 // Keep this complete result, including failure evidence. The budget gates the next dispatch.
@@ -200,6 +192,7 @@ public static partial class ExcelBatchTool
         ServiceBridge.ServiceBridge bridge,
         BatchCommandEntry entry,
         (string Tool, string Action, bool RequiresSession)? operation,
+        string command,
         string? sessionId,
         CancellationToken cancellationToken,
         Action<string, string?> validateArguments,
@@ -207,9 +200,6 @@ public static partial class ExcelBatchTool
     {
         var tool = operation?.Tool ?? "other";
         var action = operation?.Action ?? "other";
-        var command = operation is { } known
-            ? ServiceRegistry.GetMcpCommand(known.Tool, known.Action)
-            : entry.Command;
         var stopwatch = Stopwatch.StartNew();
         var invocation = new ToolInvocationResult(ToolInvocationOutcome.Failed, ToolFailureClass.Unclassified);
         try

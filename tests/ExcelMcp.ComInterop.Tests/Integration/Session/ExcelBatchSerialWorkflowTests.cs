@@ -195,86 +195,75 @@ public class ExcelBatchSerialWorkflowTests : IAsyncLifetime, IDisposable
     [Fact]
     public void SerialWorkflow_ReopenAfterTimeout_NewSessionWorks()
     {
-        int? sessionAPid = null;
-        int? sessionBPid = null;
-        using var owned = new OwnedExcelProcessScope();
+        // Session A: Timeout
+        _output.WriteLine("Session A: Opening workbook (will timeout)");
+        using var sessionA = ExcelSession.BeginBatchWithTimeouts(
+            show: false,
+            operationTimeout: TimeSpan.FromSeconds(3),
+            startupTimeout: ComInteropConstants.DefaultOperationTimeout,
+            _testFileCopy!);
+        var sessionAPid = sessionA.ExcelProcessId;
+        _output.WriteLine($"  Session A started, Excel PID: {sessionAPid}");
 
-        try
+        // Quick warmup
+        SessionWorkbookAssertions.AssertIdentity(sessionA, _testFileCopy!);
+        SessionWorkbookAssertions.WriteMarker(sessionA, "preserved-reopen-timeout");
+
+        // Trigger timeout
+        _output.WriteLine("  Triggering timeout in Session A...");
+        Assert.Throws<TimeoutException>(() =>
         {
-            // Session A: Timeout
-            _output.WriteLine("Session A: Opening workbook (will timeout)");
-            using var sessionA = ExcelSession.BeginBatchWithTimeouts(
-                show: false,
-                operationTimeout: TimeSpan.FromSeconds(3),
-                startupTimeout: ComInteropConstants.DefaultOperationTimeout,
-                _testFileCopy!);
-            sessionAPid = sessionA.ExcelProcessId;
-            _output.WriteLine($"  Session A started, Excel PID: {sessionAPid}");
-
-            // Quick warmup
-            SessionWorkbookAssertions.AssertIdentity(sessionA, _testFileCopy!);
-            SessionWorkbookAssertions.WriteMarker(sessionA, "preserved-reopen-timeout");
-
-            // Trigger timeout
-            _output.WriteLine("  Triggering timeout in Session A...");
-            Assert.Throws<TimeoutException>(() =>
+            sessionA.Execute((ctx, ct) =>
             {
-                sessionA.Execute((ctx, ct) =>
-                {
-                    Thread.Sleep(TimeSpan.FromSeconds(30));
-                    return 0;
-                });
+                Thread.Sleep(TimeSpan.FromSeconds(30));
+                return 0;
             });
+        });
 
-            Assert.Throws<ExcelBusyException>(sessionA.Dispose);
-            Assert.True(sessionA.IsExcelProcessAlive());
-            Assert.Equal(sessionAPid, sessionA.ExcelProcessId);
-            WaitUntilReady(sessionA);
-            Assert.Equal("preserved-reopen-timeout", SessionWorkbookAssertions.ReadMarker(sessionA));
-            sessionA.Save();
+        Assert.Throws<ExcelBusyException>(sessionA.Dispose);
+        Assert.True(sessionA.IsExcelProcessAlive());
+        Assert.Equal(sessionAPid, sessionA.ExcelProcessId);
+        WaitUntilReady(sessionA);
+        Assert.Equal("preserved-reopen-timeout", SessionWorkbookAssertions.ReadMarker(sessionA));
+        sessionA.Save();
 
-            _output.WriteLine("  Disposing Session A...");
-            var disposeASw = Stopwatch.StartNew();
-            sessionA.Dispose();
-            disposeASw.Stop();
-            _output.WriteLine($"  ✓ Session A disposed in {disposeASw.Elapsed.TotalSeconds:F1}s");
+        _output.WriteLine("  Disposing Session A...");
+        var disposeASw = Stopwatch.StartNew();
+        sessionA.Dispose();
+        disposeASw.Stop();
+        _output.WriteLine($"  ✓ Session A disposed in {disposeASw.Elapsed.TotalSeconds:F1}s");
 
-            owned.AssertAllExited();
+        _owned.AssertAllExited();
 
-            // Session B: Reopen same file
-            _output.WriteLine("Session B: Reopening SAME workbook immediately");
-            var sessionBSw = Stopwatch.StartNew();
-            using var sessionB = ExcelSession.BeginBatch(
-                show: false,
-                operationTimeout: TimeSpan.FromSeconds(30),
-                _testFileCopy!);
-            sessionBSw.Stop();
-            sessionBPid = sessionB.ExcelProcessId;
-            _output.WriteLine($"  Session B opened in {sessionBSw.Elapsed.TotalSeconds:F1}s, Excel PID: {sessionBPid}");
+        // Session B: Reopen same file
+        _output.WriteLine("Session B: Reopening SAME workbook immediately");
+        var sessionBSw = Stopwatch.StartNew();
+        using var sessionB = ExcelSession.BeginBatch(
+            show: false,
+            operationTimeout: TimeSpan.FromSeconds(30),
+            _testFileCopy!);
+        sessionBSw.Stop();
+        var sessionBPid = sessionB.ExcelProcessId;
+        _output.WriteLine($"  Session B opened in {sessionBSw.Elapsed.TotalSeconds:F1}s, Excel PID: {sessionBPid}");
 
-            // REGRESSION ASSERTION: Reopen should be fast (< 10 seconds)
-            // BUG SYMPTOM: If this fails, stale Session A is blocking reopen
-            Assert.True(sessionBSw.Elapsed < TimeSpan.FromSeconds(10),
-                $"REGRESSION: Reopening same file after timeout took {sessionBSw.Elapsed.TotalSeconds:F1}s. " +
-                "Expected < 10s. This indicates stale session state or file locking from Session A.");
+        // REGRESSION ASSERTION: Reopen should be fast (< 10 seconds)
+        // BUG SYMPTOM: If this fails, stale Session A is blocking reopen
+        Assert.True(sessionBSw.Elapsed < TimeSpan.FromSeconds(10),
+            $"REGRESSION: Reopening same file after timeout took {sessionBSw.Elapsed.TotalSeconds:F1}s. " +
+            "Expected < 10s. This indicates stale session state or file locking from Session A.");
 
-            // Verify Session B actually works
-            _output.WriteLine("  Verifying Session B operations work...");
-            SessionWorkbookAssertions.AssertIdentity(sessionB, _testFileCopy!);
-            Assert.Equal("preserved-reopen-timeout", SessionWorkbookAssertions.ReadMarker(sessionB));
-            SessionWorkbookAssertions.WriteMarker(sessionB, "reopened-batch");
-            Assert.Equal("reopened-batch", SessionWorkbookAssertions.ReadMarker(sessionB));
+        // Verify Session B actually works
+        _output.WriteLine("  Verifying Session B operations work...");
+        SessionWorkbookAssertions.AssertIdentity(sessionB, _testFileCopy!);
+        Assert.Equal("preserved-reopen-timeout", SessionWorkbookAssertions.ReadMarker(sessionB));
+        SessionWorkbookAssertions.WriteMarker(sessionB, "reopened-batch");
+        Assert.Equal("reopened-batch", SessionWorkbookAssertions.ReadMarker(sessionB));
 
-            // Clean up Session B
-            sessionB.Dispose();
-            owned.AssertAllExited();
+        // Clean up Session B
+        sessionB.Dispose();
+        _owned.AssertAllExited();
 
-            _output.WriteLine("✓ Reopen test passed: new session opened quickly and worked after timeout cleanup");
-        }
-        finally
-        {
-            owned.AssertAllExited();
-        }
+        _output.WriteLine("✓ Reopen test passed: new session opened quickly and worked after timeout cleanup");
     }
 
     /// <summary>

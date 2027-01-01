@@ -320,7 +320,9 @@ internal sealed class Program
         var err = CreateErrorConsole();
         err.Write(new FigletText("Excel CLI").Color(Spectre.Console.Color.Blue));
         err.MarkupLine("[dim]Automate Microsoft Excel from the command line[/]");
-        err.MarkupLine("[yellow]Workflow:[/] [green]session open <file>[/] → run commands with [green]--session <id>[/] → [green]session close --save[/].");
+        err.MarkupLine("[yellow]Workflow[/]  [green]session open <absolute-path>[/] returns a session ID.");
+        err.MarkupLine("Run workbook commands with [green]--session <id>[/].");
+        err.MarkupLine("[green]session close --session <id>[/] discards unsaved edits. Add [green]--save[/] to keep them.");
         err.MarkupLine("[dim]For a known sequence in one call, use [green]batch --help[/].[/]");
         err.MarkupLine("[dim]A background service manages sessions for performance.[/]");
         err.WriteLine();
@@ -480,14 +482,9 @@ internal sealed class Program
 
             // Run WinForms message loop with tray icon on main thread
             using var tray = new CliServiceTray(() => service.Sessions,
-                (sessionId, save) => service.ProcessAsync(new Service.ServiceRequest
-                {
-                    Command = "session.close",
-                    SessionId = sessionId,
-                    Args = System.Text.Json.JsonSerializer.Serialize(new { save })
-                }), async () =>
+                (session, save) => service.ProcessAsync(Service.ServiceRequest.CloseFromTray(session, save)), async prior =>
             {
-                var report = await service.ShutdownAsync();
+                var report = prior.ShutdownReport(await service.ShutdownFromTrayAsync(prior.OwnedSessions()));
                 try
                 {
                     if (report is not null)
@@ -495,7 +492,7 @@ internal sealed class Program
                         await Console.Error.WriteLineAsync(report);
                         var reportPath = DaemonProcessTracker.GetTrackingFilePath(pipeName) + ".shutdown.txt";
                         await File.WriteAllTextAsync(reportPath, report);
-                        await Console.Error.WriteLineAsync($"Excel was left open. Shutdown details: {reportPath}");
+                        await Console.Error.WriteLineAsync($"Excel shutdown warning. Details: {reportPath}");
                     }
                 }
                 finally

@@ -19,6 +19,14 @@ the named worksheet in the chart's workbook, not whichever workbook or worksheet
 is active. Quote sheet names containing spaces or apostrophes, for example
 `'Series'' Inputs'!B2:B10`.
 
+For `chart_config` / `chartconfig` `set-axis-scale`, supply only the limits
+or intervals you want to change. Omitted values keep their current settings.
+To reset both limits and both intervals, pass `reset_to_auto: true` in MCP,
+`--reset-to-auto true` in the CLI or `resetToAuto: true` in batch arguments.
+Leave the four numeric values out when resetting. Use `chart_config_read`
+with `get-axis-scale` in MCP or `excelcli chartconfig get-axis-scale` in the CLI
+to check all four `IsAuto` flags.
+
 Axis number formats use US codes, including named colors such as `[Red]`.
 Excel's chart format properties have different regional rules from worksheet
 cells; the server handles that difference without changing regional settings.

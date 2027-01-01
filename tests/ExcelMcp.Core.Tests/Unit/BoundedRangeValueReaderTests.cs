@@ -1,5 +1,3 @@
-using System.Reflection;
-using System.Runtime.CompilerServices;
 using Sbroenne.ExcelMcp.ComInterop.Session;
 using Sbroenne.ExcelMcp.Core.Commands.Range;
 using Sbroenne.ExcelMcp.Core.Tests.Helpers;
@@ -148,10 +146,6 @@ public sealed class BoundedRangeValueReaderTests
             "get_WorksheetFunction" when getFunctions is not null => getFunctions(),
             _ => throw new NotSupportedException(method.Name)
         });
-        // The reader uses Core's embedded PIA, while ExcelContext normally probes locale through ComInterop's PIA.
-        var context = (ExcelContext)RuntimeHelpers.GetUninitializedObject(typeof(ExcelContext));
-        typeof(ExcelContext).GetField("<App>k__BackingField", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .SetValue(context, app);
-        return context;
+        return ExcelInterfaceProxy.CreateContext(app);
     }
 }

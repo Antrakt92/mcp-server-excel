@@ -33,34 +33,45 @@ public partial class WorkbookCommands
         if (owner is not null)
             ExcelBusyException.ThrowIfNotReady(owner.GetExecutionPreflightState(), "save-as", batch as IExcelBatchWindowControl);
 
-        return batch.Execute((context, _) =>
+        return batch.Execute((context, cancellationToken) =>
         {
+            var originalFullName = context.Book.FullName;
+            using var lease = WorkbookSaveLease.Acquire(normalizedPath, cancellationToken);
             ExcelBusyException.ThrowIfNotReady(
                 ExcelDialogProbe.Read(context.ProcessIdentity, batch.Logger), "save-as", batch as IExcelBatchWindowControl);
             ExcelBusyException.ThrowIfNotReady(
                 WorkbookRefreshProbe.Read(context.App, context.Book), "save-as");
-            var originalFullName = context.Book.FullName;
+            var alreadyAtTarget = SaveAsReachedTarget(normalizedPath, batch.WorkbookPath, originalFullName, originalFullName);
+            // Renaming the primary would change the recovery path before the destination is safe.
+            owner?.EnsureTransferDestinationSaved(context.Book);
             var displayAlerts = context.App.DisplayAlerts;
             var targetAccepted = false;
+            (bool? Reported, string? ObservationError) observation;
             Exception? operationFailure = null;
             try
             {
                 context.App.DisplayAlerts = false;
-                BeforeNativeSaveAsHookForTests?.Invoke(normalizedPath);
-                ThrowIfOutputFileExists(normalizedPath, overwrite);
-                context.Book.SaveAs(
-                    normalizedPath,
-                    ToExcelFileFormat(resolvedFormat),
-                    Type.Missing,
-                    Type.Missing,
-                    false,
-                    false,
-                    Excel.XlSaveAsAccessMode.xlNoChange,
-                    Excel.XlSaveConflictResolution.xlLocalSessionChanges,
-                    false,
-                    Type.Missing,
-                    Type.Missing,
-                    Type.Missing);
+                observation = ExcelShutdownService.SaveAndObserve(context.Book,
+                    () => context.Book.SaveAs(
+                        normalizedPath,
+                        ToExcelFileFormat(resolvedFormat),
+                        Type.Missing,
+                        Type.Missing,
+                        false,
+                        false,
+                        Excel.XlSaveAsAccessMode.xlNoChange,
+                        Excel.XlSaveConflictResolution.xlLocalSessionChanges,
+                        false,
+                        Type.Missing,
+                        Type.Missing,
+                        Type.Missing),
+                    fileName: null, batch.Logger, beforeSave: () =>
+                    {
+                        BeforeNativeSaveAsHookForTests?.Invoke(normalizedPath);
+                        WorkbookSaveLease.VerifyWorkbook(context.Book, originalFullName);
+                        ThrowIfOutputFileExists(normalizedPath, overwrite);
+                        owner?.MarkSavePending(context.Book);
+                    });
             }
             catch (Exception ex)
             {
@@ -73,22 +84,40 @@ public partial class WorkbookCommands
                     () => context.App.DisplayAlerts = displayAlerts,
                     () =>
                     {
-                        targetAccepted = SaveAsReachedTarget(normalizedPath, batch.WorkbookPath, originalFullName,
-                            context.Book.FullName);
+                        var reported = context.Book.FullName;
+                        targetAccepted = SaveAsReachedTarget(normalizedPath, batch.WorkbookPath, originalFullName, reported);
                         if (targetAccepted)
+                        {
                             batch.UpdateWorkbookPath(normalizedPath);
+                            var synced = batch switch
+                            {
+                                ExcelBatch owned => owned.SyncedLocations,
+                                AttachedWorkbookBatch attached => attached.SyncedLocations,
+                                _ => null
+                            };
+                            synced?.Record(normalizedPath, reported);
+                        }
                     },
                     operationFailure);
             }
 
-            if (!context.Book.Saved || !targetAccepted)
+            // BeforeSave can veto Save As without throwing or making a clean workbook dirty.
+            // If the path did not change, Saved and FullName alone cannot confirm the write.
+            if (targetAccepted && (observation.Reported == false || observation.Reported is null && alreadyAtTarget))
             {
-                throw new InvalidOperationException(
-                    "Workbook was not saved to the requested path. Excel cancelled Save As or left unsaved changes. " +
+                var cause = observation.ObservationError is { } error ? new InvalidOperationException(error) : null;
+                throw new OperationCompletionUnconfirmedException(
+                    "Excel did not confirm writing the Save As target. Check the open workbook and saved file before retrying.", cause);
+            }
+            if (!targetAccepted)
+            {
+                throw new OperationCompletionUnconfirmedException(
+                    "Excel did not confirm the requested Save As location. " +
                     "The workbook remains open. Use CLI 'session discover' or MCP 'file_read' action 'discover' " +
                     "to verify its current location and saved state before retrying.");
             }
 
+            owner?.ConfirmSave(context.Book);
             return new OperationResult
             {
                 Success = true,
@@ -101,19 +130,27 @@ public partial class WorkbookCommands
 
     internal static void CompleteSaveAs(Action restoreAlerts, Action reconcilePath, Exception? operationFailure)
     {
-        var pendingFailure = operationFailure;
         try
         {
-            OperationCleanup.Run(restoreAlerts, operationFailure);
+            var pendingFailure = operationFailure;
+            try
+            {
+                OperationCleanup.Run(restoreAlerts, operationFailure);
+            }
+            catch (Exception exception)
+            {
+                pendingFailure = exception;
+                throw;
+            }
+            finally
+            {
+                OperationCleanup.Run(reconcilePath, pendingFailure);
+            }
         }
-        catch (Exception exception)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            pendingFailure = exception;
-            throw;
-        }
-        finally
-        {
-            OperationCleanup.Run(reconcilePath, pendingFailure);
+            throw new OperationCompletionUnconfirmedException(
+                "Could not finish Save As verification. Check Excel's alerts, the open workbook location and the saved file before retrying.", ex);
         }
     }
 
@@ -159,23 +196,29 @@ public partial class WorkbookCommands
         var writePath = CreateOutputStagingPath(normalizedPath);
         return batch.Execute((context, cancellationToken) =>
         {
-            var currentExtension = string.IsNullOrEmpty(context.Book.Path)
-                ? context.Book.FileFormat switch
-                {
-                    Excel.XlFileFormat.xlOpenXMLWorkbook => ".xlsx",
-                    Excel.XlFileFormat.xlOpenXMLWorkbookMacroEnabled => ".xlsm",
-                    Excel.XlFileFormat.xlExcel12 => ".xlsb",
-                    Excel.XlFileFormat.xlExcel8 or Excel.XlFileFormat.xlWorkbookNormal => ".xls",
-                    var format => throw new InvalidOperationException(
-                        $"Save Copy As cannot determine an output extension for never-saved workbook format '{format}'.")
-                }
-                : Path.GetExtension(context.WorkbookPath);
+            var originalFullName = context.Book.FullName;
+            // Wait before opening the baseline. Its read-only sharing can block another writer.
+            using var lease = WorkbookSaveLease.Acquire(writePath, cancellationToken);
+            // An interactive or VBA Save As can change the format before discovery updates the session path.
+            var currentExtension = context.Book.FileFormat switch
+            {
+                Excel.XlFileFormat.xlOpenXMLWorkbook or Excel.XlFileFormat.xlOpenXMLStrictWorkbook => ".xlsx",
+                Excel.XlFileFormat.xlOpenXMLWorkbookMacroEnabled => ".xlsm",
+                Excel.XlFileFormat.xlExcel12 => ".xlsb",
+                Excel.XlFileFormat.xlExcel8 or Excel.XlFileFormat.xlWorkbookNormal => ".xls",
+                _ when !string.IsNullOrEmpty(context.Book.Path) => WorkbookLocation.GetExtension(context.Book.FullName),
+                var format => throw new InvalidOperationException(
+                    $"Save Copy As cannot determine an output extension for never-saved workbook format '{format}'.")
+            };
             if (!string.Equals(currentExtension, outputExtension, StringComparison.OrdinalIgnoreCase))
             {
                 throw new ArgumentException(
                     $"Save Copy As preserves the current workbook format. Output extension must be '{currentExtension}'.",
                     nameof(targetPath));
             }
+
+            if (baselinePath is not null)
+                ValidateCheckedCopyDestination(baselinePath, normalizedPath, context.Book.FullName);
 
             // Keep the baseline stable across Excel's native save, comparison, and output commit.
             using var baseline = baselinePath is null ? null :
@@ -189,7 +232,10 @@ public partial class WorkbookCommands
             Exception? operationFailure = null;
             try
             {
+                WorkbookSaveLease.VerifyWorkbook(context.Book, originalFullName);
                 context.Book.SaveCopyAs(writePath);
+                // Only the native write needs the folder. Keep the baseline pinned through publication.
+                lease?.Dispose();
                 WorkbookPackageComparisonResult? comparison = null;
                 if (baseline is null)
                 {
@@ -215,7 +261,7 @@ public partial class WorkbookCommands
                             ErrorMessage = "Excel changed package parts outside the allowlist. The staged copy was discarded."
                         };
 
-                    ValidateCheckedCopyDestination(baselinePath!, normalizedPath, context.WorkbookPath);
+                    ValidateCheckedCopyDestination(baselinePath!, normalizedPath, context.WorkbookPath, context.Book.FullName);
                     cancellationToken.ThrowIfCancellationRequested();
                     CheckedWorkbookCopyFile.Publish(staged, normalizedPath, overwrite);
                 }
@@ -254,13 +300,18 @@ public partial class WorkbookCommands
         });
     }
 
-    private static void ValidateCheckedCopyDestination(string baselinePath, string destinationPath, string currentWorkbookPath)
+    private static void ValidateCheckedCopyDestination(
+        string baselinePath, string destinationPath, string workbookPath, string? reportedPath = null)
     {
         if (WorkbookLocation.MatchesReportedLocation(baselinePath, destinationPath))
             throw new ArgumentException("The checked copy destination must not refer to the baseline workbook.", nameof(destinationPath));
-        if (!WorkbookLocation.IsRemote(currentWorkbookPath) && Path.IsPathFullyQualified(currentWorkbookPath) &&
-            WorkbookLocation.MatchesReportedLocation(currentWorkbookPath, destinationPath))
+        // Keep the tracked local path protected even when Excel reports a cloud URL.
+        if (MatchesWorkbook(workbookPath) || reportedPath is not null &&
+            !string.Equals(reportedPath, workbookPath, StringComparison.OrdinalIgnoreCase) && MatchesWorkbook(reportedPath))
             throw new ArgumentException("The checked copy destination must not refer to the active workbook.", nameof(destinationPath));
+
+        bool MatchesWorkbook(string path) => !WorkbookLocation.IsRemote(path) && Path.IsPathFullyQualified(path) &&
+            WorkbookLocation.MatchesReportedLocation(path, destinationPath);
     }
 
     /// <inheritdoc />

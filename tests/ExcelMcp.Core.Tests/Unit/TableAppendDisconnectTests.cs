@@ -1,9 +1,6 @@
-using System.Reflection;
-using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Sbroenne.ExcelMcp.ComInterop.Session;
 using Sbroenne.ExcelMcp.Core.Commands.Table;
-using Sbroenne.ExcelMcp.Core.Models;
 using Sbroenne.ExcelMcp.Core.Tests.Helpers;
 using Xunit;
 using Excel = Microsoft.Office.Interop.Excel;
@@ -76,21 +73,8 @@ public sealed class TableAppendDisconnectTests
             "get_WorksheetFunction" => worksheetFunctions,
             _ => throw new NotSupportedException(method.Name)
         });
-        // ExcelContext normally probes locale through a different embedded PIA.
-        // These callbacks only need the Excel objects and do not inspect locale.
-        var context = (ExcelContext)RuntimeHelpers.GetUninitializedObject(typeof(ExcelContext));
-        const BindingFlags fields = BindingFlags.Instance | BindingFlags.NonPublic;
-        typeof(ExcelContext).GetField("<App>k__BackingField", fields)!.SetValue(context, application);
-        typeof(ExcelContext).GetField("<Book>k__BackingField", fields)!.SetValue(context, workbook);
-        typeof(ExcelContext).GetField("<WorkbookPath>k__BackingField", fields)!.SetValue(context, "fixture.xlsx");
-        using var batch = ExcelInterfaceProxy.Create<IExcelBatch>((method, args) => method.Name switch
-        {
-            nameof(IDisposable.Dispose) => null,
-            "get_WorkbookPath" => context.WorkbookPath,
-            nameof(IExcelBatch.Execute) => Assert.IsType<Func<ExcelContext, CancellationToken, OperationResult>>(args![0])(
-                context, Assert.IsType<CancellationToken>(args[1])),
-            _ => throw new NotSupportedException(method.Name)
-        });
+        var context = ExcelInterfaceProxy.CreateContext(application, workbook, "fixture.xlsx");
+        using var batch = ExcelInterfaceProxy.CreateOperationBatch(context);
 
         var error = Assert.Throws<TableAppendException>(() => new TableCommands().Append(batch, "Stock", [[123]]));
 

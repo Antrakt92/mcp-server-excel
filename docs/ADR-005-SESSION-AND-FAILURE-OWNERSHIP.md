@@ -34,9 +34,11 @@ Shutdown follows these rules:
 
 - An explicitly requested workbook close finishes after any requested save,
   confirmed workbook close, appropriate Excel Quit, and release of the acquired
-  Excel objects and execution thread. It neither forces general memory cleanup
-  nor waits for the Excel process to disappear. Confirmed release ends ownership
-  of that exact process; failed or uncertain cleanup retains it.
+  Excel objects and execution thread. When the session owns Excel and requests Quit,
+  teardown also waits for confirmation that the exact process exited. A confirmed
+  workbook save or close and the process exit code are separate observations.
+  Failed or uncertain cleanup retains ownership. Detaching or preserving a live
+  workbook does not require the Excel process to exit.
 - The final operation reply also carries the background copy of ExcelMcp's
   settled status. If it has no connections or pending work, it stops after that
   reply without extra status or stop requests. The existing worker record keeps

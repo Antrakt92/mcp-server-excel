@@ -467,6 +467,7 @@ public class ReplaceOptions : FindOptions
 /// <summary>
 /// Sort column definition
 /// </summary>
+[System.Text.Json.Serialization.JsonUnmappedMemberHandling(System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow)]
 public class SortColumn
 {
     /// <summary>Column index within range (1-based)</summary>

@@ -11,6 +11,59 @@ namespace Sbroenne.ExcelMcp.Service.Tests;
 [Trait("Speed", "Fast")]
 public sealed class CompletionRecordingFailureTests
 {
+    [Fact]
+    public void CompletionRecordingFailure_KeepsConfirmedTransferTargetWhenSourceIsBusy()
+    {
+        var request = new ServiceRequest { Command = "sheet.move-to-file" };
+        var response = new ServiceResponse
+        {
+            Success = false,
+            Command = request.Command,
+            ErrorCategory = "Busy",
+            PartialState = """{"targetSaveConfirmed":true}"""
+        };
+
+        foreach (var layer in new[] { "worker", "controller" })
+        {
+            response = response.WithCompletionFailure(request, new IOException(layer));
+            var outcome = response.ReadCommandResult(request);
+            Assert.False(outcome.Success);
+            Assert.True(outcome.MustStopBatch);
+            Assert.True(ServiceResponse.StopBatchAfterFailure(request.Command, null, outcome));
+            Assert.False(outcome.CompletionUnconfirmed);
+            Assert.True(outcome.PartialState!["targetSaveConfirmed"]!.GetValue<bool>());
+            Assert.Null(outcome.PartialState["save"]);
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    [InlineData(null)]
+    public void CompletionRecordingFailure_KeepsPendingEditsVisibleAndStopsTheBatch(bool? reported)
+    {
+        var request = new ServiceRequest { Command = "session.save", SessionId = "target" };
+        var evidence = new { hasUnsavedChanges = true, excelReportedSaveSucceeded = reported };
+        var response = new ServiceResponse
+        {
+            Success = false,
+            Command = request.Command,
+            SessionId = request.SessionId,
+            PartialState = JsonSerializer.Serialize(new { save = evidence })
+        };
+
+        foreach (var layer in new[] { "worker", "controller" })
+        {
+            response = response.WithCompletionFailure(request, new IOException(layer));
+            var outcome = response.ReadCommandResult(request);
+            Assert.False(outcome.Success);
+            Assert.True(outcome.MustStopBatch);
+            Assert.False(outcome.CompletionUnconfirmed);
+            Assert.Equal("completed", outcome.PartialState!["outcome"]!.GetValue<string>());
+            Assert.Equal(JsonSerializer.Serialize(evidence), outcome.PartialState["save"]!.ToJsonString());
+        }
+    }
+
     [Theory]
     [InlineData(false, "Timeout", null, null, true)]
     [InlineData(false, "Cancelled", null, null, true)]

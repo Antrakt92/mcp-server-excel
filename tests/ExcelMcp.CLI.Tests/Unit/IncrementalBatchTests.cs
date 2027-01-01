@@ -161,6 +161,79 @@ public sealed class IncrementalBatchTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    public async Task MixedCaseBatch_ClosingAnotherSessionPreservesDefaultUntilMatchingClose(bool stream)
+    {
+        string[] args = stream ? ["batch", "--stream"] : ["batch"];
+        const string input = """
+            {"command":"SeSsIoN.AtTaCh","args":{"workbookId":"fixture"}}
+            {"command":"SESSION.CREATE","args":{"filePath":"C:\\fixture.xlsx"}}
+            {"command":"SeSsIoN.ClOsE","sessionId":"beta"}
+            {"command":"sheet.list"}
+            {"command":"SESSION.CLOSE","sessionId":"alpha"}
+            {"command":"sheet.list"}
+            """;
+        var requests = new List<ServiceRequest>();
+        var result = await InProcessCliHelper.RunAsync(args, request =>
+        {
+            requests.Add(request);
+            return new ServiceResponse
+            {
+                Success = true,
+                Result = request.Command switch
+                {
+                    "session.attach" => """{"sessionId":"alpha"}""",
+                    "session.create" => """{"sessionId":"beta"}""",
+                    "session.close" => """{"success":true}""",
+                    _ => """{"sheets":[]}"""
+                }
+            };
+        }, input);
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal(["session.attach", "session.create", "session.close", "sheet.list", "session.close", "sheet.list"],
+            requests.Select(request => request.Command));
+        Assert.Equal([null, null, "beta", "alpha", "alpha", null], requests.Select(request => request.SessionId));
+        var lines = result.Stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        Assert.Equal(["SeSsIoN.AtTaCh", "SESSION.CREATE", "SeSsIoN.ClOsE", "sheet.list", "SESSION.CLOSE", "sheet.list"],
+            lines.Select(line => JsonSerializer.Deserialize<JsonElement>(line).GetProperty("command").GetString()));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Batch_DiscoverIgnoresSessionIdsAndPreservesDefaultForNextWorkbookCommand(bool stream)
+    {
+        string[] args = stream
+            ? ["batch", "--stream", "--session", "active"]
+            : ["batch", "--session", "active"];
+        const string input = """
+            {"command":"session.discover"}
+            {"command":"SESSION.DISCOVER","sessionId":"override"}
+            {"command":"sheet.list"}
+            """;
+        var requests = new List<ServiceRequest>();
+        var result = await InProcessCliHelper.RunAsync(args, request =>
+        {
+            requests.Add(request);
+            return new ServiceResponse
+            {
+                Success = true,
+                Result = request.Command == "session.discover"
+                    ? """{"success":true,"complete":true,"workbooks":[]}"""
+                    : """{"success":true,"worksheets":[]}"""
+            };
+        }, input);
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal(["session.discover", "session.discover", "sheet.list"], requests.Select(request => request.Command));
+        Assert.Null(requests[0].SessionId);
+        Assert.Null(requests[1].SessionId);
+        Assert.Equal("active", requests[2].SessionId);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
     public async Task FailedClose_KeepsSessionForInspection(bool stream)
     {
         var requests = new List<ServiceRequest>();
@@ -182,6 +255,41 @@ public sealed class IncrementalBatchTests
         Assert.Equal(2, requests.Count);
         Assert.Equal("captured", requests[0].SessionId);
         Assert.Equal("captured", requests[1].SessionId);
+    }
+
+    [Theory]
+    [InlineData("session.save", "{}", true)]
+    [InlineData("session.close", """{"save":true}""", true)]
+    [InlineData("Workbook.SAVE-AS", """{"targetPath":"existing.xlsx"}""", true)]
+    [InlineData("workbook.save-copy-as", """{"targetPath":"existing.xlsx"}""", true)]
+    [InlineData("workbook.save-as", """{"targetPath":"existing.xlsx","unknown":true}""", false)]
+    public async Task Batch_RejectedSave_DoesNotDispatchDiscard(string command, string arguments, bool dispatched)
+    {
+        foreach (var stream in new[] { false, true })
+        {
+            var requests = new List<ServiceRequest>();
+            var input = $$$"""
+                {"command":"{{{command}}}","args":{{{arguments}}}}
+                {"command":"session.close","args":{"save":false}}
+                """;
+            string[] args = stream ? ["batch", "--stream", "--session", "target"] : ["batch", "--session", "target"];
+            var result = await InProcessCliHelper.RunAsync(args, request =>
+            {
+                requests.Add(request);
+                return new ServiceResponse { ErrorCategory = "Busy", ErrorMessage = "Save refused." };
+            }, input);
+
+            Assert.Equal(1, result.ExitCode);
+            if (dispatched)
+                Assert.Equal(command.ToLowerInvariant(), Assert.Single(requests).Command);
+            else
+                Assert.Empty(requests);
+            using var output = JsonDocument.Parse(result.Stdout);
+            var row = output.RootElement;
+            Assert.Equal(command, row.GetProperty("command").GetString());
+            Assert.Equal(0, row.GetProperty("index").GetInt32());
+            Assert.Equal(dispatched ? "Busy" : "InvalidInput", row.GetProperty("error").GetProperty("category").GetString());
+        }
     }
 
     [Theory]
@@ -287,22 +395,30 @@ public sealed class IncrementalBatchTests
         }
     }
 
-    [Fact]
-    public async Task Stream_InitialConnectionFailure_WithStopOnError_ReportsResultAndStops()
+    [Theory]
+    [InlineData("diag.ping", true)]
+    [InlineData("session.save", false)]
+    public async Task Stream_InitialConnectionFailure_StopPolicyPreventsLaterCommands(string command, bool stopOnError)
     {
-        using var input = new StringReader("{\"command\":\"diag.ping\"}\n{\"command\":\"diag.ping\"}\n");
+        using var input = new StringReader($$$"""
+            {"command":"{{{command}}}","sessionId":"fixture"}
+            {"command":"session.close","sessionId":"fixture","args":{"save":false}}
+            """);
         using var output = new StringWriter();
         using var error = new StringWriter();
         var factory = new RecordingFactory(_ => new ServiceResponse { Success = true });
         factory.ConnectFailures.Enqueue(new IOException("Daemon did not become ready"));
         var runtime = new CliCommandRuntime(factory, input, output, error, isOutputRedirected: true);
 
-        Assert.Equal(1, await Program.RunAsync(["--quiet", "batch", "--stream", "--stop-on-error"], runtime));
+        string[] args = stopOnError ? ["--quiet", "batch", "--stream", "--stop-on-error"] : ["--quiet", "batch", "--stream"];
+        Assert.Equal(1, await Program.RunAsync(args, runtime));
 
         var line = Assert.Single(output.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries));
         using var failed = JsonDocument.Parse(line);
         Assert.Equal(0, failed.RootElement.GetProperty("index").GetInt32());
+        Assert.Equal(command, failed.RootElement.GetProperty("command").GetString());
         Assert.False(failed.RootElement.GetProperty("success").GetBoolean());
+        Assert.Contains("Daemon did not become ready", failed.RootElement.GetProperty("error").GetProperty("message").GetString(), StringComparison.Ordinal);
         Assert.Equal(1, factory.ConnectionCount);
         Assert.Empty(factory.Requests);
     }

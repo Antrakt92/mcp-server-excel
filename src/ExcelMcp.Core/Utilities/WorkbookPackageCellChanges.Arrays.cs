@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Xml.Linq;
+using Sbroenne.ExcelMcp.Core.Commands.Range;
 
 namespace Sbroenne.ExcelMcp.Core.Utilities;
 
@@ -47,7 +48,7 @@ public static partial class WorkbookPackageComparison
             {
                 for (int column = area.Left; column <= area.Right; column++)
                 {
-                    string letters = ArrayColumn(column);
+                    string letters = RangeHelpers.ColumnLetters(column);
                     for (int row = area.Top; row <= area.Bottom; row++)
                     {
                         _token.ThrowIfCancellationRequested();
@@ -62,18 +63,5 @@ public static partial class WorkbookPackageComparison
                 }
             }
         }
-    }
-
-    private static string ArrayColumn(int column)
-    {
-        Span<char> letters = stackalloc char[3];
-        int i = letters.Length;
-        while (column > 0)
-        {
-            column--;
-            letters[--i] = (char)('A' + column % 26);
-            column /= 26;
-        }
-        return new string(letters[i..]);
     }
 }

@@ -16,7 +16,7 @@ namespace Sbroenne.ExcelMcp.Core.Commands;
 /// </summary>
 [ServiceCategory("Sheet", CommandName = "sheet")]
 [McpTool("worksheet", Title = "Worksheet Operations", Destructive = true, Category = "structure",
-    Description = "Worksheet changes: create, rename, copy, delete, move. DELETE HAS NO TOOL-LEVEL UNDO: removes all sheet contents and may break dependent references; check the intended sheet and its dependencies. MOVE-TO-FILE HAS NO TOOL-LEVEL UNDO: removes the source sheet and saves both files. Closing another session without saving cannot reverse that transfer. Rename uses oldName and newName. Cross-file copy-to-file and move-to-file open, save, and close automatically without a session. Use saved workbooks, not templates. Choose a multi-sheet target. A VBA project in the source requires a macro-enabled target, even for sheets without code. Inspect retained sessions after failures before retrying. Position with beforeSheet or afterSheet, not both. Use worksheet_style for tab colors, visibility, and protection.")]
+    Description = "Worksheet changes: create, rename, copy, delete, move. DELETE HAS NO TOOL-LEVEL UNDO: removes all sheet contents and may break dependent references; check the intended sheet and its dependencies. MOVE-TO-FILE HAS NO TOOL-LEVEL UNDO: removes the source sheet and saves both files. Closing another session without saving cannot reverse that transfer. Rename uses oldName and newName. Cross-file copy-to-file and move-to-file open, save, and close automatically without a session. Copy-to-file reports the saved destination path and actual sheet name. If targetSheetName is omitted, Excel may rename the copy to avoid a collision. Use saved workbooks, not templates. Choose a multi-sheet target. A VBA project in the source requires a macro-enabled target, even for sheets without code. Inspect retained sessions after failures before retrying. Position with beforeSheet or afterSheet, not both. Use worksheet_style for tab colors, visibility, and protection.")]
 [McpReadOnlyActions("list")]
 public interface ISheetCommands
 {
@@ -99,11 +99,12 @@ public interface ISheetCommands
     /// <param name="sourceFile">Full path to the source workbook</param>
     /// <param name="sourceSheet">Name of the sheet to copy</param>
     /// <param name="targetFile">Existing workbook that supports multiple worksheets. CSV and text files cannot retain an additional sheet. Use XLSM for a source containing a VBA project.</param>
-    /// <param name="targetSheetName">Optional: New name for the copied sheet (default: keeps original name)</param>
+    /// <param name="targetSheetName">Optional new name. If omitted, Excel chooses a unique name when the original is already in use.</param>
     /// <param name="beforeSheet">Optional: Position before this sheet in target</param>
     /// <param name="afterSheet">Optional: Position after this sheet in target</param>
+    /// <returns>The saved destination path (targetFile) and actual worksheet name (targetSheetName).</returns>
     [ServiceAction("copy-to-file")]
-    OperationResult CopyToFile(
+    SheetCopyToFileResult CopyToFile(
         [RequiredParameter] string sourceFile,
         [RequiredParameter] string sourceSheet,
         [RequiredParameter] string targetFile,

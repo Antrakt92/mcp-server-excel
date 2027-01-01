@@ -578,70 +578,23 @@ public partial class PowerQueryCommands
     {
         var tableNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var tableRanges = new Dictionary<string, List<WorksheetRangeBounds>>(StringComparer.OrdinalIgnoreCase);
-        Excel.Sheets? worksheets = null;
-        try
+        VisitWorksheetLoads(workbook, cancellationToken, queryNames.Contains, (sheet, table) =>
         {
-            worksheets = workbook.Worksheets;
-            for (int i = 1; i <= worksheets.Count; i++)
+            Excel.Range? tableRange = null;
+            try
             {
-                cancellationToken.ThrowIfCancellationRequested();
-                Excel.Worksheet? worksheet = null;
-                Excel.ListObjects? tables = null;
-                try
-                {
-                    worksheet = (Excel.Worksheet)worksheets.Item[i];
-                    tables = worksheet.ListObjects;
-                    for (int j = 1; j <= tables.Count; j++)
-                    {
-                        cancellationToken.ThrowIfCancellationRequested();
-                        Excel.ListObject? table = null;
-                        Excel.QueryTable? queryTable = null;
-                        Excel.Range? tableRange = null;
-                        try
-                        {
-                            table = tables.Item[j];
-                            if (table.SourceType is not (Excel.XlListObjectSourceType.xlSrcExternal or Excel.XlListObjectSourceType.xlSrcQuery))
-                                continue;
-                            queryTable = table.QueryTable;
-
-                            object? connectionValue = queryTable.Connection;
-                            string? connectionString = connectionValue?.ToString();
-                            if (queryNames.Any(queryName =>
-                                PowerQuery.PowerQueryHelpers.MatchesMashupLocation(
-                                    connectionString,
-                                    queryName)))
-                            {
-                                tableNames.Add(table.Name);
-                                tableRange = table.Range;
-                                if (!tableRanges.TryGetValue(worksheet.Name, out var ranges))
-                                {
-                                    ranges = [];
-                                    tableRanges.Add(worksheet.Name, ranges);
-                                }
-
-                                ranges.Add(ReadRangeBounds(tableRange));
-                            }
-                        }
-                        finally
-                        {
-                            ComUtilities.Release(ref tableRange);
-                            ComUtilities.Release(ref queryTable);
-                            ComUtilities.Release(ref table);
-                        }
-                    }
-                }
-                finally
-                {
-                    ComUtilities.Release(ref tables);
-                    ComUtilities.Release(ref worksheet);
-                }
+                tableNames.Add(table.Name);
+                tableRange = table.Range;
+                var sheetName = sheet.Name;
+                if (!tableRanges.TryGetValue(sheetName, out var ranges))
+                    tableRanges[sheetName] = ranges = [];
+                ranges.Add(ReadRangeBounds(tableRange));
             }
-        }
-        finally
-        {
-            ComUtilities.Release(ref worksheets);
-        }
-
+            finally
+            {
+                ComUtilities.Release(ref tableRange);
+            }
+        });
         return (tableNames, tableRanges);
     }
 
