@@ -36,6 +36,10 @@ public class ScreenshotResult : OperationResult
     /// <summary>Image height in pixels</summary>
     public int Height { get; set; }
 
+    /// <summary>Current window ID when capturing a modeless VBA UserForm.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? FormWindowId { get; set; }
+
     /// <summary>Sheet name that was captured</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? SheetName { get; set; }
@@ -57,7 +61,7 @@ public class ScreenshotResult : OperationResult
 /// - capture: Capture a specific range as an image
 /// - capture-sheet: Capture the worksheet's used cell range and embedded charts.
 ///
-/// REQUIREMENTS: Excel is briefly shown and brought to the front, so an interactive desktop session
+/// REQUIREMENTS: Range and sheet capture briefly bring Excel forward, so an interactive desktop session
 /// is required. Capture fails on a locked desktop or a disconnected Remote Desktop session.
 ///
 /// LARGE RANGES: Ranges wider or taller than the Excel window are zoomed to fit, then captured in

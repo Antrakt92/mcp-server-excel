@@ -31,6 +31,8 @@ internal sealed record ExcelProcessWindowSnapshot(
 /// <summary>Reads top-level window metadata from the current desktop without contacting Excel or its UI thread.</summary>
 internal static class ExcelProcessWindowProbe
 {
+    internal const string MainKind = "excel-main";
+    internal const string FormKind = "vba-user-form";
     private const int MaximumWindows = 64;
     private static readonly TimeSpan EnumerationBudget = TimeSpan.FromMilliseconds(500);
 
@@ -77,8 +79,8 @@ internal static class ExcelProcessWindowProbe
                 {
                     "#32770" => "dialog",
                     ExcelDialogProbe.VbeWindowClass => "vba-editor",
-                    "XLMAIN" => "excel-main",
-                    "ThunderDFrame" or "ThunderXFrame" => "vba-user-form",
+                    "XLMAIN" => MainKind,
+                    "ThunderDFrame" or "ThunderXFrame" => FormKind,
                     _ => "other"
                 };
                 windows.Add(new(WindowId(window), kind, isVisible,

@@ -47,7 +47,7 @@ public static partial class WorkbookPackageComparison
                     ? throw new InvalidDataException("The selected print area has unsupported formula markup.")
                     : item.Record.Value);
         var reports = new List<WorkbookPrintSheetAudit>();
-        int remaining = 1024;
+        int remaining = 1024, arrayBudget = 1_000_000;
         foreach (var sheet in layout.Sheets)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -81,7 +81,7 @@ public static partial class WorkbookPackageComparison
             });
             try
             {
-                InspectWorksheet(reader, areas, report, remaining, summaryOnly, cancellationToken);
+                InspectWorksheet(reader, areas, report, remaining, summaryOnly, ref arrayBudget, cancellationToken);
             }
             catch (XmlException)
             {
@@ -232,7 +232,7 @@ public static partial class WorkbookPackageComparison
     }
 
     private static void InspectWorksheet(XmlReader reader, PrintRectangle[] areas, WorkbookPrintSheetAudit report,
-        int remaining, bool summaryOnly, CancellationToken token)
+        int remaining, bool summaryOnly, ref int arrayBudget, CancellationToken token)
     {
         reader.MoveToContent();
         if (reader.LocalName != "worksheet")
@@ -260,6 +260,65 @@ public static partial class WorkbookPackageComparison
         var shared = new List<(int Index, uint Group, int Column, int Row)>();
         bool inSheetData = false, inColumns = false, foundData = false, hiddenRow = false, uncertainRow = false;
         int row = 0, lastColumn = 0, lastColumnDefinition = 0;
+        var arrays = new PrintArrays(areas, report);
+        Action<int, int, PrintArray> missing = (memberRow, column, array) =>
+            ReportCell(memberRow, column, null, "array", array.Direct, array.Broken, false, false,
+                memberRow == row && hiddenRow, memberRow == row ? uncertainRow : uncertain.DefaultHiddenRows, null);
+
+        void ReportCell(int cellRow, int column, string? address, string? kind, bool? direct, bool literalBroken,
+            bool cached, bool error, bool rowHidden, bool rowUncertain, uint? groupId)
+        {
+            // A confirmed hidden row or column suffices, even if the other axis is uncertain.
+            bool hidden = rowHidden || hiddenColumns[column];
+            bool visibilityKnown = hidden || !(rowUncertain || uncertain.ContainsColumn(column));
+            if (kind is not null)
+            {
+                report.FormulaCount++;
+                if (!cached)
+                {
+                    report.MissingCaches++;
+                    report.MissingVisibleCache |= visibilityKnown && !hidden;
+                }
+            }
+            if (error)
+            {
+                if (hidden)
+                    report.HiddenErrors++;
+                else if (!visibilityKnown)
+                    report.UnknownVisibilityErrors++;
+                else
+                    report.VisibleErrors++;
+                if (!cached)
+                    report.MarkIncomplete("missingErrorCache");
+            }
+            if (literalBroken)
+                report.BrokenReferenceCells++;
+            if (kind is not null and not "shared" && direct is null)
+                report.MarkIncomplete("unresolvedReference");
+            if (summaryOnly)
+                return;
+            if (cells.Count == remaining)
+            {
+                report.Truncated = true;
+                report.MarkIncomplete("detailsTruncated");
+                return;
+            }
+            if (groupId.HasValue)
+                shared.Add((cells.Count, groupId.Value, column, cellRow));
+            string formulaKind = kind switch
+            {
+                null => "none",
+                "normal" or "shared" or "array" or "dataTable" => kind,
+                _ => "unknown"
+            };
+            cells.Add(new WorkbookPrintCell(address ?? FormattableString.Invariant($"{ArrayColumn(column)}{cellRow}"), formulaKind, error ? "error" : cached ? "present" : "missing",
+                kind == "shared" ? null : direct, rowHidden, hiddenColumns[column])
+            {
+                HasBrokenReferenceToken = literalBroken,
+                VisibilityKnown = visibilityKnown
+            });
+        }
+
         while (reader.Read())
         {
             token.ThrowIfCancellationRequested();
@@ -313,6 +372,7 @@ public static partial class WorkbookPackageComparison
                 int next = reader.GetAttribute("r") is null ? row + 1 : Index(reader, "r", 1_048_576);
                 if (next <= row || next > 1_048_576)
                     throw new InvalidDataException("Invalid or unordered worksheet row.");
+                arrays.Take(next, 0, missing, token);
                 row = next;
                 lastColumn = 0;
                 hiddenRow = Flag(reader, "hidden");
@@ -398,12 +458,27 @@ public static partial class WorkbookPackageComparison
                     }
                 }
             }
-            if (kind is null && !error)
+            var member = arrays.Take(row, column, missing, token);
+            if (kind is null && !error && member is null)
                 continue;
             bool? direct = null;
             if (kind is "normal" or "shared" or "array" && !string.IsNullOrEmpty(formula))
                 direct = DirectReference(formula, report.SheetName);
             bool broken = formula is not null && ContainsBrokenReference(formula);
+            if (member is not null)
+            {
+                if (kind is null)
+                {
+                    kind = "array";
+                    direct = member.Direct;
+                    broken = member.Broken;
+                }
+                else
+                    report.MarkIncomplete("arrayFormula", scanIncomplete: true);
+            }
+            else if (kind == "array")
+                arrays.Add(row, column, sharedRange, group is null && !string.IsNullOrWhiteSpace(formula),
+                    direct, broken, ref arrayBudget);
             uint groupId = 0;
             bool grouped = kind == "shared" && uint.TryParse(group, NumberStyles.None, CultureInfo.InvariantCulture, out groupId);
             bool inScope = areas.Any(area => area.Contains(column, row));
@@ -430,58 +505,10 @@ public static partial class WorkbookPackageComparison
                     report.OutsideErrors++;
                 continue;
             }
-            // A confirmed hidden row or column suffices, even if the other axis is uncertain.
-            bool hidden = hiddenRow || hiddenColumns[column];
-            bool visibilityKnown = hidden || !(uncertainRow || uncertain.ContainsColumn(column));
-            if (kind is not null)
-            {
-                report.FormulaCount++;
-                if (!cached)
-                {
-                    report.MissingCaches++;
-                    report.MissingVisibleCache |= visibilityKnown && !hidden;
-                }
-            }
-            if (error)
-            {
-                if (hidden)
-                    report.HiddenErrors++;
-                else if (!visibilityKnown)
-                    report.UnknownVisibilityErrors++;
-                else
-                    report.VisibleErrors++;
-                if (!cached)
-                    report.MarkIncomplete("missingErrorCache");
-            }
-            // Preserve a literal on a master even if the group cannot be resolved.
-            bool literalBroken = broken && (kind != "shared" || sharedRange is not null);
-            if (literalBroken)
-                report.BrokenReferenceCells++;
-            if (kind is not null and not "shared" && direct is null)
-                report.MarkIncomplete("unresolvedReference");
-            if (summaryOnly)
-                continue;
-            if (cells.Count == remaining)
-            {
-                report.Truncated = true;
-                report.MarkIncomplete("detailsTruncated");
-                continue;
-            }
-            if (grouped)
-                shared.Add((cells.Count, groupId, column, row));
-            string formulaKind = kind switch
-            {
-                null => "none",
-                "normal" or "shared" or "array" or "dataTable" => kind,
-                _ => "unknown"
-            };
-            cells.Add(new WorkbookPrintCell(address, formulaKind, error ? "error" : cached ? "present" : "missing",
-                kind == "shared" ? null : direct, hiddenRow, hiddenColumns[column])
-            {
-                HasBrokenReferenceToken = literalBroken,
-                VisibilityKnown = visibilityKnown
-            });
+            ReportCell(row, column, address, kind, direct, broken && (kind != "shared" || sharedRange is not null),
+                cached, error, hiddenRow, uncertainRow, grouped ? groupId : null);
         }
+        arrays.Take(int.MaxValue, 0, missing, token);
         if (rowsWithoutVisibility is not null)
         {
             for (int i = 0; i < areas.Length; i++)

@@ -715,6 +715,14 @@ Use `--summary-only` (MCP `summary_only: true`, batch `summaryOnly: true`) to sc
 the same scope with empty `cells` arrays. Intentional omission does not set
 `truncated`. Omit the option for the original detail mode.
 
+Array formulas count each selected result cell, even when only the top-left
+cell stores a formula and that cell falls outside the selection. Missing
+members count as missing caches. An invalid or conflicting array extent
+(`arrayFormula`) or exceeding 500,000 members per sheet or 1,000,000 per
+audit across intersecting arrays makes coverage incomplete. Overlap checks also
+limit the sum of all array widths on one sheet to 1,000,000 columns. The limit
+code is `arrayFormulaLimit`.
+
 Read these fields at both workbook and sheet level.
 
 - `scanComplete` indicates coverage of the selected cells and their visibility.
@@ -732,7 +740,7 @@ Read these fields at both workbook and sheet level.
 - `reasonCodes` lists distinct causes of incomplete diagnostics. Scope and
   coverage codes are `noVisibleWorksheets`, `hiddenSheet`, `noPrintArea`,
   `unsupportedPrintArea`, `defaultHiddenRows`, `alternateMarkup`,
-  `missingCellAddress` and `missingSheetData`. Further codes are
+  `missingCellAddress`, `missingSheetData`, `arrayFormula` and `arrayFormulaLimit`. Further codes are
   `unresolvedReference`, `sharedGroupLimit`, `missingErrorCache` and
   `detailsTruncated`. The latter means the detail limit was reached.
 

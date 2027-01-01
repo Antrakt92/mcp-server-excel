@@ -197,19 +197,16 @@ internal abstract class ServiceCommandBase<TSettings> : AsyncCommand<TSettings>
             if (base64Data != null)
             {
                 imageBytes = Convert.FromBase64String(base64Data);
-                using var doc = JsonDocument.Parse(originalData!.ToJsonString());
                 metadata = new Dictionary<string, object?>
                 {
                     ["success"] = true,
                     ["outputPath"] = outputPath,
                     ["sizeBytes"] = imageBytes.Length
                 };
-                if (doc.RootElement.TryGetProperty("width", out var w)) metadata["width"] = w.GetInt32();
-                if (doc.RootElement.TryGetProperty("height", out var h)) metadata["height"] = h.GetInt32();
-                if (doc.RootElement.TryGetProperty("mimeType", out var m)) metadata["mimeType"] = m.GetString();
-                if (doc.RootElement.TryGetProperty("sheetName", out var s)) metadata["sheetName"] = s.GetString();
-                if (doc.RootElement.TryGetProperty("rangeAddress", out var r)) metadata["rangeAddress"] = r.GetString();
-                if (doc.RootElement.TryGetProperty("message", out var message)) metadata["message"] = message.GetString();
+                foreach (var key in new[] { "width", "height" })
+                    if (originalData![key] is { } dimension) metadata[key] = dimension.GetValue<int>();
+                foreach (var key in new[] { "mimeType", "sheetName", "rangeAddress", "formWindowId", "message" })
+                    if (originalData![key] is { } value) metadata[key] = value.GetValue<string>();
             }
             else
             {

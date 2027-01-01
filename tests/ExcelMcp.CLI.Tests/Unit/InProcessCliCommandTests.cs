@@ -93,28 +93,37 @@ public sealed class InProcessCliCommandTests
         Assert.False(result.RootElement.TryGetProperty("data", out _));
     }
 
-    [Fact]
-    public async Task OutputFile_ImageKeepsCompleteBytesAndMetadata()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task OutputFile_ImageKeepsCompleteBytesAndMetadata(bool form)
     {
         var path = Path.Combine(Path.GetTempPath(), $"excelcli-image-{Guid.NewGuid():N}.png");
         var factory = new RecordingClientFactory(new ServiceResponse
         {
             Success = true,
-            Result = """{"success":true,"imageBase64":"AQID","sheetName":"Data","width":1,"height":3,"mimeType":"image/png","message":"Truncated to the top-left portion."}"""
+            Result = form
+                ? """{"success":true,"imageBase64":"AQID","formWindowId":"0xABC","width":1,"height":3,"mimeType":"image/png","message":"Captured VBA form 0xABC (1x3px)."}"""
+                : """{"success":true,"imageBase64":"AQID","sheetName":"Data","width":1,"height":3,"mimeType":"image/png","message":"Truncated to the top-left portion."}"""
         });
         var output = new StringWriter();
         try
         {
             var exit = await Program.RunAsync(
-                ["--quiet", "screenshot", "capture", "--session", "target", "--sheet-name", "Data",
-                    "--range-address", "A1", "--output", path],
+                form
+                    ? ["--quiet", "screenshot", "capture-form", "--session", "target", "--form-window-id", "0xABC", "--output", path]
+                    : ["--quiet", "screenshot", "capture", "--session", "target", "--sheet-name", "Data",
+                        "--range-address", "A1", "--output", path],
                 CreateRuntime(factory, output, new StringWriter()));
             Assert.Equal(0, exit);
             Assert.Equal(new byte[] { 1, 2, 3 }, await File.ReadAllBytesAsync(path));
             using var result = JsonDocument.Parse(output.ToString());
             Assert.True(result.RootElement.GetProperty("success").GetBoolean());
             Assert.Equal(path, result.RootElement.GetProperty("data").GetProperty("outputPath").GetString());
-            Assert.Equal("Truncated to the top-left portion.", result.RootElement.GetProperty("data").GetProperty("message").GetString());
+            var data = result.RootElement.GetProperty("data");
+            Assert.Equal(form ? "0xABC" : "Data", data.GetProperty(form ? "formWindowId" : "sheetName").GetString());
+            Assert.False(data.TryGetProperty(form ? "sheetName" : "formWindowId", out _));
+            Assert.Equal(form ? "Captured VBA form 0xABC (1x3px)." : "Truncated to the top-left portion.", data.GetProperty("message").GetString());
             Assert.DoesNotContain("AQID", output.ToString());
         }
         finally

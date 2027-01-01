@@ -35,6 +35,9 @@ public sealed class GeneratedActionContractTests
             ExcelProcessWindowStatus status = ExcelProcessWindowStatus.Observed) =>
             ScreenshotCommands.RequireForm(new(status, [parent, child]), "B", "A");
         Assert.Equal(form, Check(main, form));
+        Assert.Throws<InvalidOperationException>(() => Check(main with { Kind = "other" }, form));
+        Assert.Throws<InvalidOperationException>(() => ScreenshotCommands.RequireForm(
+            new(ExcelProcessWindowStatus.Observed, [main, form, form]), "B", "A"));
         Assert.Throws<InvalidOperationException>(() => Check(main, form, ExcelProcessWindowStatus.Partial));
         Assert.Throws<InvalidOperationException>(() => Check(main with { IsEnabled = false }, form));
         Assert.Throws<InvalidOperationException>(() => Check(main, form with { IsEnabled = false }));

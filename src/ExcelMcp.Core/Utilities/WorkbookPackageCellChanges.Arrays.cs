@@ -62,18 +62,18 @@ public static partial class WorkbookPackageComparison
                 }
             }
         }
+    }
 
-        private static string ArrayColumn(int column)
+    private static string ArrayColumn(int column)
+    {
+        Span<char> letters = stackalloc char[3];
+        int i = letters.Length;
+        while (column > 0)
         {
-            Span<char> letters = stackalloc char[3];
-            int i = letters.Length;
-            while (column > 0)
-            {
-                column--;
-                letters[--i] = (char)('A' + column % 26);
-                column /= 26;
-            }
-            return new string(letters[i..]);
+            column--;
+            letters[--i] = (char)('A' + column % 26);
+            column /= 26;
         }
+        return new string(letters[i..]);
     }
 }

@@ -130,6 +130,7 @@ public sealed class FormulaValidationSyntaxTests
     [InlineData("XFE1")]
     [InlineData("A1048577")]
     [InlineData("A0")]
+    [InlineData("A1\n")]
     [InlineData("not-an-address")]
     public void InvalidTarget_IsRejectedBeforeValidation(string address) =>
         Assert.Throws<ArgumentException>(() => RangeCommands.ParseCellAddress(address));

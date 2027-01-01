@@ -14,7 +14,8 @@ For an already visible modeless VBA UserForm, request `file_read` with
 Select the intended visible `vba-user-form` by its current `windowId`. Stop if
 the target is ambiguous. Use `screenshot` with `action="capture-form"`,
 `workbook_session_id`, `form_window_id` and optionally `quality="High"`.
-Rediscover after closing or reopening a form. Windows can reuse handles.
+The response includes `formWindowId` instead of a worksheet address, including
+when the CLI writes the image to a file. Rediscover after closing or reopening a form. Windows can reuse handles.
 
 ```powershell
 excelcli session process-diagnostics -s $sessionId --include-windows
