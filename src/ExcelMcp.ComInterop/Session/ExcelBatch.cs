@@ -65,6 +65,7 @@ internal sealed partial class ExcelBatch : IExcelBatch, IExcelBatchTeardownState
     private readonly object _statusLock = new();
     private readonly Lock _readinessLock = new();
     private bool _teardownConfirmed;
+    private ExcelProcessIdentity? _exitGracePeriodUsedFor;
     private bool _staCleanupPending;
     private bool _ownedProcessLeftOpen;
 
@@ -2538,7 +2539,7 @@ internal sealed partial class ExcelBatch : IExcelBatch, IExcelBatchTeardownState
         }
     }
 
-    private void CompleteDispose()
+    private void FinishStaShutdown()
     {
         lock (_statusLock)
         {
@@ -2562,6 +2563,14 @@ internal sealed partial class ExcelBatch : IExcelBatch, IExcelBatchTeardownState
             }
             _teardownCompletion.Task.GetAwaiter().GetResult();
         });
+    }
+
+    private void CompleteDispose()
+    {
+        // Under _disposeLock a second disposal can recheck the same process after Quit.
+        var recheck = _excelProcessIdentity is { } current && _exitGracePeriodUsedFor == current;
+        if (!recheck)
+            FinishStaShutdown();
 
         var ownsProcess = _attachedApplication is null || _quitEmptyOwnedApplication;
         if (_excelProcessIdentity is { } identity && ownsProcess)
@@ -2575,8 +2584,9 @@ internal sealed partial class ExcelBatch : IExcelBatch, IExcelBatchTeardownState
             {
                 // Quit returning does not establish native process exit. Keep
                 // ownership and recoverable teardown state until exit is known.
+                _exitGracePeriodUsedFor = identity;
                 FinalizeOwnedProcessTeardown(identity,
-                    OwnedProcessExitConfirmationHookForTests ?? WaitForOwnedProcessExit,
+                    recheck ? OwnedProcessGuard.TryConfirmExited : OwnedProcessExitConfirmationHookForTests ?? WaitForOwnedProcessExit,
                     RecordAndRetireNativeExit);
             }
         }

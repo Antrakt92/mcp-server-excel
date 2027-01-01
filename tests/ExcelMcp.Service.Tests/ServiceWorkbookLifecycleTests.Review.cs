@@ -1493,8 +1493,10 @@ public sealed partial class ServiceWorkbookLifecycleTests
         });
     }
 
-    [Fact]
-    public async Task Close_UnconfirmedNormalProcessExit_RetainsIdentityAndQuarantinesUntilConfirmed()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Close_UnconfirmedNormalProcessExit_RetainsIdentityAndQuarantinesUntilConfirmed(bool disposeAgain)
     {
         await RunWithCleanupAsync(async (service, directory, sessions) =>
         {
@@ -1537,8 +1539,19 @@ public sealed partial class ServiceWorkbookLifecycleTests
 
                 // Observe this retained native handle's actual exit. No forced
                 // termination or extra Quit/Close is used to satisfy the test.
-                await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(15));
+                // The hook above replaces the production grace period, so wait for it here.
+                await process.WaitForExitAsync().WaitAsync(ProcessTerminationPolicy.NormalGraceTimeout);
                 Assert.True(OwnedProcessGuard.TryConfirmExited(identity));
+                if (disposeAgain)
+                {
+                    // Automatic teardown can follow a failed explicit close. Check the exact
+                    // identity again without starting another full native-exit wait.
+                    Assert.False(owned.OwnedProcessExitConfirmed);
+                    owned.Dispose();
+                    Assert.Single(observed);
+                    Assert.True(owned.OwnedProcessExitConfirmed);
+                    Assert.DoesNotContain(identity, SessionManager.GetTrackedExcelProcesses());
+                }
                 owned.OwnedProcessExitConfirmationHookForTests = null;
                 var retried = await service.ProcessAsync(new ServiceRequest
                 {
