@@ -321,6 +321,41 @@ End Sub";
         Assert.Equal(observed.TotalLineCount, replaced.LineCount);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ScriptCommands_ReplaceProcedure_VerificationFailureWarnsOnlyOnReinsertion(bool reinsert)
+    {
+        string moduleName = reinsert ? "ProcedureReinsertProbe" : "ProcedureBodyProbe";
+        const string original = "Public Sub SpacingProbe()\n    Debug.Print 1\nEnd Sub";
+        const string neighbor = "\n\nPrivate Sub RetainedProbe()\nEnd Sub";
+        string declaration = reinsert ? "Public Sub SpacingProbe(ByVal value As Long)" : "Public Sub SpacingProbe()";
+        var batch = _fixture.BatchToken;
+        Import(batch, moduleName, original + neighbor);
+        var before = RequireSuccess(_scriptCommands.Read(batch, moduleName, "SpacingProbe", "Sub", null, null));
+
+        // VBE removes the second space after Print, so verification fails after the edit.
+        var response = await _fixture.SendForFailureAsync("vba.replace-procedure", new
+        {
+            moduleName,
+            procedureName = "SpacingProbe",
+            procedureKind = "Sub",
+            expectedSourceHash = before.SourceHash,
+            vbaCode = declaration + "\n    Debug.Print  Array(\"a\", \"b\")(0)\nEnd Sub"
+        });
+
+        Assert.Equal("VbaSourceEditException", response.ExceptionType);
+        using var state = JsonDocument.Parse(response.PartialState!);
+        Assert.Equal("verifying", state.RootElement.GetProperty("phase").GetString());
+        Assert.Equal(2, state.RootElement.GetProperty("firstDifferentLine").GetInt32());
+        Assert.Equal("codeSpacing", state.RootElement.GetProperty("mismatchKind").GetString());
+        var after = RequireSuccess(_scriptCommands.View(batch, moduleName));
+        AssertStoredCode(declaration + "\n    Debug.Print Array(\"a\", \"b\")(0)\nEnd Sub" + neighbor, after.Code);
+        Assert.Equal(after.SourceHash, state.RootElement.GetProperty("sourceHash").GetString());
+        Assert.Equal(reinsert, response.ErrorMessage!.Contains("assigned shortcut", StringComparison.OrdinalIgnoreCase));
+        Assert.Equal(reinsert, response.ErrorMessage.Contains("macro options", StringComparison.OrdinalIgnoreCase));
+    }
+
     [Fact]
     public async Task ScriptCommands_ReplaceProcedure_RejectsStaleSourceWithoutChangingIt()
     {
@@ -422,29 +457,41 @@ End Sub";
         const string moduleName = "LongProcedureModule";
         string body = string.Join(
             Environment.NewLine,
-            Enumerable.Range(1, 510).Select(line => $"    Debug.Print {line}"));
+            Enumerable.Range(1, 1100).Select(line => $"    Debug.Print {line}"));
         string code = $"Public Sub LongOne(){Environment.NewLine}{body}{Environment.NewLine}End Sub";
 
         var batch = _fixture.BatchToken;
-        Import(batch, moduleName, code);
+        Import(batch, moduleName, "Option Explicit\r\n" + code + "\r\nPrivate Sub Neighbor()\r\nEnd Sub");
 
         var firstPart = RequireSuccess(_scriptCommands.Read(batch, moduleName, "LongOne", "Sub", null, null));
 
+        Assert.Equal(2, firstPart.StartLine);
+        Assert.Equal(1102, firstPart.TotalLineCount);
         Assert.Equal(500, firstPart.ReturnedLineCount);
         Assert.True(firstPart.HasMore);
         Assert.Equal(firstPart.StartLine + 500, firstPart.NextStartLine);
 
-        var secondPart = RequireSuccess(_scriptCommands.Read(
-            batch,
-            moduleName,
-            null,
-            null,
-            firstPart.NextStartLine,
-            500));
+        // A line-range read reports only that selection. The first read owns the procedure bounds.
+        int endExclusive = firstPart.StartLine + firstPart.TotalLineCount;
+        int cursor = firstPart.NextStartLine!.Value;
+        var pages = new List<string> { firstPart.Code };
+        while (cursor < endExclusive)
+        {
+            int count = Math.Min(500, endExclusive - cursor);
+            var page = RequireSuccess(_scriptCommands.Read(batch, moduleName, null, null, cursor, count));
+            Assert.Equal(cursor, page.StartLine);
+            Assert.Equal(count, page.TotalLineCount);
+            Assert.Equal(count, page.ReturnedLineCount);
+            Assert.False(page.HasMore);
+            Assert.Null(page.NextStartLine);
+            Assert.NotEqual(firstPart.SourceHash, page.SourceHash);
+            pages.Add(page.Code);
+            cursor += page.ReturnedLineCount;
+        }
 
-        Assert.False(secondPart.HasMore);
-        Assert.True(secondPart.ReturnedLineCount > 0);
-        Assert.Contains("End Sub", secondPart.Code);
+        string assembled = string.Join(Environment.NewLine, pages);
+        AssertStoredCode(code, assembled);
+        Assert.Equal(VbaProcedureSource.ComputeHash(assembled), firstPart.SourceHash);
     }
 
     [Fact]
