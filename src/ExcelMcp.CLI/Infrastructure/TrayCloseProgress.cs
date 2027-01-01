@@ -6,7 +6,7 @@ using Sbroenne.ExcelMcp.Service;
 namespace Sbroenne.ExcelMcp.CLI.Infrastructure;
 
 /// <summary>One tray decision can close several sessions before a later close fails or exit interrupts it.</summary>
-internal sealed class TrayCloseProgress
+internal sealed class TrayCloseProgress(IReadOnlyList<SessionDescriptor> snapshot)
 {
     // Only the UI updates progress. Shutdown reads one immutable snapshot on a background thread.
     private volatile string? _shutdownSnapshot;
@@ -23,8 +23,29 @@ internal sealed class TrayCloseProgress
     private static string? Join(string? earlier, string? later) =>
         earlier is null ? later : later is null ? earlier : earlier + Environment.NewLine + later;
 
-    internal static string Name(SessionDescriptor session) =>
-        session.WorkbookName ?? Path.GetFileName(session.FilePath) ?? session.SessionId;
+    internal SessionDescriptor[] OwnedSessions() => snapshot.Where(session => !session.IsAttached).ToArray();
+    internal string Name(SessionDescriptor session) => Name(session, snapshot);
+
+    internal static string Name(SessionDescriptor session, IReadOnlyList<SessionDescriptor> sessions)
+    {
+        static string FileName(SessionDescriptor item) =>
+            item.WorkbookName ?? Path.GetFileName(item.FilePath) ?? item.SessionId;
+        static string? Folder(SessionDescriptor item) => Path.GetFileName(Path.GetDirectoryName(item.FilePath));
+
+        var name = FileName(session);
+        var others = sessions.Where(other => other.SessionId != session.SessionId &&
+            string.Equals(FileName(other), name, StringComparison.OrdinalIgnoreCase)).ToArray();
+        if (others.Length != 0)
+        {
+            var folder = Folder(session);
+            if (!string.IsNullOrEmpty(folder))
+                name += $" — {folder}";
+            if (string.IsNullOrEmpty(folder) || others.Any(other =>
+                string.Equals(Folder(other), folder, StringComparison.OrdinalIgnoreCase)))
+                name += $" [{session.SessionId}]";
+        }
+        return session.IsAttached ? $"{name} (attached)" : name;
+    }
 
     internal void Begin(string sessionId, int remaining) =>
         _shutdownSnapshot = Join(_details,

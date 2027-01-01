@@ -21,11 +21,13 @@ public sealed class CliServiceTrayResponsivenessTests
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var responsive = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var shutdown = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var session = new SessionDescriptor("test-session", "test.xlsx");
         var closeCalls = 0;
         var refreshes = 0;
+        var notices = new List<string>();
         await CliServiceTrayTestHost.RunAsync(
             () => new CliServiceTray(
-                () => { refreshes++; return []; },
+                () => { refreshes++; return [session]; },
                 (_, _) =>
                 {
                     Interlocked.Increment(ref closeCalls);
@@ -37,24 +39,28 @@ public sealed class CliServiceTrayResponsivenessTests
                 {
                     shutdown.TrySetResult();
                     return Task.FromResult<string?>(null);
-                }),
+                },
+                (_, _, _, _) => DialogResult.No,
+                (_, message, _) => notices.Add(message)),
             async tray =>
             {
                 using var timer = new System.Windows.Forms.Timer { Interval = 50 };
-                timer.Tick += (_, _) =>
-                {
-                    if (refreshes >= 2)
-                    {
-                        timer.Stop();
-                        responsive.TrySetResult();
-                    }
-                };
-                timer.Start();
-                var close = tray.CloseSessionAsync("test-session", false);
+                var close = tray.PromptCloseAsync(session);
                 Exception? failure = null;
                 try
                 {
                     await entered.Task.WaitAsync(TimeSpan.FromSeconds(3));
+                    // The initial snapshot and the pre-close identity check are not timer ticks.
+                    var baseline = refreshes;
+                    timer.Tick += (_, _) =>
+                    {
+                        if (refreshes > baseline)
+                        {
+                            timer.Stop();
+                            responsive.TrySetResult();
+                        }
+                    };
+                    timer.Start();
                     await responsive.Task.WaitAsync(TimeSpan.FromSeconds(4));
                     Assert.False(close.IsCompleted);
                     await tray.ExitServiceAsync();
@@ -73,6 +79,7 @@ public sealed class CliServiceTrayResponsivenessTests
                 }
                 if (failure is not null)
                     ExceptionDispatchInfo.Capture(failure).Throw();
+                Assert.Empty(notices);
             });
     }
 

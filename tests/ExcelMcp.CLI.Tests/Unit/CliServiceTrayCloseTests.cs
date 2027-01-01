@@ -1,3 +1,4 @@
+using System.Reflection;
 using Sbroenne.ExcelMcp.CLI.Infrastructure;
 using Sbroenne.ExcelMcp.ComInterop.Session;
 using Sbroenne.ExcelMcp.Service;
@@ -13,6 +14,11 @@ namespace Sbroenne.ExcelMcp.CLI.Tests.Unit;
 [Trait("RequiresExcel", "false")]
 public sealed class CliServiceTrayCloseTests
 {
+    private const BindingFlags InstanceMember = BindingFlags.NonPublic | BindingFlags.Instance;
+
+    private static ContextMenuStrip TrayMenu(CliServiceTray tray) =>
+        Assert.IsType<ContextMenuStrip>(typeof(CliServiceTray).GetField("_contextMenu", InstanceMember)?.GetValue(tray));
+
     [Theory(Timeout = 15000)]
     [InlineData(true, 0L, ToolTipIcon.Info, "saved and closed")]
     [InlineData(false, 0L, ToolTipIcon.Info, "without saving")]
@@ -21,24 +27,94 @@ public sealed class CliServiceTrayCloseTests
     [InlineData(false, 0xC0000409L, ToolTipIcon.Warning, "abnormal")]
     public async Task SingleClose_DistinguishesSaveFromExcelExit(bool save, long? code, ToolTipIcon severity, string text)
     {
+        var session = new SessionDescriptor("a", "a.xlsx");
         var calls = new List<(string, bool)>();
+        var prompts = new List<string>();
         var notices = new List<(string Text, ToolTipIcon Icon)>();
         await CliServiceTrayTestHost.RunAsync(
-            () => new CliServiceTray(() => [],
+            () => new CliServiceTray(() => [session],
                 (id, requested) =>
                 {
                     calls.Add((id, requested));
                     return Task.FromResult(Closed(requested, (uint?)code));
                 },
                 prior => Task.FromResult(prior.ShutdownReport(null)),
+                (message, _, _, _) => { prompts.Add(message); return save ? DialogResult.Yes : DialogResult.No; },
                 notify: (_, message, icon) => notices.Add((message, icon))),
-            tray => tray.CloseSessionAsync("a", save));
+            tray => tray.PromptCloseAsync(session));
 
+        Assert.Contains("a.xlsx", Assert.Single(prompts), StringComparison.Ordinal);
         Assert.Equal([("a", save)], calls);
         var notice = Assert.Single(notices);
         Assert.Equal(severity, notice.Icon);
         Assert.Contains(text, notice.Text, StringComparison.OrdinalIgnoreCase);
         Assert.Contains(save ? "saved" : "without saving", notice.Text, StringComparison.OrdinalIgnoreCase);
+        if (severity == ToolTipIcon.Warning)
+            Assert.Contains("a.xlsx", notice.Text, StringComparison.Ordinal);
+    }
+
+    [Theory(Timeout = 15000)]
+    [InlineData(DialogResult.Cancel)]
+    [InlineData(DialogResult.No)]
+    [InlineData(DialogResult.Yes)]
+    public async Task SingleClose_AttachedMenuItemIdentifiesTheWorkbookAndRejectsChangedOwnership(DialogResult choice)
+    {
+        var sessions = new List<SessionDescriptor>
+        {
+            new("a", Path.Join("Drafts", "R&D.xlsx")),
+            new("b", Path.Join("Final", "R&D.xlsx"), IsAttached: true)
+        };
+        var calls = new List<string>();
+        var prompts = new List<string>();
+        var notices = new List<(string Message, ToolTipIcon Kind)>();
+        await CliServiceTrayTestHost.RunAsync(
+            () => new CliServiceTray(() => sessions,
+                (id, save) => { calls.Add(id); return Task.FromResult(Closed(save, 0)); },
+                _ => Task.FromResult<string?>(null),
+                (message, title, buttons, icon) =>
+                {
+                    Assert.Equal("Close Session", title);
+                    Assert.Equal(MessageBoxButtons.YesNoCancel, buttons);
+                    Assert.Equal(MessageBoxIcon.Warning, icon);
+                    prompts.Add(message);
+                    if (choice != DialogResult.Cancel)
+                        sessions[1] = sessions[1] with { IsAttached = false };
+                    return choice;
+                },
+                (_, message, kind) => notices.Add((message, kind))),
+            tray =>
+            {
+                // Invoke the actual menu command without showing a menu or a message box.
+                var menu = TrayMenu(tray);
+                var rows = Assert.IsType<ToolStripMenuItem>(menu.Items[0]).DropDownItems;
+                var item = Assert.IsType<ToolStripMenuItem>(rows[1]);
+                Assert.Contains("Drafts", rows[0].Text, StringComparison.Ordinal);
+                Assert.Contains("Final", item.Text, StringComparison.Ordinal);
+                Assert.Contains("R&&D.xlsx", item.Text, StringComparison.Ordinal);
+                Assert.Contains("attached", item.Text, StringComparison.OrdinalIgnoreCase);
+                Assert.Contains("R&D.xlsx", item.AccessibleName, StringComparison.Ordinal);
+                Assert.Contains("Final", item.AccessibleDescription, StringComparison.Ordinal);
+                item.DropDownItems[0].PerformClick();
+                return Task.CompletedTask;
+            });
+
+        var prompt = Assert.Single(prompts);
+        Assert.Contains("R&D.xlsx", prompt, StringComparison.Ordinal);
+        Assert.Contains("Final", prompt, StringComparison.Ordinal);
+        Assert.Contains("attached", prompt, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("Yes saves", prompt, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("No closes without saving", prompt, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("Cancel keeps", prompt, StringComparison.OrdinalIgnoreCase);
+        Assert.Empty(calls);
+        if (choice == DialogResult.Cancel)
+            Assert.Empty(notices);
+        else
+        {
+            var notice = Assert.Single(notices);
+            Assert.Equal(ToolTipIcon.Error, notice.Kind);
+            Assert.Contains("changed", notice.Message, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("Final", notice.Message, StringComparison.Ordinal);
+        }
     }
 
     [Theory(Timeout = 15000)]
@@ -66,7 +142,11 @@ public sealed class CliServiceTrayCloseTests
                     return choice;
                 },
                 (_, message, icon) => notices.Add((message, icon))),
-            tray => tray.CloseAllSessionsAsync());
+            tray =>
+            {
+                sessions.Add(new("later", "later.xlsx"));
+                return tray.CloseAllSessionsAsync();
+            });
 
         if (choice == DialogResult.Cancel)
         {
@@ -87,6 +167,148 @@ public sealed class CliServiceTrayCloseTests
         Assert.Contains("without saving", prompt, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("attached", prompt, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("b.xlsx", prompt, StringComparison.Ordinal);
+        Assert.DoesNotContain("later.xlsx", prompt, StringComparison.Ordinal);
+    }
+
+    [Fact(Timeout = 15000)]
+    public async Task CloseAll_DistinguishesSameNameAndAttachedWorkbookBeforeDiscard()
+    {
+        var prompts = new List<string>();
+        var requests = new List<string>();
+        var notices = new List<string>();
+        var root = Path.GetTempPath();
+        var menuVisible = false;
+        List<SessionDescriptor> sessions =
+        [
+            new("north", Path.Join(root, "Drafts", "R&D.xlsx")),
+            new("south", Path.Join(root, "Final", "R&D.xlsx"), IsAttached: true)
+        ];
+        await CliServiceTrayTestHost.RunAsync(
+            () => new CliServiceTray(() => sessions,
+                (id, save) => { requests.Add(id); return Task.FromResult(Closed(save, 0)); },
+                prior => Task.FromResult(prior.ShutdownReport(null)),
+                (text, _, _, _) => { prompts.Add(text); return DialogResult.Cancel; },
+                (_, message, _) => notices.Add(message),
+                isMenuVisible: () => menuVisible),
+            tray =>
+            {
+                // Exercise the real event handlers without displaying a popup or moving focus.
+                var menu = TrayMenu(tray);
+                var timer = Assert.IsType<System.Windows.Forms.Timer>(
+                    typeof(CliServiceTray).GetField("_refreshTimer", InstanceMember)?.GetValue(tray));
+                var tick = timer.GetType().GetMethod("OnTick", InstanceMember)!;
+                var opening = typeof(ToolStripDropDown).GetMethod("OnOpening", InstanceMember)!;
+                var rows = Assert.IsType<ToolStripMenuItem>(menu.Items[0]).DropDownItems;
+                sessions.Reverse();
+                tick.Invoke(timer, [EventArgs.Empty]);
+                Assert.Contains("Final", rows[0].Text, StringComparison.Ordinal);
+                sessions.Reverse();
+                opening.Invoke(menu, [new System.ComponentModel.CancelEventArgs()]);
+                menuVisible = true;
+                var selected = Assert.IsType<ToolStripMenuItem>(rows[1]);
+                Assert.Contains("Final", selected.Text, StringComparison.Ordinal);
+                var close = selected.DropDownItems[0];
+                sessions.Reverse();
+                sessions.Add(new("east", Path.Join(root, "E", "Copies", "R&D.xlsx")));
+                sessions.Add(new("west", Path.Join(root, "W", "Copies", "R&D.xlsx")));
+                tick.Invoke(timer, [EventArgs.Empty]);
+                tick.Invoke(timer, [EventArgs.Empty]);
+                Assert.Same(selected, rows[1]);
+                Assert.Same(close, selected.DropDownItems[0]);
+                Assert.Contains("Final", selected.Text, StringComparison.Ordinal);
+
+                menuVisible = false;
+                opening.Invoke(menu, [new System.ComponentModel.CancelEventArgs()]);
+                Assert.Contains("Final", rows[0].Text, StringComparison.Ordinal);
+                Assert.Contains("Drafts", rows[1].Text, StringComparison.Ordinal);
+                Assert.Contains("east", rows[2].Text, StringComparison.Ordinal);
+                Assert.Contains("west", rows[3].Text, StringComparison.Ordinal);
+                return tray.CloseAllSessionsAsync();
+            });
+
+        var prompt = Assert.Single(prompts);
+        Assert.Contains("Drafts", prompt, StringComparison.Ordinal);
+        Assert.Contains("Final", prompt, StringComparison.Ordinal);
+        Assert.Contains("east", prompt, StringComparison.Ordinal);
+        Assert.Contains("west", prompt, StringComparison.Ordinal);
+        Assert.Contains("R&D.xlsx", prompt, StringComparison.Ordinal);
+        Assert.Contains("attached", prompt, StringComparison.OrdinalIgnoreCase);
+        Assert.Empty(requests);
+        Assert.Empty(notices);
+    }
+
+    [Theory(Timeout = 15000)]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task CloseAll_StopsAtChangedSelection(bool duringFirstClose, bool exit)
+    {
+        var second = new SessionDescriptor("b", "second.xlsx");
+        var calls = new List<string>();
+        var notices = new List<(string Message, ToolTipIcon Kind)>();
+        void Replace() => second = second with { FilePath = "changed.xlsx" };
+        await CliServiceTrayTestHost.RunAsync(
+            () => new CliServiceTray(() => [new("a", "first.xlsx"), second],
+                (id, save) =>
+                {
+                    calls.Add(id);
+                    if (duringFirstClose && id == "a") Replace();
+                    return Task.FromResult(Closed(save, 0xC0000409u));
+                },
+                _ => { calls.Add("shutdown"); return Task.FromResult<string?>(null); },
+                (_, _, _, _) =>
+                {
+                    if (!duringFirstClose) Replace();
+                    return exit ? DialogResult.Yes : DialogResult.No;
+                },
+                (_, message, kind) => notices.Add((message, kind))),
+            tray => exit ? tray.ExitServiceAsync() : tray.CloseAllSessionsAsync());
+
+        Assert.Equal<string>(duringFirstClose ? ["a"] : [], calls);
+        var notice = Assert.Single(notices);
+        Assert.Equal(ToolTipIcon.Error, notice.Kind);
+        Assert.Contains("second.xlsx", notice.Message, StringComparison.Ordinal);
+        Assert.Contains("changed", notice.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains(duringFirstClose ? "1 closed" : "0 closed", notice.Message, StringComparison.OrdinalIgnoreCase);
+        if (duringFirstClose)
+        {
+            Assert.Contains("first.xlsx", notice.Message, StringComparison.Ordinal);
+            Assert.Contains("abnormal", notice.Message, StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+    [Theory(Timeout = 15000)]
+    [InlineData(DialogResult.Yes)]
+    [InlineData(DialogResult.No)]
+    public async Task Exit_DoesNotShutDownAnOwnedSessionAddedAfterTheDecision(DialogResult choice)
+    {
+        var sessions = new List<SessionDescriptor> { new("a", "a.xlsx") };
+        var calls = new List<string>();
+        var notices = new List<(string Message, ToolTipIcon Kind)>();
+        await CliServiceTrayTestHost.RunAsync(
+            () => new CliServiceTray(() => sessions,
+                (id, save) =>
+                {
+                    calls.Add(id);
+                    sessions.Add(new("b", "b.xlsx"));
+                    return Task.FromResult(Closed(save, 0xC0000409u));
+                },
+                _ => { calls.Add("shutdown"); return Task.FromResult<string?>(null); },
+                (_, _, _, _) =>
+                {
+                    if (choice == DialogResult.No) sessions.Add(new("b", "b.xlsx"));
+                    return choice;
+                },
+                (_, message, kind) => notices.Add((message, kind))),
+            tray => tray.ExitServiceAsync());
+
+        Assert.Equal<string>(choice == DialogResult.Yes ? ["a"] : [], calls);
+        var notice = Assert.Single(notices);
+        Assert.Equal(ToolTipIcon.Error, notice.Kind);
+        Assert.Contains("changed", notice.Message, StringComparison.OrdinalIgnoreCase);
+        if (choice == DialogResult.Yes)
+            Assert.Contains("abnormal", notice.Message, StringComparison.OrdinalIgnoreCase);
     }
 
     [Theory(Timeout = 15000)]
@@ -113,7 +335,7 @@ public sealed class CliServiceTrayCloseTests
                 (_, message, icon) => notices.Add((message, icon))),
             tray => action switch
             {
-                "single" => tray.CloseSessionAsync("b", true),
+                "single" => tray.PromptCloseAsync(new SessionDescriptor("b", "b.xlsx")),
                 "all" => tray.CloseAllSessionsAsync(),
                 _ => tray.ExitServiceAsync()
             });
@@ -162,14 +384,16 @@ public sealed class CliServiceTrayCloseTests
     [Fact(Timeout = 15000)]
     public async Task SingleClose_WhenAnotherClientAlreadySaved_DoesNotClaimDiscard()
     {
+        var session = new SessionDescriptor("a", "a.xlsx");
         var notices = new List<string>();
         await CliServiceTrayTestHost.RunAsync(
-            () => new CliServiceTray(() => [],
+            () => new CliServiceTray(() => [session],
                 (id, _) => Task.FromResult(ExcelMcpService.AlreadyClosedResponse(
                     new ServiceRequest { Command = "session.close", SessionId = id }, saved: true)),
                 prior => Task.FromResult(prior.ShutdownReport(null)),
+                (_, _, _, _) => DialogResult.No,
                 notify: (_, message, _) => notices.Add(message)),
-            tray => tray.CloseSessionAsync("a", false));
+            tray => tray.PromptCloseAsync(session));
 
         var notice = Assert.Single(notices);
         Assert.Contains("already closed", notice, StringComparison.OrdinalIgnoreCase);
