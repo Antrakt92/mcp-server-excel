@@ -1919,6 +1919,72 @@ public sealed partial class ServiceWorkbookLifecycleTests
     }
 
     [Theory]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public async Task Shutdown_AttachedReadinessCheck_DetachesOnlyAfterInspectionFinishes(
+        bool tracked, bool finishDuringShutdown)
+    {
+        await RunWithCleanupAsync(async (service, directory, sessions) =>
+        {
+            var ownedId = await CreateSessionAsync(service, Path.Join(directory, "readiness-owner.xlsx"));
+            sessions[ownedId] = 0;
+            var owned = Assert.IsType<ExcelBatch>(service.SessionManager.GetSession(ownedId));
+            var name = owned.Execute((context, _) => AddReviewWorkbook(context.App, "preserve inspection"));
+            var attachedId = await AttachReviewWorkbookAsync(service, await DiscoverReviewWorkbookAsync(service, name));
+            sessions[attachedId] = 0;
+            var attached = Assert.IsType<AttachedWorkbookBatch>(service.SessionManager.GetSession(attachedId));
+            var owner = attached.Owner;
+            var identity = Assert.IsType<ExcelProcessIdentity>(owner.ProcessIdentity);
+            await CloseSessionAsync(service, ownedId, save: false);
+            sessions.TryRemove(ownedId, out _);
+            if (!tracked)
+                SessionManager.UntrackExcelProcess(identity);
+
+            using var release = new ManualResetEventSlim();
+            owner.BeforeRefreshStateReadHookForTests = () =>
+                Assert.True(release.Wait(TimeSpan.FromSeconds(10)), "Readiness check was not released.");
+            string? report;
+            try
+            {
+                Assert.Equal(WorkbookRefreshState.Unknown, attached.GetRefreshState());
+                var inspection = Assert.IsAssignableFrom<Task>(owner.RefreshStateReadTaskForTests);
+                Assert.False(inspection.IsCompleted);
+                Assert.False(owner.OperationStatus.ExecutionPending);
+
+                if (finishDuringShutdown)
+                    owner.BeforeDetachReadinessWaitHookForTests = release.Set;
+                report = await Task.Run(service.RequestShutdown).WaitAsync(TimeSpan.FromSeconds(5));
+                Assert.Equal(finishDuringShutdown, release.IsSet);
+            }
+            finally
+            {
+                release.Set();
+                owner.BeforeDetachReadinessWaitHookForTests = null;
+                owner.BeforeRefreshStateReadHookForTests = null;
+                if (!tracked)
+                    SessionManager.TrackExcelProcess(identity);
+                if (owner.RefreshStateReadTaskForTests is { } inspection)
+                    await inspection.WaitAsync(TimeSpan.FromSeconds(5));
+            }
+
+            if (!finishDuringShutdown)
+            {
+                Assert.Contains("still pending", report, StringComparison.Ordinal);
+                Assert.True(service.SessionManager.HasActiveConnections);
+                Assert.Same(attached, service.SessionManager.GetSession(attachedId));
+                Assert.Equal("preserve inspection", ReadMarker(attached));
+                return;
+            }
+
+            Assert.True(report is null, report);
+            Assert.False(service.SessionManager.HasActiveConnections);
+            sessions.TryRemove(attachedId, out _);
+            await VerifyHandedOverWorkbookAsync(name, identity, "preserve inspection");
+        });
+    }
+
+    [Theory]
     [InlineData(false, true)]
     [InlineData(true, true)]
     [InlineData(false, false)]
@@ -2160,18 +2226,7 @@ public sealed partial class ServiceWorkbookLifecycleTests
             }
 
             Assert.Equal(ExcelNativeProcessState.Alive, observer.Observe().State);
-            using var verifier = new ExcelMcpService();
-            var survivor = await DiscoverReviewWorkbookAsync(verifier, name);
-            Assert.False(survivor.GetProperty("saved").GetBoolean());
-            var survivorId = await AttachReviewWorkbookAsync(verifier, survivor);
-            try
-            {
-                Assert.Equal("preserve late work", await ReadMarkerAsync(verifier, survivorId));
-            }
-            finally
-            {
-                await CloseSessionAsync(verifier, survivorId, save: false);
-            }
+            await VerifyHandedOverWorkbookAsync(name, identity, "preserve late work");
         });
     }
 
@@ -2436,18 +2491,7 @@ public sealed partial class ServiceWorkbookLifecycleTests
                 connection.BeforeEmptyApplicationDetachHookForTests = null;
             }
 
-            using var verifier = new ExcelMcpService();
-            var survivor = await DiscoverReviewWorkbookAsync(verifier, Assert.IsType<string>(newName));
-            Assert.False(survivor.GetProperty("saved").GetBoolean());
-            var survivorSession = await AttachReviewWorkbookAsync(verifier, survivor);
-            try
-            {
-                Assert.Equal("late unsaved", await ReadMarkerAsync(verifier, survivorSession));
-            }
-            finally
-            {
-                await CloseSessionAsync(verifier, survivorSession, save: false);
-            }
+            await VerifyHandedOverWorkbookAsync(Assert.IsType<string>(newName), Assert.IsType<ExcelProcessIdentity>(connection.ProcessIdentity), "late unsaved");
         });
     }
 
@@ -2683,6 +2727,16 @@ public sealed partial class ServiceWorkbookLifecycleTests
             ComUtilities.Release(ref workbooks);
         }
     }
+
+    private static Task VerifyHandedOverWorkbookAsync(string name, ExcelProcessIdentity identity, string marker) =>
+        RunWithCleanupAsync(async (verifier, _, sessions) =>
+        {
+            var workbook = await DiscoverReviewWorkbookAsync(verifier, name, identity);
+            var id = await AttachReviewWorkbookAsync(verifier, workbook);
+            sessions[id] = 0;
+            Assert.False(workbook.GetProperty("saved").GetBoolean());
+            Assert.Equal(marker, await ReadMarkerAsync(verifier, id));
+        });
 
     private static async Task<JsonElement> DiscoverReviewWorkbookAsync(
         ExcelMcpService service, string name, ExcelProcessIdentity? identity = null)

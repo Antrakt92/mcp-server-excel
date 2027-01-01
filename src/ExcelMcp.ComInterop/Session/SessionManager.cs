@@ -724,9 +724,8 @@ public sealed class SessionManager : IDisposable
 
         try
         {
-            if (!TryConfirmFailedTeardown(application)
-                && (!quitIfEmpty || !application.QuitOwnedApplicationIfEmpty()))
-                application.DetachApplication();
+            if (!TryConfirmFailedTeardown(application))
+                application.DetachApplication(quitIfEmpty);
             if (OwnedProcessGuard.TryConfirmExited(identity))
                 UntrackExcelProcess(identity);
             foreach (var (sessionId, session) in _activeSessions.ToArray())

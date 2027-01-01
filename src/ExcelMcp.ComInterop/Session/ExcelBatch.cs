@@ -112,6 +112,7 @@ internal sealed partial class ExcelBatch : IExcelBatch, IExcelBatchTeardownState
 
     internal static Action? WorkItemQueuedHookForTests { get; set; }
     internal Action? BeforeRefreshStateReadHookForTests { get; set; }
+    internal Action? BeforeDetachReadinessWaitHookForTests { get; set; }
     internal Task<WorkbookRefreshState>? RefreshStateReadTaskForTests => _readinessTask;
     internal Action? BeforeVisibilitySnapshotPublicationHookForTests { get; set; }
     internal static Action<ExcelBatch>? BeforeStartupVisibilityPublicationHookForTests { get; set; }
@@ -510,7 +511,7 @@ internal sealed partial class ExcelBatch : IExcelBatch, IExcelBatchTeardownState
 
     }
 
-    internal void DetachApplication()
+    internal void DetachApplication(bool quitIfEmpty = false)
     {
         if (_attachedApplication is null)
             throw new InvalidOperationException("Only an attached application can be detached.");
@@ -520,17 +521,37 @@ internal sealed partial class ExcelBatch : IExcelBatch, IExcelBatchTeardownState
                 return;
             lock (_readinessLock)
             {
-                lock (_statusLock)
+                if (_disposed == 0)
                 {
-                    if (_disposed == 0)
+                    WaitForReadinessInspectionBeforeDetach();
+                    ThrowIfApplicationWorkPending();
+                    var quit = quitIfEmpty && CanQuitEmptyOwnedApplication();
+                    lock (_statusLock)
                     {
                         ThrowIfApplicationWorkPending();
+                        _quitEmptyOwnedApplication = quit;
                         Interlocked.Exchange(ref _disposed, 1);
                     }
                 }
             }
             CompleteDispose();
         }
+    }
+
+    // A status request can return Unknown after 200 ms while its STA read
+    // is still finishing. Hold _readinessLock to exclude new probes. The read
+    // may need _statusLock. Never wait for a user operation here.
+    private void WaitForReadinessInspectionBeforeDetach()
+    {
+        if (!_startupCompletion.IsCompletedSuccessfully || OperationStatus.ExecutionPending
+            || _readinessTask is not { IsCompleted: false } inspection)
+            return;
+
+        BeforeDetachReadinessWaitHookForTests?.Invoke();
+        if (Task.WaitAny([inspection], TimeSpan.FromSeconds(1)) < 0)
+            throw new ExcelBusyException(
+                "Cannot disconnect: Excel readiness inspection is still pending. The session remains connected.");
+        inspection.GetAwaiter().GetResult();
     }
 
     private void ThrowIfApplicationWorkPending()
@@ -543,17 +564,15 @@ internal sealed partial class ExcelBatch : IExcelBatch, IExcelBatchTeardownState
         }
     }
 
-    internal bool QuitOwnedApplicationIfEmpty()
+    private bool CanQuitEmptyOwnedApplication()
     {
-        if (_disposed != 0 || _attachedApplication is null
-            || _excelProcessIdentity is not { } identity
+        if (_excelProcessIdentity is not { } identity
             || !SessionManager.IsExcelProcessTracked(identity)
             || !IsExcelProcessAlive())
         {
             return false;
         }
 
-        ThrowIfApplicationWorkPending();
         RecoverTimedOutOperation();
         var empty = ExcelBatchWait.Execute(this, TimeSpan.FromSeconds(2), (_, _) =>
         {
@@ -574,10 +593,8 @@ internal sealed partial class ExcelBatch : IExcelBatch, IExcelBatchTeardownState
         if (!empty)
             return false;
 
-        _quitEmptyOwnedApplication = true;
         if (BeforeEmptyApplicationDetachHookForTests is { } beforeDetach)
             Execute((_, _) => beforeDetach(_excel!));
-        DetachApplication();
         return true;
     }
 
