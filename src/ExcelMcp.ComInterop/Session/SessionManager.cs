@@ -709,7 +709,8 @@ public sealed class SessionManager : IDisposable
     }
 
     private void ReleaseDiscoveryConnection(
-        ExcelProcessIdentity identity, ExcelBatch application, bool quitIfEmpty = false)
+        ExcelProcessIdentity identity, ExcelBatch application, bool quitIfEmpty = false,
+        IReadOnlyList<string>? workbookIds = null)
     {
         lock (_filePathReservationLock)
         {
@@ -725,7 +726,7 @@ public sealed class SessionManager : IDisposable
         try
         {
             if (!TryConfirmFailedTeardown(application))
-                application.DetachApplication(quitIfEmpty);
+                application.DetachApplication(quitIfEmpty, workbookIds);
             if (OwnedProcessGuard.TryConfirmExited(identity))
                 UntrackExcelProcess(identity);
             foreach (var (sessionId, session) in _activeSessions.ToArray())
@@ -1750,7 +1751,9 @@ public sealed class SessionManager : IDisposable
     /// </summary>
     /// <param name="sessionId">Session ID</param>
     /// <returns>Validation result with details about any blocking conditions</returns>
-    public CloseValidationResult ValidateClose(string sessionId)
+    public CloseValidationResult ValidateClose(string sessionId) => ValidateClose(sessionId, release: null);
+
+    internal CloseValidationResult ValidateClose(string sessionId, ReleaseReadiness? release)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
 
@@ -1780,7 +1783,10 @@ public sealed class SessionManager : IDisposable
             {
                 BlockingMessage = quarantine
             };
-        var refreshState = GetRefreshState(batch);
+        var refreshState = release is not null && GetExecutionOwner(batch) is { } owner
+            ? owner.GetReleaseState(release, (batch as AttachedWorkbookBatch)?.WorkbookId)
+            : GetRefreshState(batch);
+        release?.Record(batch, refreshState);
         var isVisible = IsExcelVisible(sessionId);
 
         if (refreshState == WorkbookRefreshState.DialogOpen)
@@ -2530,9 +2536,11 @@ public sealed class SessionManager : IDisposable
     /// <para>Excel COM objects must be disposed on their STA threads. Parallel disposal causes deadlocks.</para>
     /// </remarks>
     /// <exception cref="AggregateException">One or more sessions could not be safely released.</exception>
+    public void Dispose() => DisconnectSessions(null);
+
     [System.Diagnostics.CodeAnalysis.SuppressMessage("ErrorHandling", "EXL002",
         Justification = "All per-session handover and teardown failures are collected with their original exception and thrown as AggregateException after attempting the remaining sessions.")]
-    public void Dispose()
+    internal void DisconnectSessions(ReleaseReadiness? release)
     {
         KeyValuePair<string, IExcelBatch>[] sessions;
         KeyValuePair<ExcelProcessIdentity, ExcelBatch>[] attachedApplications;
@@ -2563,16 +2571,22 @@ public sealed class SessionManager : IDisposable
                     throw new ExcelBusyException("Cannot disconnect while a workbook close is active. Its session remains connected.");
                 }
 
-                if (sessions.Any(entry => entry.Value is AttachedWorkbookBatch attached
-                    && ReferenceEquals(attached.Owner, application)
-                    && GetActiveOperationCount(entry.Key) > 0))
+                List<string>? workbookIds = null;
+                foreach (var (sessionId, session) in sessions)
                 {
-                    throw new ExcelBusyException(
-                        "Cannot disconnect while a workbook operation is active. Its session remains connected.");
+                    if (session is not AttachedWorkbookBatch attached || !ReferenceEquals(attached.Owner, application))
+                        continue;
+                    if (GetActiveOperationCount(sessionId) > 0)
+                        throw new ExcelBusyException(
+                            "Cannot disconnect while a workbook operation is active. Its session remains connected.");
+                    workbookIds ??= [];
+                    if (release?.Checked(attached) != true)
+                        workbookIds.Add(attached.WorkbookId);
                 }
                 ReleaseDiscoveryConnection(identity, application,
                     quitIfEmpty: !sessions.Any(entry => entry.Value is ExcelBatch owned
-                        && owned.ProcessIdentity == identity));
+                        && owned.ProcessIdentity == identity),
+                    workbookIds: workbookIds);
             }
             catch (Exception ex)
             {

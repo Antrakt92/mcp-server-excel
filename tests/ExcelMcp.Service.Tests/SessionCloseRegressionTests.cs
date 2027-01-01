@@ -364,6 +364,7 @@ public sealed partial class SessionCloseRegressionTests
     [InlineData((int)WorkbookRefreshState.DialogOpen, true)]
     [InlineData((int)WorkbookRefreshState.Refreshing, true)]
     [InlineData((int)WorkbookRefreshState.Busy, true)]
+    [InlineData((int)WorkbookRefreshState.Unknown, true)]
     [InlineData((int)WorkbookRefreshState.DialogOpen, true, true)]
     public async Task WorkerShutdown_ChecksLiveReadinessBeforeRetainingOrReleasing(
         int state, bool busyAtShutdown, bool probeFails = false)
@@ -428,8 +429,12 @@ public sealed partial class SessionCloseRegressionTests
                 }
                 else
                 {
-                    Assert.Contains(batch.RefreshState == WorkbookRefreshState.Refreshing
-                        ? "data refresh" : "Excel is busy", stop.PartialState);
+                    Assert.Contains(batch.RefreshState switch
+                    {
+                        WorkbookRefreshState.Refreshing => "data refresh",
+                        WorkbookRefreshState.Unknown => "readiness could not be confirmed",
+                        _ => "Excel is busy"
+                    }, stop.PartialState);
                 }
 
                 var retained = await worker.ExecuteAsync(new ServiceRequest { Command = "session.list" }, CancellationToken.None);
@@ -487,19 +492,41 @@ public sealed partial class SessionCloseRegressionTests
         }
     }
 
+    [Fact(Timeout = 15000)]
+    public Task WorkerRelease_DiscardsUnknownReadinessWhenInventoryChanges()
+    {
+        var batch = new FakeBatch { WorkbookPath = CreateFakeWorkbookPath() };
+        return WithReleaseWorkerAsync(batch, ownsExcel: true, async (service, host, worker) =>
+        {
+            var attempts = 0;
+            host.AfterOperationStatusCaptureForTests = () =>
+            {
+                if (++attempts == 1)
+                {
+                    // A change during the first scan invalidates its inconclusive answer.
+                    RegisterSession(service, "second", new FakeBatch { WorkbookPath = CreateFakeWorkbookPath() },
+                        addKnownSessionId: true);
+                    batch.RefreshState = WorkbookRefreshState.Unknown;
+                }
+                else
+                    batch.RefreshState = WorkbookRefreshState.Ready;
+            };
+
+            var response = await worker.ReleaseAsync(CancellationToken.None);
+            Assert.Equal(2, attempts);
+            Assert.True(response.Success, response.ErrorMessage);
+            Assert.Null(response.PartialState);
+            Assert.True(worker.Registration.ReleaseConfirmed);
+            Assert.Equal(1, batch.DisposeCalls);
+        });
+    }
+
     [Theory(Timeout = 15000)]
     [InlineData(false)]
     [InlineData(true)]
     [InlineData(true, true)]
-    public async Task WorkerShutdown_UnconfirmedReleaseKeepsItsRecoveryRegistration(bool ownsExcel, bool lateDialog = false)
+    public Task WorkerShutdown_UnconfirmedReleaseKeepsItsRecoveryRegistration(bool ownsExcel, bool lateDialog = false)
     {
-        var directory = Directory.CreateTempSubdirectory("excelmcp-worker-release-");
-        var registry = new WorkerRegistry(directory.FullName);
-        var identity = WorkerProcess.Current;
-        var registration = new WorkerRegistration($"excelmcp-worker-{Guid.NewGuid():N}", identity, identity,
-            "generation", WorkerRegistry.Build, new ExcelProcessIdentity(identity.ProcessId, identity.StartedAtUtcFileTime),
-            OwnsExcel: ownsExcel);
-        using var service = new ExcelMcpService();
         var batch = new FakeBatch
         {
             WorkbookPath = CreateFakeWorkbookPath(),
@@ -515,12 +542,8 @@ public sealed partial class SessionCloseRegressionTests
                     batch.RefreshState = WorkbookRefreshState.DialogOpen;
             };
         }
-        RegisterSession(service, "retained", batch, addKnownSessionId: true);
-        using var host = new ExcelWorkerHost(registration, service, registry);
-        var run = host.RunAsync();
-        try
+        return WithReleaseWorkerAsync(batch, ownsExcel, async (_, _, worker) =>
         {
-            var worker = new ExcelWorkerClient(registration, identity, registration.Generation);
             var details = new List<string>();
             var response = await worker.ReleaseAsync(CancellationToken.None, onDialog: details.Add);
             Assert.True(response.Success);
@@ -538,10 +561,33 @@ public sealed partial class SessionCloseRegressionTests
                 Assert.Contains("Synthetic Excel teardown remains unconfirmed.", response.PartialState);
                 Assert.Equal(1, batch.DisposeCalls);
             }
+        });
+    }
+
+    private static async Task WithReleaseWorkerAsync(
+        FakeBatch batch, bool ownsExcel, Func<ExcelMcpService, ExcelWorkerHost, ExcelWorkerClient, Task> verify)
+    {
+        var directory = Directory.CreateTempSubdirectory("excelmcp-worker-release-");
+        var registry = new WorkerRegistry(directory.FullName);
+        var identity = WorkerProcess.Current;
+        var registration = new WorkerRegistration($"excelmcp-worker-{Guid.NewGuid():N}", identity, identity,
+            "generation", WorkerRegistry.Build, new ExcelProcessIdentity(identity.ProcessId, identity.StartedAtUtcFileTime),
+            OwnsExcel: ownsExcel);
+        using var service = new ExcelMcpService();
+        RegisterSession(service, "retained", batch, addKnownSessionId: true);
+        using var host = new ExcelWorkerHost(registration, service, registry);
+        var run = host.RunAsync();
+        try
+        {
+            var worker = new ExcelWorkerClient(registration, identity, registration.Generation);
+            await verify(service, host, worker);
             await run.WaitAsync(TimeSpan.FromSeconds(5));
 
-            Assert.Equal(registration, registry.Read(registration.PipeName));
-            Assert.Equal(registration, Assert.Single(registry.Read()));
+            if (!worker.Registration.ReleaseConfirmed)
+            {
+                Assert.Equal(registration, registry.Read(registration.PipeName));
+                Assert.Equal(registration, Assert.Single(registry.Read()));
+            }
         }
         finally
         {

@@ -9,6 +9,50 @@ internal enum WorkbookRefreshState
     DialogOpen
 }
 
+// One deadline covers the final worker snapshot, even for several workbooks sharing a single STA.
+// A quarantined close has no live readiness read and must still be able to reconcile its exit.
+internal sealed class ReleaseReadiness
+{
+    private readonly long _started = System.Diagnostics.Stopwatch.GetTimestamp();
+    private readonly HashSet<AttachedWorkbookBatch> _checked = new(ReferenceEqualityComparer.Instance);
+    internal bool Unconfirmed { get; private set; }
+
+    internal void Record(IExcelBatch batch, WorkbookRefreshState state)
+    {
+        if (state == WorkbookRefreshState.Ready && batch is AttachedWorkbookBatch attached)
+            _checked.Add(attached);
+        if (state != WorkbookRefreshState.Unknown)
+            return;
+
+        // A late failed open remains listed for cleanup. Its exited process can no longer answer COM.
+        if (batch is ExcelBatch
+            {
+                HasFailedStartup: true, OperationStatus.ExecutionPending: false,
+                ProcessIdentity: { } identity
+            } && OwnedProcessGuard.TryConfirmExited(identity))
+            return;
+        Unconfirmed = true;
+    }
+
+    internal bool Checked(AttachedWorkbookBatch attached) => _checked.Contains(attached);
+
+    internal void DiscardSnapshot()
+    {
+        // The retry shares the original deadline, but none of the discarded observations.
+        Unconfirmed = false;
+        _checked.Clear();
+    }
+
+    internal TimeSpan Remaining
+    {
+        get
+        {
+            var remaining = TimeSpan.FromSeconds(1) - System.Diagnostics.Stopwatch.GetElapsedTime(_started);
+            return remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero;
+        }
+    }
+}
+
 internal interface IExcelBatchRefreshState
 {
     WorkbookRefreshState GetRefreshState();

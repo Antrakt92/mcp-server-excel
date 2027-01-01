@@ -135,7 +135,7 @@ public sealed class ExcelMcpService : IDisposable
 
     /// <summary>
     /// Runs the service in-process, listening for commands on the named pipe.
-    /// This method blocks until shutdown is requested via <see cref="RequestShutdown"/>.
+    /// This method blocks until shutdown is requested via <see cref="RequestShutdown()"/>.
     /// </summary>
     /// <param name="pipeName">The named pipe to listen on.</param>
     public Task RunAsync(string pipeName) =>
@@ -145,11 +145,13 @@ public sealed class ExcelMcpService : IDisposable
     /// Shuts down Excel sessions and stops the service, even when an Excel process cannot be
     /// confirmed. Returns null, or a report of each Excel process left as it is.
     /// </summary>
-    public string? RequestShutdown()
+    public string? RequestShutdown() => RequestShutdown(null);
+
+    internal string? RequestShutdown(ReleaseReadiness? release)
     {
         lock (_shutdownLock)
         {
-            var report = ShutDownSessions();
+            var report = ShutDownSessions(release);
             _daemonHost.RequestShutdown();
             return report;
         }
@@ -157,14 +159,14 @@ public sealed class ExcelMcpService : IDisposable
 
     [System.Diagnostics.CodeAnalysis.SuppressMessage("ErrorHandling", "EXL002",
         Justification = "Shutdown is a failure-transport boundary: each session failure, with its Excel process, is returned to the caller as a report while the service still stops. Excel is left as it is.")]
-    private string? ShutDownSessions()
+    private string? ShutDownSessions(ReleaseReadiness? release = null)
     {
         if (_shuttingDown)
             return _shutdownReport;
         _shuttingDown = true;
         try
         {
-            _sessionManager.Dispose();
+            _sessionManager.DisconnectSessions(release);
             return null;
         }
         catch (Exception ex)
@@ -873,12 +875,13 @@ public sealed class ExcelMcpService : IDisposable
         : new("unknown");
 
     internal ServiceResponse BuildSessionList(
-        IReadOnlyList<SessionDescriptor> activeSessions, out List<SessionListEntry> sessions)
+        IReadOnlyList<SessionDescriptor> activeSessions, out List<SessionListEntry> sessions,
+        ReleaseReadiness? release = null)
     {
         sessions = activeSessions
             .Select(s =>
             {
-                var validation = _sessionManager.ValidateClose(s.SessionId);
+                var validation = _sessionManager.ValidateClose(s.SessionId, release);
                 var operation = _sessionManager.GetOperationStatus(s.SessionId, reconcilePaths: false);
                 return new SessionListEntry
                 {

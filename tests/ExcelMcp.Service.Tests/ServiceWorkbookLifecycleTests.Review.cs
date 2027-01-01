@@ -1935,8 +1935,10 @@ public sealed partial class ServiceWorkbookLifecycleTests
     [InlineData(true, true)]
     [InlineData(false, true)]
     [InlineData(true, false)]
+    [InlineData(true, true, true)]
+    [InlineData(false, true, true)]
     public async Task Shutdown_AttachedReadinessCheck_DetachesOnlyAfterInspectionFinishes(
-        bool tracked, bool finishDuringShutdown)
+        bool tracked, bool finishDuringShutdown, bool dialogDuringCheck = false)
     {
         await RunWithCleanupAsync(async (service, directory, sessions) =>
         {
@@ -1954,6 +1956,7 @@ public sealed partial class ServiceWorkbookLifecycleTests
             if (!tracked)
                 SessionManager.UntrackExcelProcess(identity);
 
+            var handle = attached.Execute((context, _) => new nint(context.App.Hwnd));
             using var release = new ManualResetEventSlim();
             owner.BeforeRefreshStateReadHookForTests = () =>
                 Assert.True(release.Wait(TimeSpan.FromSeconds(10)), "Readiness check was not released.");
@@ -1961,14 +1964,17 @@ public sealed partial class ServiceWorkbookLifecycleTests
             try
             {
                 Assert.Equal(WorkbookRefreshState.Unknown, attached.GetRefreshState());
-                var inspection = Assert.IsAssignableFrom<Task>(owner.RefreshStateReadTaskForTests);
+                var inspection = Assert.IsAssignableFrom<Task<WorkbookRefreshState>>(owner.RefreshStateReadTaskForTests);
                 Assert.False(inspection.IsCompleted);
                 Assert.False(owner.OperationStatus.ExecutionPending);
 
+                using var dialog = dialogDuringCheck ? new OwnedTestDialog(handle) : null;
                 if (finishDuringShutdown)
                     owner.BeforeDetachReadinessWaitHookForTests = release.Set;
                 report = await Task.Run(service.RequestShutdown).WaitAsync(TimeSpan.FromSeconds(5));
                 Assert.Equal(finishDuringShutdown, release.IsSet);
+                if (dialogDuringCheck)
+                    Assert.Equal(WorkbookRefreshState.DialogOpen, await inspection.WaitAsync(TimeSpan.FromSeconds(5)));
             }
             finally
             {
@@ -1981,19 +1987,29 @@ public sealed partial class ServiceWorkbookLifecycleTests
                     await inspection.WaitAsync(TimeSpan.FromSeconds(5));
             }
 
-            if (!finishDuringShutdown)
+            bool retained = service.SessionManager.HasActiveConnections;
+            if (retained)
             {
-                Assert.Contains("still pending", report, StringComparison.Ordinal);
-                Assert.True(service.SessionManager.HasActiveConnections);
                 Assert.Same(attached, service.SessionManager.GetSession(attachedId));
                 Assert.Equal("preserve inspection", ReadMarker(attached));
-                return;
+            }
+            else
+            {
+                sessions.TryRemove(attachedId, out _);
+                await VerifyHandedOverWorkbookAsync(name, identity, "preserve inspection");
             }
 
-            Assert.True(report is null, report);
-            Assert.False(service.SessionManager.HasActiveConnections);
-            sessions.TryRemove(attachedId, out _);
-            await VerifyHandedOverWorkbookAsync(name, identity, "preserve inspection");
+            Assert.Equal(dialogDuringCheck || !finishDuringShutdown, retained);
+            if (dialogDuringCheck)
+            {
+                Assert.Contains(ExcelBusyException.DialogGuidance, report, StringComparison.Ordinal);
+                Assert.DoesNotContain("The database is unavailable.", report, StringComparison.Ordinal);
+                Assert.Contains("The database is unavailable.", service.ShutdownDialogDetails, StringComparison.Ordinal);
+            }
+            else if (!finishDuringShutdown)
+                Assert.Contains("still pending", report, StringComparison.Ordinal);
+            else
+                Assert.True(report is null, report);
         });
     }
 

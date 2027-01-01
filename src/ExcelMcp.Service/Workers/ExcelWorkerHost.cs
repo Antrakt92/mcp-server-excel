@@ -231,7 +231,7 @@ internal sealed class ExcelWorkerHost : IDisposable
 
     [System.Diagnostics.CodeAnalysis.SuppressMessage("ErrorHandling", "EXL002",
         Justification = "A stored-status refresh reports its error in subsequent snapshots without replacing a completed Excel result or claiming that stale state is healthy.")]
-    private List<SessionListEntry> RefreshStatusUnderLock()
+    private List<SessionListEntry> RefreshStatusUnderLock(ReleaseReadiness? release = null)
     {
         try
         {
@@ -247,7 +247,7 @@ internal sealed class ExcelWorkerHost : IDisposable
                     .ToArray();
                 AfterOperationStatusCaptureForTests?.Invoke();
                 var sessions = _service.SessionManager.GetActiveSessionStatus(RecordObservation);
-                var list = _service.BuildSessionList(sessions, out var rows);
+                var list = _service.BuildSessionList(sessions, out var rows, release);
                 if (sessions.Count != operations.Length || operations.Any(observed =>
                     {
                         var current = _service.SessionManager.GetOperationStatus(observed.SessionId, reconcilePaths: false);
@@ -257,6 +257,7 @@ internal sealed class ExcelWorkerHost : IDisposable
                 {
                     if (attempt == 1)
                         throw new InvalidOperationException("Excel operations changed while status was being recorded.");
+                    release?.DiscardSnapshot();
                     continue;
                 }
                 lock (_stateLock)
@@ -468,13 +469,14 @@ internal sealed class ExcelWorkerHost : IDisposable
             return new(response, SnapshotCore(), dialogDetails);
     }
 
-    private WorkerRelease? BeginRelease(string generation, int clientId, bool onlyIfEmpty)
+    private WorkerRelease? BeginRelease(string generation, int clientId, bool onlyIfEmpty, ReleaseReadiness readiness)
     {
         // Keep the final status and release decision together. A delayed poll cannot
         // replace it, and an abandoned request cannot release a newly claimed worker.
-        lock (_snapshotLock)
+        var entered = _snapshotLock.TryEnter(readiness.Remaining);
+        try
         {
-            var rows = RefreshStatusUnderLock();
+            var rows = entered ? RefreshStatusUnderLock(readiness) : [];
             lock (_stateLock)
             {
                 Authorize(generation, clientId);
@@ -493,9 +495,16 @@ internal sealed class ExcelWorkerHost : IDisposable
                     return RetainForReconnect("An Excel data refresh is still running.");
                 if (executing || rows.Any(row => row.OperationPending || row.ExcelState == "busy"))
                     return RetainForReconnect("Excel is busy.");
+                if (!entered || readiness.Unconfirmed)
+                    return RetainForReconnect("Excel readiness could not be confirmed.");
                 _releasing = true;
                 return null;
             }
+        }
+        finally
+        {
+            if (entered)
+                _snapshotLock.Exit();
         }
     }
 
@@ -512,9 +521,10 @@ internal sealed class ExcelWorkerHost : IDisposable
                 "An Excel request is still running. Its worker was retained without saving or discarding work."));
         try
         {
-            if (BeginRelease(generation, clientId, onlyIfEmpty) is { } refused)
+            var readiness = new ReleaseReadiness();
+            if (BeginRelease(generation, clientId, onlyIfEmpty, readiness) is { } refused)
                 return refused;
-            var report = await Task.Run(_service.RequestShutdown);
+            var report = await Task.Run(() => _service.RequestShutdown(readiness));
             if (report is null && !_service.SessionManager.HasActiveConnections)
                 CompleteRelease();
             else

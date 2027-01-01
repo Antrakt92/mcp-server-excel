@@ -113,6 +113,7 @@ internal sealed partial class ExcelBatch : IExcelBatch, IExcelBatchTeardownState
 
     internal static Action? WorkItemQueuedHookForTests { get; set; }
     internal Action? BeforeRefreshStateReadHookForTests { get; set; }
+    internal Action<string>? BeforeAttachedRefreshStateReadHookForTests { get; set; }
     internal Action? BeforeDetachReadinessWaitHookForTests { get; set; }
     internal Task<WorkbookRefreshState>? RefreshStateReadTaskForTests => _readinessTask;
     internal Action? BeforeVisibilitySnapshotPublicationHookForTests { get; set; }
@@ -512,7 +513,7 @@ internal sealed partial class ExcelBatch : IExcelBatch, IExcelBatchTeardownState
 
     }
 
-    internal void DetachApplication(bool quitIfEmpty = false)
+    internal void DetachApplication(bool quitIfEmpty = false, IReadOnlyList<string>? workbookIds = null)
     {
         if (_attachedApplication is null)
             throw new InvalidOperationException("Only an attached application can be detached.");
@@ -524,7 +525,7 @@ internal sealed partial class ExcelBatch : IExcelBatch, IExcelBatchTeardownState
             {
                 if (_disposed == 0)
                 {
-                    WaitForReadinessInspectionBeforeDetach();
+                    ConfirmReadinessBeforeDetach(workbookIds);
                     ThrowIfApplicationWorkPending();
                     var quit = quitIfEmpty && CanQuitEmptyOwnedApplication();
                     lock (_statusLock)
@@ -542,17 +543,31 @@ internal sealed partial class ExcelBatch : IExcelBatch, IExcelBatchTeardownState
     // A status request can return Unknown after 200 ms while its STA read
     // is still finishing. Hold _readinessLock to exclude new probes. The read
     // may need _statusLock. Never wait for a user operation here.
-    private void WaitForReadinessInspectionBeforeDetach()
+    private void ConfirmReadinessBeforeDetach(IReadOnlyList<string>? workbookIds)
     {
-        if (!_startupCompletion.IsCompletedSuccessfully || OperationStatus.ExecutionPending
-            || _readinessTask is not { IsCompleted: false } inspection)
+        if (!_startupCompletion.IsCompletedSuccessfully || OperationStatus.ExecutionPending)
             return;
 
-        BeforeDetachReadinessWaitHookForTests?.Invoke();
-        if (Task.WaitAny([inspection], TimeSpan.FromSeconds(1)) < 0)
-            throw new ExcelBusyException(
-                "Cannot disconnect: Excel readiness inspection is still pending. The session remains connected.");
-        inspection.GetAwaiter().GetResult();
+        var check = new ReleaseReadiness();
+        if (_readinessTask is { IsCompleted: false } inspection)
+        {
+            BeforeDetachReadinessWaitHookForTests?.Invoke();
+            if (Task.WaitAny([inspection], check.Remaining) < 0)
+                throw new ExcelBusyException(
+                    "Cannot disconnect: Excel readiness inspection is still pending. The session remains connected.");
+            var state = inspection.GetAwaiter().GetResult();
+            if (workbookIds is { Count: > 0 } && _readinessOperationStartedAtUtc == OperationStatus.StartedAtUtc
+                && (_readinessSelectionId is null || workbookIds.Contains(_readinessSelectionId)))
+                ExcelBusyException.ThrowIfNotReady(state, "shutdown", this);
+        }
+
+        // Only check attached selections. The worker already checked some or all of them
+        // before committing release. A new dialog can still block the actual disconnect.
+        if (workbookIds is null || !IsExcelProcessAlive())
+            return;
+        ExcelBusyException.ThrowIfNotReady(GetExecutionPreflightState(), "shutdown", this);
+        foreach (var workbookId in workbookIds)
+            ExcelBusyException.ThrowIfNotReady(GetReleaseState(check, workbookId), "shutdown", this);
     }
 
     private void ThrowIfApplicationWorkPending()
@@ -2045,9 +2060,16 @@ internal sealed partial class ExcelBatch : IExcelBatch, IExcelBatchTeardownState
     public WorkbookRefreshState GetRefreshState() =>
         GetRefreshState(ReadRefreshState, selectionId: null);
 
+    internal WorkbookRefreshState GetReleaseState(ReleaseReadiness check, string? selectionId) =>
+        check.Remaining == TimeSpan.Zero
+            ? WorkbookRefreshState.Unknown
+            : GetRefreshState(selectionId is null ? ReadRefreshState : () => ReadAttachedWorkbookRefreshState(selectionId),
+                selectionId, check);
+
     private WorkbookRefreshState GetRefreshState(
         Func<WorkbookRefreshState> readRefreshState,
-        string? selectionId = null)
+        string? selectionId = null,
+        ReleaseReadiness? release = null)
     {
         if (_operationTimedOut)
         {
@@ -2062,18 +2084,26 @@ internal sealed partial class ExcelBatch : IExcelBatch, IExcelBatchTeardownState
             return WorkbookRefreshState.Unknown;
         try
         {
-            if (_readinessTask is { IsCompleted: false })
-                return WorkbookRefreshState.Unknown;
-            if (_readinessTask is { IsCompleted: true } previous)
+            if (_readinessTask is { } previous)
             {
+                if (!previous.IsCompleted && (release is null || Task.WaitAny([previous], release.Remaining) < 0))
+                    return WorkbookRefreshState.Unknown;
                 _readinessTask = null;
                 if (string.Equals(_readinessSelectionId, selectionId, StringComparison.Ordinal)
                     && _readinessOperationStartedAtUtc == OperationStatus.StartedAtUtc)
-                    return previous.GetAwaiter().GetResult();
-
-                if (previous.Exception is { } staleFailure)
+                {
+                    // A late poll can answer the next poll. Shutdown needs a new check, even
+                    // without an intervening command, since a dialog or refresh can end on its own.
+                    var observed = previous.GetAwaiter().GetResult();
+                    if (release is null)
+                        return observed;
+                }
+                else if (previous.Exception is { } staleFailure)
                     _logger.LogDebug(staleFailure, "An older Excel readiness inspection failed after its selection or operation changed");
             }
+            var timeout = release?.Remaining ?? TimeSpan.FromMilliseconds(200);
+            if (timeout <= TimeSpan.Zero)
+                return WorkbookRefreshState.Unknown;
             var completion = new TaskCompletionSource<WorkbookRefreshState>(
                 TaskCreationOptions.RunContinuationsAsynchronously);
             var inspectedOperation = OperationStatus.StartedAtUtc;
@@ -2096,7 +2126,7 @@ internal sealed partial class ExcelBatch : IExcelBatch, IExcelBatchTeardownState
             try
             {
                 // A started COM scan stays owned, but never holds a status request open.
-                var state = completion.Task.WaitAsync(TimeSpan.FromMilliseconds(200)).GetAwaiter().GetResult();
+                var state = completion.Task.WaitAsync(timeout).GetAwaiter().GetResult();
                 _readinessTask = null;
                 return state;
             }
@@ -2165,6 +2195,7 @@ internal sealed partial class ExcelBatch : IExcelBatch, IExcelBatchTeardownState
 
     private WorkbookRefreshState ReadAttachedWorkbookRefreshState(string workbookId)
     {
+        BeforeAttachedRefreshStateReadHookForTests?.Invoke(workbookId);
         BeforeRefreshStateReadHookForTests?.Invoke();
         var dialogState = ReadDialogState();
         if (dialogState != WorkbookRefreshState.Ready)
