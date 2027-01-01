@@ -438,6 +438,109 @@ public sealed class CliServiceTrayExitTests
         });
     }
 
+    [Theory]
+    [InlineData(true, DialogResult.No)]
+    [InlineData(true, DialogResult.Yes)]
+    [InlineData(false, DialogResult.No)]
+    [InlineData(false, DialogResult.Yes)]
+    [InlineData(true, DialogResult.Yes, true)]
+    [InlineData(false, DialogResult.Yes, true)]
+    public async Task TrayClose_RefusesNativeSaveAsAfterConfirmation(bool attached, DialogResult choice, bool afterSave = false)
+    {
+        await RunWithCleanupAsync(async (service, directory, cleanup) =>
+        {
+            var original = Path.Join(directory, "before.xlsx");
+            var newer = Path.Join(directory, "after.xlsx");
+            string id;
+            if (attached)
+            {
+                var owner = new SessionManager();
+                cleanup.Insert(cleanup.IndexOf(service.Dispose), owner.Dispose);
+                var neighborId = owner.CreateSessionForNewFile(Path.Join(directory, "neighbor.xlsx"));
+                cleanup.Insert(cleanup.IndexOf(service.Dispose), () => owner.CloseSession(neighborId, save: false));
+                var neighbor = Assert.IsAssignableFrom<IExcelBatch>(owner.GetSession(neighborId));
+                var name = AddNeighbor(neighbor, "original", original);
+                cleanup.Insert(cleanup.IndexOf(service.Dispose), () => CloseNeighbor(neighbor, name));
+                cleanup.Insert(cleanup.IndexOf(service.Dispose), () => CloseNeighbor(neighbor, Path.GetFileName(newer)));
+                var found = await service.SessionManager.DiscoverOpenWorkbooksAsync(ProcessOf(neighbor));
+                var target = Assert.Single(found.Workbooks, book => book.ProcessId == neighbor.ExcelProcessId && book.Name == name);
+                Assert.Equal(original, target.Location, ignoreCase: true);
+                id = service.SessionManager.AttachWorkbook(target.WorkbookId).SessionId;
+            }
+            else
+                id = await OpenAsync(service, "session.create", original);
+
+            var batch = GetBatch(service, id);
+            batch.Execute((context, _) => SetMarker(context.Book, "before save as"));
+            string? prompt = null;
+            ServiceResponse? response = null;
+            var notices = new List<ToolTipIcon>();
+            await CliServiceTrayTestHost.RunAsync(
+                () => new CliServiceTray(() => service.SessionManager.GetActiveSessions(statusOnly: true),
+                    async (session, save) =>
+                    {
+                        // Change location either before the worker runs or between its save and close.
+                        void Rename() => batch.Execute((context, _) =>
+                        {
+                            context.Book.SaveAs(newer);
+                            SetMarker(context.Book, "edits after save as");
+                        });
+                        if (afterSave)
+                            service.SessionManager.BeforeCloseSessionHookForTests = Rename;
+                        else
+                            Rename();
+                        try
+                        {
+                            response = await service.ProcessAsync(ServiceRequest.CloseFromTray(session, save));
+                            return response;
+                        }
+                        finally
+                        {
+                            service.SessionManager.BeforeCloseSessionHookForTests = null;
+                        }
+                    },
+                    _ => throw new InvalidOperationException("Unexpected shutdown"),
+                    (message, _, _, _) =>
+                    {
+                        prompt = message;
+                        return choice;
+                    },
+                    (_, _, icon) => notices.Add(icon)),
+                tray => tray.CloseAllSessionsAsync());
+
+            Assert.Contains("before.xlsx", prompt, StringComparison.OrdinalIgnoreCase);
+            Assert.NotNull(response);
+            Assert.False(response.Success, "The close was accepted after Excel changed the selected workbook location.");
+            Assert.Contains("changed", response.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+            if (afterSave)
+            {
+                using var partial = JsonDocument.Parse(response.PartialState!);
+                Assert.True(partial.RootElement.GetProperty("initialSaveConfirmed").GetBoolean());
+            }
+            Assert.NotEqual(ToolTipIcon.Info, Assert.Single(notices));
+            Assert.Contains(id, service.SessionManager.ActiveSessionIds);
+            AssertWorkbook(batch, "edits after save as", saved: false, directory);
+
+            var identity = Assert.IsType<ExcelProcessIdentity>(service.SessionManager.GetSessionProcessIdentity(id));
+            var rediscovered = await service.SessionManager.DiscoverOpenWorkbooksAsync(identity);
+            Assert.Contains(rediscovered.Workbooks, entry =>
+                string.Equals(newer, entry.Location, StringComparison.OrdinalIgnoreCase));
+            var current = Assert.Single(service.SessionManager.GetActiveSessions(statusOnly: true), row => row.SessionId == id);
+            Assert.Equal(newer, current.FilePath, ignoreCase: true);
+            RequireSuccess(await service.ProcessAsync(ServiceRequest.CloseFromTray(current, save: false)));
+
+            var verify = await OpenAsync(service, "session.open", newer);
+            AssertWorkbook(GetBatch(service, verify), "before save as", saved: true, directory);
+            RequireSuccess(await CloseAsync(service, verify, save: false));
+            if (afterSave)
+            {
+                verify = await OpenAsync(service, "session.open", original);
+                AssertWorkbook(GetBatch(service, verify), "before save as", saved: true, directory);
+                RequireSuccess(await CloseAsync(service, verify, save: false));
+            }
+        });
+    }
+
     private static CliServiceTray CreateTray(
         ExcelMcpService service,
         DialogResult choice,
@@ -447,10 +550,10 @@ public sealed class CliServiceTrayExitTests
         List<(string SessionId, bool Save, ServiceResponse Response)>? closes = null,
         bool closeAll = false) =>
         new(() => service.SessionManager.GetActiveSessions(statusOnly: true),
-            async (sessionId, save) =>
+            async (session, save) =>
             {
-                var response = await CloseAsync(service, sessionId, save);
-                closes?.Add((sessionId, save, response));
+                var response = await service.ProcessAsync(ServiceRequest.CloseFromTray(session, save));
+                closes?.Add((session.SessionId, save, response));
                 return response;
             },
             prior =>

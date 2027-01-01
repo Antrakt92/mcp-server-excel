@@ -301,6 +301,7 @@ internal sealed class ExcelWorkerHost : IDisposable
     private async Task<WorkerExecution> ExecuteAsync(WorkerCall call, int clientId, CancellationToken cancellationToken)
     {
         Authorize(call.Generation, clientId);
+        call.Request.ExpectedCloseTarget = call.ExpectedCloseTarget;
         using var closeTimings = call.Request.Command == "session.close" ? SessionDiagnostics.BeginCloseTimings() : null;
         if (call.Request.Command is "window.show" or "window.hide"
             or "powerquerytrace.list" or "powerquerytrace.summarize")

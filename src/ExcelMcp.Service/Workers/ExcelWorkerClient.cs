@@ -107,7 +107,8 @@ internal sealed class ExcelWorkerClient
         Guid? dispatchId = null, Action<WorkerRegistration>? observe = null)
     {
         var operationId = (dispatchId ?? Guid.NewGuid()).ToString("N");
-        var execution = await CallAsync(rpc => rpc.ExecuteAsync(new(operationId, _generation, request), cancellationToken),
+        var execution = await CallAsync(rpc => rpc.ExecuteAsync(
+            new(operationId, _generation, request, request.ExpectedCloseTarget), cancellationToken),
             CancellationToken.None, ServiceClient.DefaultRequestTimeout);
         if (execution.HasLateNativeCompletion)
             request.LateWorkerResponse = CallAsync(

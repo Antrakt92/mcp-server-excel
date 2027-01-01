@@ -925,6 +925,101 @@ public sealed partial class ServiceWorkbookLifecycleTests
     }
 
     [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    public async Task Controller_TrayCloseRequiresTheWorkbookThatWasShown(bool save, bool reopen)
+    {
+        await RunWithCleanupAsync(async (service, directory, sessions, processes) =>
+        {
+            var original = Path.Join(directory, reopen ? "example.xlsm" : "R&D.xlsx");
+            var targetPath = reopen ? original
+                : Path.Join(Directory.CreateDirectory(Path.Join(directory, "Other folder")).FullName, "R&D.xlsx");
+            if (reopen)
+            {
+                var author = await CreateSessionAsync(service, original);
+                sessions[author] = 0;
+                var batch = Assert.IsType<ExcelBatch>(service.SessionManager.GetSession(author));
+                PrepareSaveMarkerWorkbook(batch);
+                const string events = """
+                    Private Sub Workbook_Open()
+                        Me.Worksheets(1).Range("A1").Value2 = "new edits"
+                    End Sub
+                    """;
+                batch.Execute((context, _) => PersistentServiceVbaFixture.AddEventCode(context.Book, events));
+                await CloseSessionAsync(service, author, save: true);
+                sessions.TryRemove(author, out _);
+            }
+
+            await RunWithWorkerControllerAsync(processes, async (controller, observed) =>
+            {
+                var id = GetSessionId(await controller.ProcessAsync(new ServiceRequest
+                {
+                    Command = reopen ? "session.open" : "session.create",
+                    Args = JsonSerializer.Serialize(new { filePath = original })
+                }));
+                var selection = Assert.Single(controller.Sessions);
+                Assert.Equal(original, selection.FilePath, ignoreCase: true);
+                if (reopen)
+                {
+                    var enabled = await controller.ProcessAsync(new ServiceRequest
+                    {
+                        Command = "session.enable-macros",
+                        SessionId = id,
+                        Args = """{"approved":true,"allowReopen":true}"""
+                    });
+                    RequireSuccess(enabled);
+                    using var data = JsonDocument.Parse(enabled.Result!);
+                    Assert.True(data.RootElement.GetProperty("security").GetProperty("reopened").GetBoolean());
+                }
+                else
+                {
+                    RequireSuccess(await controller.ProcessAsync(new ServiceRequest
+                    {
+                        Command = "workbook.save-as",
+                        SessionId = id,
+                        Args = JsonSerializer.Serialize(new { targetPath })
+                    }));
+                    RequireSuccess(await controller.ProcessAsync(new ServiceRequest
+                    {
+                        Command = "range.set-values",
+                        SessionId = id,
+                        Args = """{"sheetName":"Sheet1","rangeAddress":"A1","overwritePolicy":"allow","values":[["new edits"]]}"""
+                    }));
+                }
+
+                var visible = await controller.ProcessAsync(new ServiceRequest
+                {
+                    Command = "range.get-values",
+                    SessionId = id,
+                    Args = """{"sheetName":"Sheet1","rangeAddress":"A1"}"""
+                });
+                RequireSuccess(visible);
+                Assert.Contains("new edits", visible.Result, StringComparison.Ordinal);
+
+                var baseline = await HashPhysicalWorkbookAsync(targetPath);
+                var stale = await controller.ProcessAsync(ServiceRequest.CloseFromTray(selection, save));
+                Assert.False(stale.Success, "An old choice closed the replacement workbook.");
+                Assert.Equal(baseline, await HashPhysicalWorkbookAsync(targetPath));
+                Assert.Contains("changed", stale.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+                var current = Assert.Single(controller.Sessions);
+                Assert.Equal(id, current.SessionId);
+                Assert.NotEqual(selection.LocationRevision, current.LocationRevision);
+                Assert.Equal(targetPath, current.FilePath, ignoreCase: true);
+                using var observer = ExcelNativeProcessObserver.Capture(Assert.Single(observed()));
+                RequireSuccess(await controller.ProcessAsync(ServiceRequest.CloseFromTray(current, save: true)));
+                Assert.Empty(controller.Sessions);
+                var exit = observer.Observe();
+                Assert.Equal(ExcelNativeProcessState.Exited, exit.State);
+                Assert.Equal(0u, exit.ExitCode);
+            });
+            var reopened = await OpenSessionAsync(service, targetPath);
+            sessions[reopened] = 0;
+            Assert.Equal("new edits", await ReadMarkerAsync(service, reopened));
+        });
+    }
+
+    [Theory]
     [InlineData("workbook.save-as", false)]
     [InlineData("workbook.save-as", true)]
     [InlineData("session.save", true)]

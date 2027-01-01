@@ -249,7 +249,20 @@ the list before choosing **Yes** to save, **No** to discard changes, or
 **Cancel** to leave the entire selection open. A failed close or an unconfirmed
 save stops the sequence. Earlier closes still count. Inspect the remaining
 sessions individually before retrying. **Exit** offers to save only workbooks
-opened by ExcelMCP and leaves attached workbooks open.
+opened by ExcelMCP and leaves attached workbooks open. Choosing **No** on
+**Exit** keeps unsaved workbooks open and makes them visible.
+
+The menu keeps its order while open. If two files have the same name, check
+the parent folder or session ID. After Save As, a reopen, or a switch from
+Protected View to editing, a previous selection can expire. Reopen the menu
+and check the new location before deciding again. If a location is missing
+or stale, run `excelcli session list` and `excelcli session discover`. Use
+`excelcli session attach` for a workbook that needs reconnecting. Review
+all workbooks in a recovery session before closing it explicitly from the CLI.
+
+A close can stop after its initial save. If the response includes
+`initialSaveConfirmed: true`, check the file already written and the live
+workbook before deciding how to handle any further edits.
 
 A successful command and a clean Excel exit are separate outcomes.
 `ExcelExitAbnormal` means Excel exited with a nonzero code.

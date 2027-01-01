@@ -96,9 +96,9 @@ public sealed class CliServiceTrayResponsivenessTests
         await CliServiceTrayTestHost.RunAsync(
             () => new CliServiceTray(
                 () => [new SessionDescriptor("owned", "owned.xlsx")],
-                (sessionId, save) =>
+                (session, save) =>
                 {
-                    Assert.Equal("owned", sessionId);
+                    Assert.Equal("owned", session.SessionId);
                     Assert.True(save);
                     Interlocked.Increment(ref saves);
                     entered.TrySetResult();

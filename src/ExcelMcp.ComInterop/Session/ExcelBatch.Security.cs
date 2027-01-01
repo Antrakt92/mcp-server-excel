@@ -88,7 +88,7 @@ internal sealed partial class ExcelBatch
     }
 
     internal WorkbookSecurityResult ApplyWorkbookSecurity(
-        string action, bool approved, bool allowRememberedTrust, bool allowReopen, string? workbookId = null)
+        string action, bool approved, bool allowRememberedTrust, bool allowReopen, AttachedWorkbookBatch? attachment = null)
     {
         if (!approved)
             throw new ArgumentException("Explicit approval is required for this workbook action. Nothing was changed.");
@@ -103,12 +103,12 @@ internal sealed partial class ExcelBatch
         ExcelBusyException.ThrowIfNotReady(GetExecutionPreflightState(), action, this);
         return Execute((_, _) =>
         {
-            var book = SelectSecurityWorkbook(workbookId);
+            var book = SelectSecurityWorkbook(attachment?.WorkbookId);
             if (!ExcelShutdownService.IsWorkbookOpen(_excel!, book))
                 throw new InvalidOperationException("The selected workbook is no longer open. Nothing was changed; discover and select the workbook again.");
             return action switch
             {
-                "enable-editing" => EnableWorkbookEditing(book),
+                "enable-editing" => EnableWorkbookEditing(book, attachment),
                 "enable-connections" => EnableWorkbookConnections(book),
                 "enable-macros" => ReopenWorkbookWithMacros(book),
                 _ => throw new InvalidOperationException("Unsupported workbook security action.")
@@ -166,7 +166,7 @@ internal sealed partial class ExcelBatch
         finally { ComUtilities.Release(ref view); }
     }
 
-    private WorkbookSecurityResult EnableWorkbookEditing(Excel.Workbook book)
+    private WorkbookSecurityResult EnableWorkbookEditing(Excel.Workbook book, AttachedWorkbookBatch? attachment)
     {
         var view = FindProtectedView(book);
         Excel.Workbook? editable = null;
@@ -208,6 +208,14 @@ internal sealed partial class ExcelBatch
             }
             finally
             {
+                // Edit can replace the workbook at the same path even when its outcome is uncertain.
+                if (editingStarted)
+                {
+                    if (attachment is null)
+                        InvalidateLocationSnapshot();
+                    else
+                        attachment.InvalidateLocationSnapshot();
+                }
                 RestoreOpeningSettings(_excel, security, null, failure);
             }
             return new("enable-editing", true, true, false,
@@ -338,6 +346,8 @@ internal sealed partial class ExcelBatch
             }
             _context = new ExcelContext(reopenedPath, _excel, _workbook) { ProcessIdentity = _excelProcessIdentity };
             _approvedMacroWorkbooks.Add(_workbook);
+            // Retire selections read after the original book closed but before WorkbookOpen finished.
+            InvalidateLocationSnapshot();
             _macroReopenQuarantined = false;
             _securityReopenFailure = null;
         }

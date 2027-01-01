@@ -33,9 +33,9 @@ public sealed class CliServiceTrayCloseTests
         var notices = new List<(string Text, ToolTipIcon Icon)>();
         await CliServiceTrayTestHost.RunAsync(
             () => new CliServiceTray(() => [session],
-                (id, requested) =>
+                (session, requested) =>
                 {
-                    calls.Add((id, requested));
+                    calls.Add((session.SessionId, requested));
                     return Task.FromResult(Closed(requested, (uint?)code));
                 },
                 prior => Task.FromResult(prior.ShutdownReport(null)),
@@ -69,7 +69,7 @@ public sealed class CliServiceTrayCloseTests
         var notices = new List<(string Message, ToolTipIcon Kind)>();
         await CliServiceTrayTestHost.RunAsync(
             () => new CliServiceTray(() => sessions,
-                (id, save) => { calls.Add(id); return Task.FromResult(Closed(save, 0)); },
+                (session, save) => { calls.Add(session.SessionId); return Task.FromResult(Closed(save, 0)); },
                 _ => Task.FromResult<string?>(null),
                 (message, title, buttons, icon) =>
                 {
@@ -129,10 +129,10 @@ public sealed class CliServiceTrayCloseTests
         var prompts = new List<string>();
         await CliServiceTrayTestHost.RunAsync(
             () => new CliServiceTray(() => sessions,
-                (id, save) =>
+                (session, save) =>
                 {
-                    calls.Add((id, save));
-                    return Task.FromResult(Closed(save, id == "a" ? 0xC0000409u : 0u));
+                    calls.Add((session.SessionId, save));
+                    return Task.FromResult(Closed(save, session.SessionId == "a" ? 0xC0000409u : 0u));
                 },
                 prior => Task.FromResult(prior.ShutdownReport(null)),
                 (message, _, _, _) =>
@@ -185,7 +185,7 @@ public sealed class CliServiceTrayCloseTests
         ];
         await CliServiceTrayTestHost.RunAsync(
             () => new CliServiceTray(() => sessions,
-                (id, save) => { requests.Add(id); return Task.FromResult(Closed(save, 0)); },
+                (session, save) => { requests.Add(session.SessionId); return Task.FromResult(Closed(save, 0)); },
                 prior => Task.FromResult(prior.ShutdownReport(null)),
                 (text, _, _, _) => { prompts.Add(text); return DialogResult.Cancel; },
                 (_, message, _) => notices.Add(message),
@@ -250,10 +250,10 @@ public sealed class CliServiceTrayCloseTests
         void Replace() => second = second with { FilePath = "changed.xlsx" };
         await CliServiceTrayTestHost.RunAsync(
             () => new CliServiceTray(() => [new("a", "first.xlsx"), second],
-                (id, save) =>
+                (session, save) =>
                 {
-                    calls.Add(id);
-                    if (duringFirstClose && id == "a") Replace();
+                    calls.Add(session.SessionId);
+                    if (duringFirstClose && session.SessionId == "a") Replace();
                     return Task.FromResult(Closed(save, 0xC0000409u));
                 },
                 _ => { calls.Add("shutdown"); return Task.FromResult<string?>(null); },
@@ -288,9 +288,9 @@ public sealed class CliServiceTrayCloseTests
         var notices = new List<(string Message, ToolTipIcon Kind)>();
         await CliServiceTrayTestHost.RunAsync(
             () => new CliServiceTray(() => sessions,
-                (id, save) =>
+                (session, save) =>
                 {
-                    calls.Add(id);
+                    calls.Add(session.SessionId);
                     sessions.Add(new("b", "b.xlsx"));
                     return Task.FromResult(Closed(save, 0xC0000409u));
                 },
@@ -321,10 +321,10 @@ public sealed class CliServiceTrayCloseTests
         var notices = new List<(string Text, ToolTipIcon Icon)>();
         await CliServiceTrayTestHost.RunAsync(
             () => new CliServiceTray(() => [new("a", "a.xlsx"), new("b", "b.xlsx"), new("c", "c.xlsx")],
-                (id, save) =>
+                (session, save) =>
                 {
-                    calls.Add(id);
-                    return Task.FromResult(id == "a" ? Closed(save, null) : new ServiceResponse { Success = true });
+                    calls.Add(session.SessionId);
+                    return Task.FromResult(session.SessionId == "a" ? Closed(save, null) : new ServiceResponse { Success = true });
                 },
                 prior =>
                 {
@@ -359,10 +359,10 @@ public sealed class CliServiceTrayCloseTests
         var calls = new List<string>();
         await CliServiceTrayTestHost.RunAsync(
             () => new CliServiceTray(() => [new("a", "a.xlsx"), new("b", "b.xlsx")],
-                (id, save) =>
+                (session, save) =>
                 {
-                    calls.Add(id);
-                    return Task.FromResult(Closed(save, id == "a" ? 0xC0000409u : 0u));
+                    calls.Add(session.SessionId);
+                    return Task.FromResult(Closed(save, session.SessionId == "a" ? 0xC0000409u : 0u));
                 },
                 prior =>
                 {
@@ -388,8 +388,8 @@ public sealed class CliServiceTrayCloseTests
         var notices = new List<string>();
         await CliServiceTrayTestHost.RunAsync(
             () => new CliServiceTray(() => [session],
-                (id, _) => Task.FromResult(ExcelMcpService.AlreadyClosedResponse(
-                    new ServiceRequest { Command = "session.close", SessionId = id }, saved: true)),
+                (session, _) => Task.FromResult(ExcelMcpService.AlreadyClosedResponse(
+                    new ServiceRequest { Command = "session.close", SessionId = session.SessionId }, saved: true)),
                 prior => Task.FromResult(prior.ShutdownReport(null)),
                 (_, _, _, _) => DialogResult.No,
                 notify: (_, message, _) => notices.Add(message)),
@@ -414,15 +414,15 @@ public sealed class CliServiceTrayCloseTests
         string? recorded = null;
         await CliServiceTrayTestHost.RunAsync(
             () => new CliServiceTray(() => [new("a", "a.xlsx"), new("b", "b.xlsx"), new("c", "c.xlsx")],
-                async (id, save) =>
+                async (session, save) =>
                 {
-                    calls.Add(id);
-                    if (id == "b")
+                    calls.Add(session.SessionId);
+                    if (session.SessionId == "b")
                     {
                         entered.SetResult();
                         await release.Task.WaitAsync(TimeSpan.FromSeconds(5));
                     }
-                    return id == "a" ? Closed(save, 0xC0000409u) : Closed(save, 0xC0000005u, 73);
+                    return session.SessionId == "a" ? Closed(save, 0xC0000409u) : Closed(save, 0xC0000005u, 73);
                 },
                 async prior =>
                 {
@@ -492,9 +492,9 @@ public sealed class CliServiceTrayCloseTests
             failure = failure.WithCompletionFailure(close, new IOException("Synthetic controller recording failure."));
         await CliServiceTrayTestHost.RunAsync(
             () => new CliServiceTray(() => [new("a", "a.xlsx"), new("b", "b.xlsx")],
-                (id, _) =>
+                (session, _) =>
                 {
-                    calls.Add(id);
+                    calls.Add(session.SessionId);
                     return Task.FromResult(failure);
                 },
                 _ => Task.FromResult<string?>(null),

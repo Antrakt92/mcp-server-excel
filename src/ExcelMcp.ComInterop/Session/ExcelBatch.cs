@@ -410,6 +410,20 @@ internal sealed partial class ExcelBatch : IExcelBatch, IExcelBatchTeardownState
             : null;
     }
 
+    // Called on the workbook's STA. A session ID survives Save As, so the tray decision
+    // also needs to match the location (or the name of an unsaved attachment).
+    internal static string VerifySelectedLocation(Excel.Workbook workbook, SessionDescriptor expected)
+    {
+        var fullName = workbook.FullName;
+        var current = GetWorkbookLocation(fullName);
+        if (!string.Equals(expected.FilePath, current, StringComparison.OrdinalIgnoreCase)
+            || current is null && string.IsNullOrWhiteSpace(expected.WorkbookName)
+            || expected.WorkbookName is { } name && !string.Equals(name, workbook.Name, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException(
+                "The selected workbook changed location or name. Run session discover and reopen the menu.");
+        return fullName;
+    }
+
     private void UpdateAttachedPrimaryWorkbook()
     {
         if (_workbooks is null)
@@ -463,7 +477,8 @@ internal sealed partial class ExcelBatch : IExcelBatch, IExcelBatchTeardownState
                 "The selected workbook remains open; retry discovery after Excel becomes ready.");
     }
 
-    internal void CloseAttachedWorkbook(string workbookId, bool force = false, bool saveChanges = false)
+    internal void CloseAttachedWorkbook(string workbookId, bool force = false, bool saveChanges = false,
+        SessionDescriptor? expected = null)
     {
         var discovery = RefreshAttachedWorkbooks();
         if (!discovery.Workbooks.Any(workbook =>
@@ -485,13 +500,14 @@ internal sealed partial class ExcelBatch : IExcelBatch, IExcelBatchTeardownState
         try
         {
             if (protectedView is not null)
+            {
+                if (expected is not null)
+                    VerifySelectedLocation(context.Book, expected);
                 ExcelShutdownService.CloseProtectedViewWindow(protectedView);
-            else if (saveChanges)
-                ExcelShutdownService.CloseWorkbookAndConfirm(
-                    context.Book, context.App, true, context.WorkbookPath, _logger);
+            }
             else
-                ExcelShutdownService.CloseAndQuit(
-                    context.Book, null, false, context.WorkbookPath, _logger, releaseWorkbook: false);
+                ExcelShutdownService.CloseWorkbookAndConfirm(
+                    context.Book, context.App, saveChanges, context.WorkbookPath, _logger, expected);
         }
         finally
         {
@@ -1931,7 +1947,7 @@ internal sealed partial class ExcelBatch : IExcelBatch, IExcelBatchTeardownState
     }
 
     internal bool SaveTrackedWorkbook(Excel.Workbook workbook, string path, CancellationToken token,
-        bool observeSave = true, bool onlyIfNeeded = false)
+        bool observeSave = true, bool onlyIfNeeded = false, SessionDescriptor? expected = null)
     {
         string? verifiedLocation = null;
         if (IsManagedTemporaryBatch)
@@ -1950,7 +1966,7 @@ internal sealed partial class ExcelBatch : IExcelBatch, IExcelBatchTeardownState
         try
         {
             ExcelShutdownService.SaveWorkbookWithTimeout(
-                workbook, Path.GetFileName(path), _logger, token, observeSave, verifiedLocation);
+                workbook, Path.GetFileName(path), _logger, token, observeSave, verifiedLocation, expected);
         }
         catch (WorkbookSaveIncompleteException)
         {
@@ -1987,7 +2003,7 @@ internal sealed partial class ExcelBatch : IExcelBatch, IExcelBatchTeardownState
 
     public void Save(CancellationToken cancellationToken = default) => Save(cancellationToken, observeSave: false);
 
-    internal void Save(CancellationToken cancellationToken, bool observeSave)
+    internal void Save(CancellationToken cancellationToken, bool observeSave, SessionDescriptor? expected = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         ObjectDisposedException.ThrowIf(_disposed != 0, nameof(ExcelBatch));
@@ -1997,6 +2013,7 @@ internal sealed partial class ExcelBatch : IExcelBatch, IExcelBatchTeardownState
         ExcelBusyException.ThrowIfNotReady(GetExecutionPreflightState(), "save", this);
         Execute((ctx, ct) =>
         {
+            expected?.VerifyRevision(LocationRevision);
             if (!ExcelShutdownService.IsWorkbookOpen(_excel!, _workbook!))
             {
                 throw new InvalidOperationException(
@@ -2028,7 +2045,7 @@ internal sealed partial class ExcelBatch : IExcelBatch, IExcelBatchTeardownState
                 }
                 return 0;
             }
-            SaveTrackedWorkbook(_workbook!, _workbookPath, ct, observeSave);
+            SaveTrackedWorkbook(_workbook!, _workbookPath, ct, observeSave, expected: expected);
             return 0;
         }, cancellationToken);
     }
@@ -2223,7 +2240,7 @@ internal sealed partial class ExcelBatch : IExcelBatch, IExcelBatchTeardownState
 
     public void Close() => Close(saveChanges: false);
 
-    internal void Close(bool saveChanges)
+    internal void Close(bool saveChanges, SessionDescriptor? expected = null)
     {
         lock (_disposeLock)
         {
@@ -2237,11 +2254,12 @@ internal sealed partial class ExcelBatch : IExcelBatch, IExcelBatchTeardownState
 
             ExecuteForRetainedWorkbook((_, _) =>
             {
+                expected?.VerifyRevision(LocationRevision);
                 ForgetWorkbooksClosedInExcel();
                 if (_workbooks!.Count > 0 && MacroReopenQuarantine is { } quarantine)
                     throw new InvalidOperationException(quarantine);
                 ExcelBusyException.ThrowIfNotReady(ReadRefreshState(), "close", this);
-                CloseOwnedWorkbooksBeforeShutdown(saveChanges: saveChanges);
+                CloseOwnedWorkbooksBeforeShutdown(saveChanges: saveChanges, expected: expected);
                 Interlocked.Exchange(ref _disposed, 1);
                 _shutdownCts.Cancel();
                 _workQueue.Writer.TryComplete();
@@ -2419,7 +2437,8 @@ internal sealed partial class ExcelBatch : IExcelBatch, IExcelBatchTeardownState
         }
     }
 
-    private void CloseOwnedWorkbooksBeforeShutdown(bool onlySaved = false, bool saveChanges = false)
+    private void CloseOwnedWorkbooksBeforeShutdown(bool onlySaved = false, bool saveChanges = false,
+        SessionDescriptor? expected = null)
     {
         if (_excel is null || _workbooks is null)
             throw new InvalidOperationException("Owned Excel workbooks are not initialized.");
@@ -2433,7 +2452,7 @@ internal sealed partial class ExcelBatch : IExcelBatch, IExcelBatchTeardownState
             try
             {
                 ExcelShutdownService.CloseWorkbookAndConfirm(
-                    workbook, _excel, onlySaved ? null : saveChanges, entry.Key, _logger);
+                    workbook, _excel, onlySaved ? null : saveChanges, entry.Key, _logger, expected);
             }
             catch (Exception ex) when (ex is WorkbookSaveIncompleteException || _closedWorkbookPathsDuringShutdown.Count > 0)
             {

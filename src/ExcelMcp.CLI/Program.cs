@@ -482,12 +482,7 @@ internal sealed class Program
 
             // Run WinForms message loop with tray icon on main thread
             using var tray = new CliServiceTray(() => service.Sessions,
-                (sessionId, save) => service.ProcessAsync(new Service.ServiceRequest
-                {
-                    Command = "session.close",
-                    SessionId = sessionId,
-                    Args = System.Text.Json.JsonSerializer.Serialize(new { save })
-                }), async prior =>
+                (session, save) => service.ProcessAsync(Service.ServiceRequest.CloseFromTray(session, save)), async prior =>
             {
                 var report = prior.ShutdownReport(await service.ShutdownFromTrayAsync(prior.OwnedSessions()));
                 try

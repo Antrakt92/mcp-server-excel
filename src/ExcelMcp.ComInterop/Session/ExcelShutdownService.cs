@@ -18,12 +18,12 @@ public static class ExcelShutdownService
     internal static Action? BeforeQuitHookForTests { get; set; }
     internal static Action? BeforeSaveHookForTests { get; set; }
 
-    internal static void SaveWithEvidence(IExcelBatch batch)
+    internal static void SaveWithEvidence(IExcelBatch batch, SessionDescriptor? expected = null)
     {
         if (batch is ExcelBatch owned)
-            owned.Save(default, observeSave: true);
+            owned.Save(default, observeSave: true, expected);
         else if (batch is AttachedWorkbookBatch attached)
-            attached.Save(default, observeSave: true);
+            attached.Save(default, observeSave: true, expected);
         else
             batch.Save();
     }
@@ -84,14 +84,14 @@ public static class ExcelShutdownService
 
     internal static void SaveWorkbookWithTimeout(
         Excel.Workbook workbook, string? fileName, ILogger? logger, CancellationToken cancellationToken,
-        bool observeSave, string? originalFullName = null)
+        bool observeSave, string? originalFullName = null, SessionDescriptor? expected = null)
     {
         logger ??= NullLogger.Instance;
         fileName ??= "unknown";
 
         logger.LogDebug("Saving workbook {FileName}", fileName);
         cancellationToken.ThrowIfCancellationRequested();
-        originalFullName ??= workbook.FullName;
+        originalFullName ??= expected is null ? workbook.FullName : ExcelBatch.VerifySelectedLocation(workbook, expected);
         using var lease = WorkbookSaveLease.Acquire(originalFullName, cancellationToken);
         SaveUnderLease(workbook, originalFullName, fileName, logger, cancellationToken, observeSave);
     }
@@ -323,7 +323,7 @@ public static class ExcelShutdownService
         _ = CloseAndQuitAndReport(workbook, excel, save, filePath, logger, releaseWorkbook);
 
     [System.Diagnostics.CodeAnalysis.SuppressMessage("ErrorHandling", "EXL002",
-        Justification = "Shutdown retains the original close/quit failure as the transported cause, does not continue to Quit after a failed workbook close, and retains application ownership when Quit fails. Attached workbooks pass releaseWorkbook:false so their owner releases its retained reference exactly once.")]
+        Justification = "Shutdown retains the original close/quit failure as the transported cause, does not continue to Quit after a failed workbook close, and retains application ownership when Quit fails. Callers retaining the reference pass releaseWorkbook:false and release it themselves.")]
     internal static bool CloseAndQuitAndReport(
         Excel.Workbook? workbook,
         Excel.Application? excel,
@@ -543,14 +543,15 @@ public static class ExcelShutdownService
         Excel.Application excel,
         bool? save,
         string filePath,
-        ILogger logger)
+        ILogger logger,
+        SessionDescriptor? expected = null)
     {
         ArgumentNullException.ThrowIfNull(workbook);
         ArgumentNullException.ThrowIfNull(excel);
         ArgumentNullException.ThrowIfNull(logger);
 
         var fileName = Path.GetFileName(filePath);
-        CloseWorkbookWithRetry(workbook, save, fileName, logger);
+        CloseWorkbookWithRetry(workbook, save, fileName, logger, expected);
         if (IsWorkbookOpen(excel, workbook))
         {
             throw new InvalidOperationException(
@@ -562,14 +563,17 @@ public static class ExcelShutdownService
         Excel.Workbook workbook,
         bool? save,
         string fileName,
-        ILogger logger)
+        ILogger logger,
+        SessionDescriptor? expected = null)
     {
         using var timing = SessionDiagnostics.BeginCloseStage("workbook-close");
         const int maxCloseAttempts = 3;
         const int closeRetryDelayMs = 200;
 
         // BeforeClose can edit even a clean workbook. Close(true) may write it.
-        var originalFullName = save == true ? workbook.FullName : null;
+        var originalFullName = save == true
+            ? expected is null ? workbook.FullName : ExcelBatch.VerifySelectedLocation(workbook, expected)
+            : null;
         for (int attempt = 1; attempt <= maxCloseAttempts; attempt++)
         {
             using var lease = originalFullName is null ? null : WorkbookSaveLease.Acquire(originalFullName);
@@ -587,6 +591,8 @@ public static class ExcelShutdownService
             try
             {
                 logger.LogDebug("Closing workbook {FileName} (save={Save}, attempt {Attempt})", fileName, save, attempt);
+                if (expected is not null)
+                    ExcelBatch.VerifySelectedLocation(workbook, expected);
                 workbook.Close(save.HasValue ? save.Value : Type.Missing);
                 logger.LogDebug("Workbook {FileName} close call returned", fileName);
                 return;

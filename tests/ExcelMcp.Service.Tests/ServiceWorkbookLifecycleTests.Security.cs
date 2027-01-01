@@ -152,8 +152,22 @@ public sealed partial class ServiceWorkbookLifecycleTests
             Assert.Equal("unsaved", await ReadMarkerAsync(service, id));
             RequireSuccess(await service.ProcessAsync(new ServiceRequest { Command = "session.save", SessionId = id }));
 
-            var enabled = await SendSecurityAsync(service, id, "enable-macros", new { approved = true, allowReopen = true });
+            // The tray can refresh while the old book is closed and opening code is still running.
+            SessionDescriptor? opening = null;
+            Excel.AppEvents_WorkbookOpenEventHandler capture = _ => opening =
+                service.SessionManager.GetActiveSessions(statusOnly: true).FirstOrDefault(row => row.SessionId == id);
+            before.Execute((context, _) => context.App.WorkbookOpen += capture);
+            ServiceResponse enabled;
+            try
+            {
+                enabled = await SendSecurityAsync(service, id, "enable-macros", new { approved = true, allowReopen = true });
+            }
+            finally
+            {
+                before.Execute((context, _) => context.App.WorkbookOpen -= capture);
+            }
             RequireSuccess(enabled);
+            Assert.NotNull(opening);
             using (var json = JsonDocument.Parse(enabled.Result!))
             {
                 var security = json.RootElement.GetProperty("security");
@@ -182,6 +196,10 @@ public sealed partial class ServiceWorkbookLifecycleTests
                 Assert.False(security.GetProperty("reopened").GetBoolean());
                 Assert.Equal("notReopened", security.GetProperty("excelProcessContinuity").GetString());
             }
+            Assert.Equal("explicit-ran-3", await ReadMarkerAsync(service, id));
+            var stale = await service.ProcessAsync(ServiceRequest.CloseFromTray(opening, save: false));
+            Assert.False(stale.Success, "The choice captured during WorkbookOpen discarded later edits.");
+            Assert.Contains("changed", stale.ErrorMessage, StringComparison.OrdinalIgnoreCase);
             Assert.Equal("explicit-ran-3", await ReadMarkerAsync(service, id));
         });
     }
@@ -279,10 +297,21 @@ public sealed partial class ServiceWorkbookLifecycleTests
                 try
                 {
                     batch.Execute((ctx, _) => ctx.App.AutomationSecurity = Office.MsoAutomationSecurity.msoAutomationSecurityLow);
+                    var previous = Assert.Single(service.SessionManager.GetActiveSessions(statusOnly: true),
+                        session => session.SessionId == attachedId);
                     var enabled = await SendSecurityAsync(service, attachedId, "enable-editing",
                         new { approved = true, allowRememberedTrust = true });
+                    if (Environment.GetEnvironmentVariable("EXCELMCP_DIAGNOSTICS") == "1")
+                        Console.WriteLine($"[TEST-TRAY-EDIT] Editable={enabled.Success}");
                     if (enabled.Success)
+                    {
                         await AssertProtectedViewEditSucceededAsync(service, attachedId, hasMacros, enabled);
+                        await WriteMarkerAsync(service, attachedId, "editing after confirmation");
+                        var stale = await service.ProcessAsync(ServiceRequest.CloseFromTray(previous, save: false));
+                        Assert.False(stale.Success, "The old Protected View selection discarded edits to the replacement.");
+                        Assert.Contains("changed", stale.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+                        Assert.Equal("editing after confirmation", await ReadMarkerAsync(service, attachedId));
+                    }
                     else
                         await AssertProtectedViewEditRefusedAsync(service, attachedId, selection, enabled);
                     Assert.Equal("preserve neighbor", await ReadMarkerAsync(service, id));

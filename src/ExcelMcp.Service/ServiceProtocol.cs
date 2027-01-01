@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
+using Sbroenne.ExcelMcp.ComInterop.Session;
 using Sbroenne.ExcelMcp.Core.Models;
 using Sbroenne.ExcelMcp.Generated;
 
@@ -49,6 +50,16 @@ public sealed class ServiceRequest
 
     internal static bool RequestsCloseSave(string command, string? args) =>
         command == "session.close" && ServiceRegistry.DeserializeArgs<SessionCloseArgs>(args)?.Save == true;
+
+    // Bound by the tray and carried on the private worker call, never a public command argument.
+    internal SessionDescriptor? ExpectedCloseTarget { get; set; }
+    internal static ServiceRequest CloseFromTray(SessionDescriptor selected, bool save) => new()
+    {
+        Command = "session.close",
+        SessionId = selected.SessionId,
+        Args = JsonSerializer.Serialize(new { save }),
+        ExpectedCloseTarget = selected
+    };
 
     // Host-only cancellation of this request's unstarted Excel work; never serialized.
     internal CancellationToken CallerCancellation { get; set; }

@@ -136,7 +136,8 @@ internal sealed record WorkerClaim(WorkerProcess Controller, string Generation, 
 {
     internal const int ForeignOwnerErrorCode = 1001;
 }
-internal sealed record WorkerCall(string OperationId, string Generation, ServiceRequest Request);
+internal sealed record WorkerCall(string OperationId, string Generation, ServiceRequest Request,
+    SessionDescriptor? ExpectedCloseTarget = null);
 internal sealed record WorkerExecution(ServiceResponse Response, bool Accepted, WorkerSnapshot Snapshot,
     bool HasLateNativeCompletion = false, ExcelOperationBlocker? PriorSaveBlocker = null);
 internal sealed record WorkerRelease(ServiceResponse Response, WorkerSnapshot Snapshot, string? DialogDetails = null)

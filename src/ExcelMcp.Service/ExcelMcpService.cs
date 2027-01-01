@@ -384,17 +384,17 @@ public sealed class ExcelMcpService : IDisposable
     private Task<ServiceResponse> HandleSessionSecurityAsync(string action, ServiceRequest request) =>
         WithSessionAsync(request, batch =>
         {
-            var owner = batch is AttachedWorkbookBatch attached ? attached.Owner
-                : batch as ExcelBatch ?? throw new InvalidOperationException("Workbook inspection is unavailable for this session.");
-            var workbookId = (batch as AttachedWorkbookBatch)?.WorkbookId;
+            var attached = batch as AttachedWorkbookBatch;
+            var owner = attached?.Owner ?? batch as ExcelBatch
+                ?? throw new InvalidOperationException("Workbook inspection is unavailable for this session.");
             if (action == "notices")
                 return WrapResult(JsonSerializer.Serialize(
-                    new { success = true, notices = owner.ReadWorkbookNotices(workbookId) }, ServiceProtocol.JsonOptions));
+                    new { success = true, notices = owner.ReadWorkbookNotices(attached?.WorkbookId) }, ServiceProtocol.JsonOptions));
             using var args = JsonDocument.Parse(request.Args ?? "{}");
             bool ReadApproval(string name) =>
                 args.RootElement.TryGetProperty(name, out var value) && value.GetBoolean();
             var result = owner.ApplyWorkbookSecurity(action, ReadApproval("approved"),
-                ReadApproval("allowRememberedTrust"), ReadApproval("allowReopen"), workbookId);
+                ReadApproval("allowRememberedTrust"), ReadApproval("allowReopen"), attached);
             var excelProcess = action == "enable-macros" ? DescribeExcelProcess(owner.ObserveOwnedWorkbookProcess()) : null;
             return WrapResult(JsonSerializer.Serialize(new { success = true, security = result, excelProcess }, ServiceProtocol.JsonOptions));
         });
@@ -704,7 +704,7 @@ public sealed class ExcelMcpService : IDisposable
             _sessionManager.SetOperationContext(request.SessionId, request.Command, request.CallerCancellation);
             closed = SessionDiagnostics.MeasureCloseStage("session-close",
                 () => _sessionManager.CloseSession(request.SessionId, out saved, out reconciledExit, out reconciledFailedClose,
-                    out initialSaveConfirmed, save: shouldSave));
+                    out initialSaveConfirmed, save: shouldSave, expected: request.ExpectedCloseTarget));
         }
         catch (Exception ex) when (IsFatalExcelDisconnect(ex))
         {

@@ -16,7 +16,7 @@ internal sealed class CliServiceTray : IDisposable
     private readonly ContextMenuStrip _contextMenu;
     private readonly ToolStripMenuItem _sessionsMenu;
     private readonly Func<IReadOnlyList<SessionDescriptor>> _getSessions;
-    private readonly Func<string, bool, Task<ServiceResponse>> _closeSession;
+    private readonly Func<SessionDescriptor, bool, Task<ServiceResponse>> _closeSession;
     private readonly Func<TrayCloseProgress, Task<string?>> _requestShutdown;
     private readonly Func<string, string, MessageBoxButtons, MessageBoxIcon, DialogResult> _showPrompt;
     private readonly Action<string, string, ToolTipIcon> _notify;
@@ -31,7 +31,7 @@ internal sealed class CliServiceTray : IDisposable
 
     public CliServiceTray(
         Func<IReadOnlyList<SessionDescriptor>> getSessions,
-        Func<string, bool, Task<ServiceResponse>> closeSession,
+        Func<SessionDescriptor, bool, Task<ServiceResponse>> closeSession,
         Func<TrayCloseProgress, Task<string?>> requestShutdown,
         Func<string, string, MessageBoxButtons, MessageBoxIcon, DialogResult>? showPrompt = null,
         Action<string, string, ToolTipIcon>? notify = null,
@@ -256,7 +256,7 @@ internal sealed class CliServiceTray : IDisposable
             progress.Begin(session.SessionId, remaining);
             try
             {
-                var response = await Task.Run(() => _closeSession(session.SessionId, save));
+                var response = await Task.Run(() => _closeSession(session, save));
                 progress.Record(session, save, response, remaining);
             }
             catch (Exception ex)
