@@ -1,15 +1,15 @@
 using System.Collections.Concurrent;
 using Sbroenne.ExcelMcp.ComInterop.Session;
+using Sbroenne.ExcelMcp.Tests.Shared;
 
 namespace Sbroenne.ExcelMcp.Service.Tests;
 
 /// <summary>
 /// Records every Excel process started while the scope is open so a test can fail
-/// when normal shutdown left one running. It never closes or stops Excel.
+/// when normal shutdown left one running or produced an abnormal exit. It never closes or stops Excel.
 /// </summary>
 internal sealed class TestExcelProcessScope : IDisposable
 {
-    private static readonly TimeSpan ExitWait = TimeSpan.FromSeconds(15);
     private readonly ConcurrentDictionary<ExcelProcessIdentity, byte> _identities = new();
 
     private readonly bool _isolateDiscovery;
@@ -36,23 +36,31 @@ internal sealed class TestExcelProcessScope : IDisposable
                 _identities.Keys.Any(identity => identity.ProcessId == error.ProcessId)).ToArray());
     }
 
+    // External workers do not raise the test host's SessionManager event.
+    internal void RecordWorkerProcess(ExcelProcessIdentity identity)
+    {
+        OnTracked(identity);
+        TestRunExcelLeftoverCheck.Current.Record(identity);
+    }
+
+    internal bool AllExited => _identities.Keys.All(OwnedProcessGuard.TryConfirmExited);
+
     internal Exception? FindLeftovers() => FindLeftovers(_identities.Keys.ToArray());
 
     /// <summary>
-    /// Waits for normal exit. Returns a failure naming every process still running,
-    /// or null when all of them exited.
+    /// Returns process failures to the caller so they can be combined with any
+    /// earlier failure without skipping the rest of the fixture cleanup.
     /// </summary>
     internal static Exception? FindLeftovers(IReadOnlyCollection<ExcelProcessIdentity> identities)
     {
-        SpinWait.SpinUntil(
-            () => identities.All(OwnedProcessGuard.TryConfirmExited),
-            ExitWait);
-
-        var remaining = identities.Where(identity => !OwnedProcessGuard.TryConfirmExited(identity)).ToArray();
-        return remaining.Length == 0
-            ? null
-            : new InvalidOperationException(
-                $"Excel is still running after shutdown: [{string.Join(", ", remaining)}]. Tests do not stop it.");
+        try
+        {
+            return TestRunExcelLeftoverCheck.Current.FindScopeFailure(identities);
+        }
+        catch (Exception ex)
+        {
+            return ex;
+        }
     }
 
     public void Dispose()

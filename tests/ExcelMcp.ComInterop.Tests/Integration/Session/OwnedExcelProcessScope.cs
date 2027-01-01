@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using Sbroenne.ExcelMcp.ComInterop.Session;
+using Sbroenne.ExcelMcp.Tests.Shared;
 using Xunit;
 
 namespace Sbroenne.ExcelMcp.ComInterop.Tests.Integration;
@@ -33,11 +34,8 @@ internal sealed class OwnedExcelProcessScope : IDisposable
             Assert.NotEmpty(_owned);
         }
 
-        var exited = SpinWait.SpinUntil(
-            () => _owned.Keys.All(OwnedProcessGuard.TryConfirmExited),
-            TimeSpan.FromSeconds(15));
-        var remaining = _owned.Keys.Where(identity => !OwnedProcessGuard.TryConfirmExited(identity)).ToArray();
-        Assert.True(exited, $"Owned Excel processes survived shutdown: {string.Join(", ", remaining)}");
+        var failure = TestRunExcelLeftoverCheck.Current.FindScopeFailure(Identities);
+        Assert.True(failure is null, $"Owned Excel processes exited abnormally or survived shutdown. {failure?.Message}");
     }
 
     public void Dispose()

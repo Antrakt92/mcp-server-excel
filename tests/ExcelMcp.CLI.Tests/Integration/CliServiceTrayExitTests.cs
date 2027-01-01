@@ -476,9 +476,20 @@ public sealed class CliServiceTrayExitTests
         var service = new ExcelMcpService();
         // Cleanup runs in reverse. External owners are inserted before service.Dispose so
         // that discovery releases its COM references before those owners close Excel.
+        using var exits = new TestRunExcelLeftoverCheck();
+        SessionManager.ExcelProcessIdentityTracked += exits.Record;
         var cleanup = new List<Action>
         {
-            () => Directory.Delete(directory, recursive: true),
+            () =>
+            {
+                if (exits.AllRecordedExited)
+                    Directory.Delete(directory, recursive: true);
+            },
+            () =>
+            {
+                SessionManager.ExcelProcessIdentityTracked -= exits.Record;
+                exits.VerifyExits();
+            },
             service.Dispose,
             () => CloseOwnedTestSessions(service)
         };

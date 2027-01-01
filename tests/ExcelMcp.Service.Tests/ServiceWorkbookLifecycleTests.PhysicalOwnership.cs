@@ -215,7 +215,7 @@ public sealed partial class ServiceWorkbookLifecycleTests
     }
     private static async Task WithPhysicalWorkbookAsync(Func<ExcelController, string, string, Func<int>, Task> body)
     {
-        await RunWithCleanupAsync(async (service, directory, sessions) =>
+        await RunWithCleanupAsync(async (service, directory, sessions, processes) =>
         {
             var actual = Path.Combine(directory, "actual");
             var junction = Path.Combine(directory, "junction");
@@ -228,7 +228,7 @@ public sealed partial class ServiceWorkbookLifecycleTests
             sessions.TryRemove(seed, out _);
             CreatePhysicalJunction(junction, actual);
             var starts = 0;
-            var failure = await Record.ExceptionAsync(() => RunWithWorkerControllerAsync(
+            var failure = await Record.ExceptionAsync(() => RunWithWorkerControllerAsync(processes,
                 (controller, _) => body(controller, path, junction, () => Volatile.Read(ref starts)),
                 initializeWorker: async worker =>
                 {

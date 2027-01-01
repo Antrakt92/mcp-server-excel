@@ -80,6 +80,30 @@ public sealed class TestRunExcelLeftoverCheckTests
     }
 
     [Fact]
+    public void ScopeFailure_IdentifiesOnlyItsOwnExit_AndPreservesAssemblyEvidence()
+    {
+        using var failed = StartStandIn(seconds: 2, exitCode: unchecked((int)0xC0000409));
+        using var other = StartStandIn(seconds: 2);
+        var identity = IdentityOf(failed);
+        var neighbor = IdentityOf(other);
+        using var check = new TestRunExcelLeftoverCheck(_ => true);
+        check.Record(identity);
+        check.Record(neighbor);
+        Assert.True(failed.WaitForExit(TimeSpan.FromSeconds(15)));
+
+        var reused = identity with { StartedAtUtcFileTime = identity.StartedAtUtcFileTime - 1 };
+        Assert.Null(check.FindScopeFailure([neighbor, reused]));
+        var scoped = Assert.IsType<InvalidOperationException>(check.FindScopeFailure([identity]));
+        Assert.Contains(identity.ToString(), scoped.Message, StringComparison.Ordinal);
+        Assert.Contains("0xC0000409", scoped.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(neighbor.ToString(), scoped.Message, StringComparison.Ordinal);
+
+        var assembly = Assert.Throws<InvalidOperationException>(() => check.VerifyExits(TimeSpan.Zero));
+        Assert.Contains(identity.ToString(), assembly.Message, StringComparison.Ordinal);
+        Assert.Contains("0xC0000409", assembly.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void HostExitReporting_DoesNotTerminateTrackedProcess()
     {
         using var standIn = StartStandIn(seconds: 3);

@@ -19,6 +19,15 @@ internal sealed class TestRunExcelLeftoverCheck : IDisposable
     internal TestRunExcelLeftoverCheck(Func<Process, bool>? isExcel = null) =>
         _isExcel = isExcel ?? (process => string.Equals(process.ProcessName, "EXCEL", StringComparison.OrdinalIgnoreCase));
 
+    internal static TestRunExcelLeftoverCheck Current
+    {
+        get
+        {
+            lock (Gate)
+                return _current ?? throw new InvalidOperationException("The Excel leftover check was not started.");
+        }
+    }
+
     internal static void Start()
     {
         lock (Gate)
@@ -36,37 +45,61 @@ internal sealed class TestRunExcelLeftoverCheck : IDisposable
         TestRunExcelLeftoverCheck check;
         lock (Gate)
         {
-            check = _current ?? throw new InvalidOperationException("The Excel leftover check was not started.");
+            check = Current;
             _current = null;
         }
 
         SessionManager.ExcelProcessIdentityTracked -= check.Record;
         using (check)
         {
-            check.VerifyExits(ExitWait);
+            check.VerifyExits();
         }
     }
 
-    internal void VerifyExits(TimeSpan wait)
+    // A scope can finish before assembly teardown. Inspect only its exact identities
+    // and leave all retained handles available to the independent assembly check.
+    internal InvalidOperationException? FindScopeFailure(IReadOnlyCollection<ExcelProcessIdentity> identities) =>
+        FindFailure(identities, ExitWait, reportExits: false);
+
+    internal bool AllRecordedExited => _started.Values.All(process => process.WaitForExit(TimeSpan.Zero));
+
+    internal void VerifyExits(TimeSpan? wait = null)
+    {
+        if (FindFailure(_started.Keys, wait ?? ExitWait, reportExits: true) is { } failure)
+            throw failure;
+    }
+
+    private InvalidOperationException? FindFailure(IEnumerable<ExcelProcessIdentity> identities, TimeSpan wait, bool reportExits)
     {
         var elapsed = Stopwatch.StartNew();
         var problems = new List<string>();
-        foreach (var (identity, process) in _started)
+        foreach (var identity in identities)
         {
             var remaining = wait - elapsed.Elapsed;
-            if (!process.WaitForExit(remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero))
+            if (remaining < TimeSpan.Zero)
+                remaining = TimeSpan.Zero;
+
+            if (!_started.TryGetValue(identity, out var process))
+            {
+                // Late registrations and non-Excel stand-ins have no retained handle.
+                // Keep the original liveness check without guessing an exit code.
+                if (!SpinWait.SpinUntil(() => OwnedProcessGuard.TryConfirmExited(identity), remaining))
+                    problems.Add($"Excel is still running after shutdown or its exit is unknown: {identity}");
+            }
+            else if (!process.WaitForExit(remaining))
                 problems.Add($"{identity} is still running");
             else
             {
                 var code = process.ExitCode;
-                if (SessionDiagnostics.IsEnabled)
+                if (reportExits && SessionDiagnostics.IsEnabled)
                     SessionDiagnostics.WriteStdErr($"[TEST-EXCEL-EXIT] PID={identity.ProcessId} FILETIME={identity.StartedAtUtcFileTime} CODE=0x{code:X8}");
                 if (code != 0)
                     problems.Add($"{identity} exited with code 0x{code:X8}");
             }
         }
-        if (problems.Count != 0)
-            throw new InvalidOperationException(
+        return problems.Count == 0
+            ? null
+            : new InvalidOperationException(
                 $"Excel started by this test run did not exit cleanly. {string.Join(". ", problems)}. " +
                 "Tests do not close or stop Excel. Check the original operation and process exit separately.");
     }

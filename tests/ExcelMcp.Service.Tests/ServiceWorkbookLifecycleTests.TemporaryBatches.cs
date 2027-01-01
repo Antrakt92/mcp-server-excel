@@ -1,6 +1,5 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
-using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using Sbroenne.ExcelMcp.ComInterop;
@@ -432,14 +431,8 @@ public sealed partial class ServiceWorkbookLifecycleTests
             foreach (var session in service.SessionManager.ActiveSessionIds)
                 service.SessionManager.CloseSession(session, save: false);
             service.Dispose();
-            if (processes.FindLeftovers() is { } leftover)
-                throw leftover;
-            Directory.Delete(directory, recursive: true);
         });
-        if (failure is not null && cleanup is not null)
-            throw new AggregateException(failure, cleanup);
-        if (failure is not null || cleanup is not null)
-            ExceptionDispatchInfo.Capture((failure ?? cleanup)!).Throw();
+        PersistentServiceCleanupFailures.ThrowIfFailed(CheckFixtureCleanup(processes, directory, failure, cleanup));
     }
 
     [Theory]
@@ -711,14 +704,8 @@ public sealed partial class ServiceWorkbookLifecycleTests
                 RequireSuccess(await worker.ReleaseAsync(CancellationToken.None));
             await running.WaitAsync(TimeSpan.FromSeconds(15));
             service.Dispose();
-            if (processes.FindLeftovers() is { } leftover)
-                throw leftover;
-            Directory.Delete(directory, recursive: true);
         });
-        if (failure is not null && cleanup is not null)
-            throw new AggregateException(failure, cleanup);
-        if (failure is not null || cleanup is not null)
-            ExceptionDispatchInfo.Capture((failure ?? cleanup)!).Throw();
+        PersistentServiceCleanupFailures.ThrowIfFailed(CheckFixtureCleanup(processes, directory, failure, cleanup));
     }
 
     private static async Task WaitForFixtureExcelReadyAsync(ExcelBatch batch)

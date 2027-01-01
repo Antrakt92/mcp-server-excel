@@ -894,7 +894,7 @@ public sealed partial class ServiceWorkbookLifecycleTests
     [InlineData("session.save", true)]
     public async Task Controller_CleanWorkbookVeto_AllowsVerifiedRetryToSameDestination(string command, bool samePath)
     {
-        await RunWithCleanupAsync(async (service, directory, sessions) =>
+        await RunWithCleanupAsync(async (service, directory, sessions, processes) =>
         {
             var source = Path.Join(directory, "clean.xlsm");
             var targetPath = samePath ? source : Path.Join(directory, "retry.xlsm");
@@ -927,7 +927,7 @@ public sealed partial class ServiceWorkbookLifecycleTests
             sessions.TryRemove(author, out _);
             var baseline = await HashPhysicalWorkbookAsync(source);
 
-            await RunWithWorkerControllerAsync(async (controller, observedProcesses) =>
+            await RunWithWorkerControllerAsync(processes, async (controller, observedProcesses) =>
             {
                 var session = GetSessionId(await controller.ProcessAsync(new ServiceRequest
                 {
@@ -1403,6 +1403,7 @@ public sealed partial class ServiceWorkbookLifecycleTests
     }
 
     private static async Task RunWithWorkerControllerAsync(
+        TestExcelProcessScope processes,
         Func<ExcelController, Func<ExcelProcessIdentity[]>, Task> test,
         Func<ExcelWorkerClient, Task>? initializeWorker = null)
     {
@@ -1410,7 +1411,11 @@ public sealed partial class ServiceWorkbookLifecycleTests
             @"..\..\..\..\..\src\ExcelMcp.CLI\bin\Release\net10.0-windows\excelcli.exe"));
         var controller = new ExcelController(launcher: new(executable, []), initializeWorker: initializeWorker);
         var observed = new ConcurrentDictionary<ExcelProcessIdentity, byte>();
-        controller.ExcelProcessObserved += identity => observed.TryAdd(identity, 0);
+        controller.ExcelProcessObserved += identity =>
+        {
+            if (observed.TryAdd(identity, 0))
+                processes.RecordWorkerProcess(identity);
+        };
         ExcelProcessIdentity[] ObservedProcesses() => observed.Keys.ToArray();
 
         var failure = await Record.ExceptionAsync(() => test(controller, ObservedProcesses));
@@ -1436,12 +1441,15 @@ public sealed partial class ServiceWorkbookLifecycleTests
         }
         Collect(await Record.ExceptionAsync(async () => Assert.Null(await controller.RequestShutdownAsync())));
         Collect(Record.Exception(controller.Dispose));
-        Collect(TestExcelProcessScope.FindLeftovers(ObservedProcesses()));
         PersistentServiceCleanupFailures.ThrowIfFailed(failure);
     }
 
+    private static Task RunWithCleanupAsync(
+        Func<ExcelMcpService, string, ConcurrentDictionary<string, byte>, Task> test) =>
+        RunWithCleanupAsync((service, directory, sessions, _) => test(service, directory, sessions));
+
     private static async Task RunWithCleanupAsync(
-        Func<ExcelMcpService, string, ConcurrentDictionary<string, byte>, Task> test)
+        Func<ExcelMcpService, string, ConcurrentDictionary<string, byte>, TestExcelProcessScope, Task> test)
     {
         var directory = Path.Join(
             Path.GetTempPath(),
@@ -1454,7 +1462,7 @@ public sealed partial class ServiceWorkbookLifecycleTests
 
         try
         {
-            await test(service, directory, sessions);
+            await test(service, directory, sessions, excelProcesses);
         }
         catch (Exception ex)
         {
@@ -1487,25 +1495,30 @@ public sealed partial class ServiceWorkbookLifecycleTests
                 failure = PersistentServiceCleanupFailures.Combine(failure, ex);
             }
 
-            if (excelProcesses.FindLeftovers() is { } leftover)
-            {
-                failure = PersistentServiceCleanupFailures.Combine(failure, leftover);
-            }
-
-            try
-            {
-                Directory.Delete(directory, recursive: true);
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                failure = PersistentServiceCleanupFailures.Combine(failure, ex);
-            }
+            failure = CheckFixtureCleanup(excelProcesses, directory, failure);
         }
 
-        if (failure is not null)
+        PersistentServiceCleanupFailures.ThrowIfFailed(failure);
+    }
+
+    private static Exception? CheckFixtureCleanup(
+        TestExcelProcessScope processes, string directory, Exception? failure, Exception? cleanup = null)
+    {
+        if (cleanup is not null)
+            failure = PersistentServiceCleanupFailures.Combine(failure, cleanup);
+        var leftover = processes.FindLeftovers();
+        if (leftover is not null)
+            failure = PersistentServiceCleanupFailures.Combine(failure, leftover);
+
+        // Retain the fixture for unresolved workers or Excel instances. A
+        // confirmed nonzero exit alone need not prevent directory cleanup.
+        if (cleanup is null && (leftover is null || processes.AllExited) &&
+            Record.Exception(() => Directory.Delete(directory, recursive: true)) is { } deletion)
         {
-            ExceptionDispatchInfo.Capture(failure).Throw();
+            failure = PersistentServiceCleanupFailures.Combine(failure, deletion);
         }
+
+        return failure;
     }
 
     private static async Task<string> CreateSessionAsync(
