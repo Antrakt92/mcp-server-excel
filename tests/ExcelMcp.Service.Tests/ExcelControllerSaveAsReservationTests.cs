@@ -11,6 +11,39 @@ namespace Sbroenne.ExcelMcp.Service.Tests;
 
 public sealed partial class ExcelControllerTests
 {
+    [Theory(Timeout = 30000)]
+    [InlineData(null, "InvalidInput")]
+    [InlineData(" ", "InvalidInput")]
+    [InlineData("stale-session", "SessionNotFound")]
+    public async Task Controller_SaveAsWithoutLiveSession_LeavesDestinationAvailable(string? sessionId, string category)
+    {
+        using var controller = new ExcelController(launcher: Launcher);
+        var destination = Path.Join(Path.GetTempPath(), $"save-as-{Guid.NewGuid():N}.xlsx");
+        var save = new ServiceRequest
+        {
+            Command = "workbook.save-as",
+            SessionId = sessionId,
+            Args = JsonSerializer.Serialize(new { targetPath = destination })
+        };
+        using var service = new ExcelMcpService();
+        var expected = await service.ProcessAsync(save);
+        var result = await controller.ProcessAsync(save);
+        Assert.False(result.Success);
+        Assert.Equal(category, result.ErrorCategory);
+        Assert.Equal(expected.ErrorMessage, result.ErrorMessage);
+        Assert.Equal(expected.Command, result.Command);
+        Assert.Equal(expected.SessionId, result.SessionId);
+
+        var probe = await controller.ProcessAsync(new ServiceRequest
+        {
+            Command = "session.test",
+            Args = JsonSerializer.Serialize(new { filePath = destination })
+        });
+        Assert.True(probe.Success, probe.ErrorMessage);
+        Assert.False(File.Exists(destination));
+        Assert.Empty(controller.ExcelProcesses);
+    }
+
     [Theory(Timeout = 15000)]
     [InlineData("Timeout", false, false, false, true)]
     [InlineData("Timeout", true, false, false, true)]

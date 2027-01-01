@@ -1014,10 +1014,21 @@ public sealed partial class ExcelControllerTests
                 await Task.Delay(25, timeout.Token);
             var beforeRemoval = new TaskCompletionSource<IReadOnlyList<SessionDescriptor>>(
                 TaskCreationOptions.RunContinuationsAsynchronously);
+            var destination = Path.Join(Path.GetTempPath(), $"retired-save-{Guid.NewGuid():N}.xlsx");
+            Task<ServiceResponse>? saveDuringRemoval = null;
             controller.BeforeSettledSessionRemovalForTests = removed =>
             {
-                if (removed == session)
-                    beforeRemoval.TrySetResult(controller.Sessions);
+                if (removed != session)
+                    return;
+
+                // The old route is still visible, but its final reservation sweep has already run.
+                saveDuringRemoval = controller.ProcessAsync(new ServiceRequest
+                {
+                    Command = "workbook.save-as",
+                    SessionId = session,
+                    Args = JsonSerializer.Serialize(new { targetPath = destination })
+                });
+                beforeRemoval.TrySetResult(controller.Sessions);
             };
             var retired = registration with
             {
@@ -1030,6 +1041,17 @@ public sealed partial class ExcelControllerTests
             Assert.Equal(session, Assert.Single(beforeRetirement).SessionId);
             while (controller.Sessions.Count != 0)
                 await Task.Delay(25, timeout.Token);
+
+            Assert.NotNull(saveDuringRemoval);
+            var refused = await saveDuringRemoval.WaitAsync(timeout.Token);
+            Assert.False(refused.Success);
+            Assert.Equal(exitCode == 0 ? "SessionNotFound" : "ServiceUnavailable", refused.ErrorCategory);
+            var probe = await controller.ProcessAsync(new ServiceRequest
+            {
+                Command = "session.test",
+                Args = JsonSerializer.Serialize(new { filePath = destination })
+            });
+            Assert.True(probe.Success, probe.ErrorMessage);
 
             var close = await controller.ProcessAsync(new ServiceRequest
             {

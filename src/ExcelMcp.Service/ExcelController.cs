@@ -391,9 +391,10 @@ internal sealed partial class ExcelController : IDisposable
                 && _closedSessions.TryGetValue(closedId, out var end) && end.Reason is SessionEnd.Closed or SessionEnd.SavedAndClosed)
                 return ExcelMcpService.AlreadyClosedResponse(request, saved: end.Reason == SessionEnd.SavedAndClosed)
                     .WithCloseTimings(new Dictionary<string, double>());
-            else if (!ExcelMcpService.IsSessionlessCommand(request.Command) && request.SessionId is { } lostId
-                && _closedSessions.TryGetValue(lostId, out var lostEnd) && lostEnd.Reason is SessionEnd.WorkerExited or SessionEnd.ExcelExited)
-                return LostSessionResponse(request, lostId, lostEnd);
+            else if (request.Command == "workbook.save-as")
+                return SaveAsWithoutOwner(request);
+            else if (!ExcelMcpService.IsSessionlessCommand(request.Command) && LostSessionResponse(request) is { } lost)
+                return lost;
             else if (request.Command == "session.close" && !string.IsNullOrWhiteSpace(request.SessionId))
                 return ExcelWorkerHost.Failure(request, "SessionNotFound",
                     "Session not found. This controller has no active session or retained close result for that ID. No close or save was started.");
@@ -428,12 +429,20 @@ internal sealed partial class ExcelController : IDisposable
                     && target.ValueKind == JsonValueKind.String && target.GetString() is { } targetPath)
                 {
                     var normalized = WorkbookLocation.GetOwnershipKey(FilePathValidation.NormalizeAbsoluteWindowsPath(targetPath));
-                    if (!_paths.TryReserveAlias(normalized, reservation,
-                        existing => existing.Token == "recorded" && existing.SessionId == request.SessionId,
-                        out var added))
-                        return ExcelWorkerHost.Failure(request, "Conflict", "The Save As destination belongs to another session or pending request.");
-                    if (added)
-                        reservedPaths.Add(normalized);
+                    // A close can settle after routing. Never add a claim after that session's last sweep.
+                    lock (_shutdownLock)
+                    {
+                        if (request.SessionId is not { } id || _closedSessions.ContainsKey(id)
+                            || !_sessions.TryGetValue(id, out var current) || current != worker)
+                            return SaveAsWithoutOwner(request);
+
+                        if (!_paths.TryReserveAlias(normalized, reservation,
+                            existing => existing.Token == "recorded" && existing.SessionId == id,
+                            out var added))
+                            return ExcelWorkerHost.Failure(request, "Conflict", "The Save As destination belongs to another session or pending request.");
+                        if (added)
+                            reservedPaths.Add(normalized);
+                    }
                 }
             }
             if (!worker.Registration.Worker.IsAlive())
@@ -669,8 +678,18 @@ internal sealed partial class ExcelController : IDisposable
             }, ServiceProtocol.JsonOptions)
         };
 
-    private ServiceResponse LostSessionResponse(ServiceRequest request, string sessionId, EndedSession session)
+    private ServiceResponse SaveAsWithoutOwner(ServiceRequest request) =>
+        string.IsNullOrWhiteSpace(request.SessionId)
+            ? ExcelWorkerHost.Failure(request, "InvalidInput", "sessionId is required")
+            : LostSessionResponse(request) ?? ExcelWorkerHost.Failure(request, "SessionNotFound",
+                $"Session '{request.SessionId}' not found");
+
+    private ServiceResponse? LostSessionResponse(ServiceRequest request)
     {
+        if (request.SessionId is not { } sessionId || !_closedSessions.TryGetValue(sessionId, out var session)
+            || session.Reason is not (SessionEnd.WorkerExited or SessionEnd.ExcelExited))
+            return null;
+
         var exit = session.Excel is { } excel ? FindNativeExit(excel) : null;
         var excelExited = session.Reason == SessionEnd.ExcelExited || exit is not null;
         if (exit is null && excelExited && session.Excel is { } identity)
