@@ -395,22 +395,30 @@ public sealed class IncrementalBatchTests
         }
     }
 
-    [Fact]
-    public async Task Stream_InitialConnectionFailure_WithStopOnError_ReportsResultAndStops()
+    [Theory]
+    [InlineData("diag.ping", true)]
+    [InlineData("session.save", false)]
+    public async Task Stream_InitialConnectionFailure_StopPolicyPreventsLaterCommands(string command, bool stopOnError)
     {
-        using var input = new StringReader("{\"command\":\"diag.ping\"}\n{\"command\":\"diag.ping\"}\n");
+        using var input = new StringReader($$$"""
+            {"command":"{{{command}}}","sessionId":"fixture"}
+            {"command":"session.close","sessionId":"fixture","args":{"save":false}}
+            """);
         using var output = new StringWriter();
         using var error = new StringWriter();
         var factory = new RecordingFactory(_ => new ServiceResponse { Success = true });
         factory.ConnectFailures.Enqueue(new IOException("Daemon did not become ready"));
         var runtime = new CliCommandRuntime(factory, input, output, error, isOutputRedirected: true);
 
-        Assert.Equal(1, await Program.RunAsync(["--quiet", "batch", "--stream", "--stop-on-error"], runtime));
+        string[] args = stopOnError ? ["--quiet", "batch", "--stream", "--stop-on-error"] : ["--quiet", "batch", "--stream"];
+        Assert.Equal(1, await Program.RunAsync(args, runtime));
 
         var line = Assert.Single(output.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries));
         using var failed = JsonDocument.Parse(line);
         Assert.Equal(0, failed.RootElement.GetProperty("index").GetInt32());
+        Assert.Equal(command, failed.RootElement.GetProperty("command").GetString());
         Assert.False(failed.RootElement.GetProperty("success").GetBoolean());
+        Assert.Contains("Daemon did not become ready", failed.RootElement.GetProperty("error").GetProperty("message").GetString(), StringComparison.Ordinal);
         Assert.Equal(1, factory.ConnectionCount);
         Assert.Empty(factory.Requests);
     }

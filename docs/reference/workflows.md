@@ -158,11 +158,12 @@ For dependent commands chosen from earlier results, use
 Incremental mode accepts stdin only (`--input -` is also allowed), consumes one
 complete NDJSON object per line, and flushes each result before reading the next
 command. JSON arrays and multiline objects are not stream entries. Closing stdin
-ends the client but does not save or close workbook sessions. A failed initial connection
-produces an indexed error result. A later line retries the connection unless
-`--stop-on-error` was selected. The same batch stop rules apply in stream mode,
-including failures with `partialState.save`. Check the operation before
-retrying a write.
+ends the client but does not save or close workbook sessions. A failed initial
+connection produces an indexed error. The next valid line retries the
+connection only if the [batch rules](#cli-batch-jobs) allow processing to
+continue. For example, in current source a connection failure on
+`session.save` stops the stream even without `--stop-on-error`. Check the
+operation before retrying a write.
 
 An unrecognized space-separated command such as `diag ping` is rejected, with
 the verified dotted spelling suggested when available. It is not automatically
