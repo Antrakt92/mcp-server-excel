@@ -54,6 +54,36 @@ public sealed class WorkbookApplicationMapTests
         Assert.Equal("procedureLimit", Assert.Single(map.Limitations));
     }
 
+    [Theory]
+    [InlineData("SUM(Data:'Other Sheet'!A1)")]
+    [InlineData("SUM(Data:Other!A1)")]
+    [InlineData("SUM([1]Q1:Data!A1)")]
+    [InlineData("SUM(Q1:Data!A1)")]
+    [InlineData("SUM(Q1:'Other Sheet'!A1)")]
+    [InlineData("SUM('Data:Other Sheet'!A1)")]
+    [InlineData("SUM('Data':'Other Sheet'!A1)")]
+    public void CrossSheetAnchors_ThreeDimensionalRangeHasNoSingleSheetTarget(string formula)
+    {
+        var links = new List<string>();
+        Assert.Null(WorkbookPackageComparison.DirectReference(formula, "Other Sheet"));
+        Assert.Null(WorkbookPackageComparison.DirectReference(formula, "Data"));
+        Assert.Null(WorkbookPackageComparison.DirectReference(formula, "Here", (sheet, _) => links.Add(sheet)));
+        Assert.Empty(links);
+    }
+
+    [Theory]
+    [InlineData("SUM(Data!B6:Data!B8)")]
+    [InlineData("SUM(Data!B6:'Data'!B8)")]
+    [InlineData("SUM('Data'!B6:Data!B8)")]
+    [InlineData("SUM(Data!B6 : Data!B8)")]
+    public void CrossSheetAnchors_QualifiedRangeRetainsBothCellReferences(string formula)
+    {
+        var links = new List<(string, string)>();
+        Assert.False(WorkbookPackageComparison.DirectReference(formula, "Data"));
+        Assert.True(WorkbookPackageComparison.DirectReference(formula, "Here", (s, a) => links.Add((s, a))));
+        Assert.Equal([("Data", "B6"), ("Data", "B8")], links);
+    }
+
     [Fact]
     public void CrossSheetAnchors_IgnoreQuotedTextAndLocalReferences()
     {

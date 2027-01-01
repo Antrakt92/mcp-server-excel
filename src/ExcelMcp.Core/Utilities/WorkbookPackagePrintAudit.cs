@@ -311,7 +311,7 @@ public static partial class WorkbookPackageComparison
                 "normal" or "shared" or "array" or "dataTable" => kind,
                 _ => "unknown"
             };
-            cells.Add(new WorkbookPrintCell(address ?? FormattableString.Invariant($"{ArrayColumn(column)}{cellRow}"), formulaKind, error ? "error" : cached ? "present" : "missing",
+            cells.Add(new WorkbookPrintCell(address ?? FormattableString.Invariant($"{RangeHelpers.ColumnLetters(column)}{cellRow}"), formulaKind, error ? "error" : cached ? "present" : "missing",
                 kind == "shared" ? null : direct, rowHidden, hiddenColumns[column])
             {
                 HasBrokenReferenceToken = literalBroken,
@@ -461,6 +461,11 @@ public static partial class WorkbookPackageComparison
             var member = arrays.Take(row, column, missing, token);
             if (kind is null && !error && member is null)
                 continue;
+            // Only the top-left data table result carries the definition. Its other
+            // results may have no cell record, so a disjoint selection needs a proven extent.
+            if (kind == "dataTable" && (sharedRange is null || !TryRectangle(sharedRange, out var table) ||
+                table.Left != column || table.Top != row || areas.Any(table.Intersects)))
+                report.MarkIncomplete("dataTableFormula", scanIncomplete: true);
             bool? direct = null;
             if (kind is "normal" or "shared" or "array" && !string.IsNullOrEmpty(formula))
                 direct = DirectReference(formula, report.SheetName);
@@ -661,6 +666,33 @@ public static partial class WorkbookPackageComparison
         return false;
     }
 
+    // Error literals ending in ! can look like sheet qualifiers. Keep #REF! unresolved.
+    private static readonly string[] NonReferenceErrorLiterals =
+    [
+        "#NULL!", "#DIV/0!", "#VALUE!", "#NUM!", "#SPILL!", "#CONNECT!", "#BLOCKED!",
+        "#UNKNOWN!", "#FIELD!", "#CALC!", "#BUSY!", "#PYTHON!"
+    ];
+
+    // In Data!B6:Data!B8 the colon follows a cell. In First:'Last Sheet'!B8
+    // it follows a sheet name, so attributing B8 to the last sheet would be misleading.
+    private static bool IsSheetSpan(string formula, int qualifierStart)
+    {
+        var prefix = formula.AsSpan(0, qualifierStart).TrimEnd();
+        if (prefix.IsEmpty || prefix[^1] != ':')
+            return false;
+        var left = prefix[..^1].TrimEnd();
+        int start = left.Length;
+        while (start > 0 && (char.IsLetterOrDigit(left[start - 1]) || left[start - 1] is '$' or '_' or '.'))
+            start--;
+        // A bare Q1 can also be the first sheet in Q1:Data!A1 (or [1]Q1:Data!A1).
+        // Only a qualified cell or an absolute marker disambiguates it here.
+        var token = left[start..];
+        if (start > 0 && left[start - 1] == ']')
+            return true;
+        return !(start > 0 && left[start - 1] == '!' || token.Contains('$')) ||
+            !RangeHelpers.TryParseCellReference(token.ToString(), out _, out _);
+    }
+
     // Only classify explicit sheet-qualified A1 references. Ignore string literals, including escaped quotes.
     internal static bool? DirectReference(string formula, string currentSheet, Action<string, string>? onReference = null)
     {
@@ -696,7 +728,23 @@ public static partial class WorkbookPackageComparison
                     return null;
                 continue;
             }
+            if (current == '#')
+            {
+                foreach (string literal in NonReferenceErrorLiterals)
+                {
+                    if (!formula.AsSpan(i).StartsWith(literal, StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    int end = i + literal.Length;
+                    if (i > 0 && !char.IsWhiteSpace(formula[i - 1]) && !"+-*/^&=<>({,;".Contains(formula[i - 1]) ||
+                        end < formula.Length && !char.IsWhiteSpace(formula[end]) && !"+-*/^&%=<>),;}".Contains(formula[end]))
+                        result = null;
+                    i = end - 1;
+                    break;
+                }
+                continue;
+            }
             string target;
+            int qualifierStart = i;
             if (current == '\'')
             {
                 int start = ++i;
@@ -712,7 +760,8 @@ public static partial class WorkbookPackageComparison
                 int start = i;
                 while (start > 0 && (char.IsLetterOrDigit(formula[start - 1]) || formula[start - 1] is '_' or '.'))
                     start--;
-                if (start == i || start > 0 && formula[start - 1] is ']' or ':' or '#')
+                qualifierStart = start;
+                if (start == i || start > 0 && formula[start - 1] is ']' or '#')
                 {
                     result = null;
                     continue;
@@ -727,7 +776,7 @@ public static partial class WorkbookPackageComparison
             // Names can start with A1 (for example A1_Total). Require a complete A1 token.
             bool boundary = endCell == formula.Length || char.IsWhiteSpace(formula[endCell]) ||
                 "+-*/^&%=<>:,;)#".Contains(formula[endCell]);
-            if (!boundary || target.Contains('[') || target.Contains(':') ||
+            if (!boundary || target.Contains('[') || target.Contains(':') || IsSheetSpan(formula, qualifierStart) ||
                 !RangeHelpers.TryParseCellReference(formula[(i + 1)..endCell], out _, out _))
                 result = null;
             else if (!target.Equals(currentSheet, StringComparison.OrdinalIgnoreCase))

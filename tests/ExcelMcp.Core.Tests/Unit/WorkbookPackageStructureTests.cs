@@ -1246,6 +1246,47 @@ public sealed partial class WorkbookPackageStructureTests : IDisposable
     }
 
     [Theory]
+    [InlineData("")]
+    [InlineData("ref='B2:C0'")]
+    [InlineData("ref='B2:A1'")]
+    [InlineData("ref='C2:C3'")]
+    [InlineData("ref='A2:B3'")]
+    public void AuditPrint_UnknownDataTableExtentCannotCertifyAnotherRange(string reference)
+    {
+        string sheet = SheetXml($"""
+            <row r="2"><c r="B2"><f t="dataTable" {reference} r1="D1"/><v>2</v></c></row>
+            <row r="4"><c r="D4"><f>2+2</f><v>4</v></c></row>
+            """);
+        string path = Workbook(extraParts: [("xl/worksheets/sheet1.xml", sheet)]);
+        foreach (bool summary in new[] { false, true })
+        {
+            var result = WorkbookPackageComparison.AuditPrint(path, "Data", "D4", default, summary);
+            Assert.False(result.ScanComplete);
+            Assert.Equal("unknown", result.PrintAreaStatus);
+            Assert.Equal("dataTableFormula", Assert.Single(result.ReasonCodes));
+            Assert.Equal(1, Assert.Single(result.Sheets).FormulaCount);
+        }
+    }
+
+    [Theory]
+    [InlineData("IFERROR(#DIV/0!,0)", false)]
+    [InlineData("IFERROR(#VALUE!,#NULL!)", false)]
+    [InlineData("IFERROR(#num!,#CALC!)", false)]
+    [InlineData("IFERROR(#SPILL!,#FIELD!)", false)]
+    [InlineData("IFERROR(#CONNECT!,#BLOCKED!)", false)]
+    [InlineData("IFERROR(#BUSY!,#PYTHON!)", false)]
+    [InlineData("#UNKNOWN!", false)]
+    [InlineData("IFERROR(#REF!,0)", null)]
+    [InlineData("IFERROR(#VALUE!,Other!A1)", true)]
+    [InlineData("IFERROR(#DIV/0!,Other!A1_Total)", null)]
+    [InlineData("IFERROR(#NULL!,#REF!)", null)]
+    [InlineData("IFERROR(#VALUE!,\"Other!A1\")", false)]
+    [InlineData("'#VALUE!'!A1", true)]
+    [InlineData("SUM(Table1[#VALUE!])", null)]
+    [InlineData("A1#VALUE!", null)]
+    [InlineData("#DIV/0!A1", null)]
+    [InlineData("#VALUE!_name", null)]
+    [InlineData("#UNRECOGNIZED!", null)]
     [InlineData("Other!A1_Total", null)]
     [InlineData("Other!A1.Total", null)]
     [InlineData("'Other'!A1Δ", null)]
@@ -1253,6 +1294,13 @@ public sealed partial class WorkbookPackageStructureTests : IDisposable
     [InlineData("SUM(Table1[[#Data],[Other!A1]])", null)]
     [InlineData("SUM(Table1[Qty])+Other!A1", true)]
     [InlineData("SUM(Other!$A$1:B3)", true)]
+    [InlineData("SUM(Other:'Data'!A1)", null)]
+    [InlineData("SUM(Data : 'Other'!A1)", null)]
+    [InlineData("SUM(Data : Other!A1)", null)]
+    [InlineData("SUM('Other:Data'!A1)", null)]
+    [InlineData("SUM(Data!$B$6:Data!$B$8)", false)]
+    [InlineData("SUM('Data'!B6 : 'Other'!B8)", true)]
+    [InlineData("SUM($B$6 : Other!$B$8)", true)]
     [InlineData("SUM(Table1[Qty])", false)]
     public void AuditPrint_DirectReferencesRespectFormulaTokenBoundaries(string formula, bool? direct)
     {
@@ -1403,6 +1451,10 @@ public sealed partial class WorkbookPackageStructureTests : IDisposable
     [InlineData("B1+LEN(\"B1\")", "B2+LEN(\"B2\")", 2)]
     [InlineData("SUM(1:1)", "SUM(1:1)", 2)]
     [InlineData("SUM(A1:Z1!B1)", "SUM(A2:Z1!B2)", 2)]
+    [InlineData("SUM(Q1:'Other Sheet'!B1)", "SUM(Q2:'Other Sheet'!B2)", 2)]
+    [InlineData("SUM(Q1: Data!B1)", "SUM(Q2: Data!B2)", 2)]
+    [InlineData("SUM(Data!B1:Data!C1)", "SUM(Data!B2:Data!C2)", 0)]
+    [InlineData("SUM(Data!B1:'Data'!C1)", "SUM(Data!B2:'Data'!C2)", 0)]
     public void CompareCells_MovingSharedMasterRequiresEquivalentReferences(string first, string last, int formulas)
     {
         string Create(string a, string b) => Workbook(extraParts: [("xl/worksheets/sheet1.xml", SheetXml(
@@ -1414,6 +1466,31 @@ public sealed partial class WorkbookPackageStructureTests : IDisposable
         Assert.True(result.CellChanges!.Complete);
         Assert.Equal(formulas, result.CellChanges.Formulas);
         Assert.Equal(formulas, result.CellChanges.Samples.Count);
+    }
+
+    [Fact]
+    public void CompareCells_SharedFormulaExpansionCannotHideChangedFirstSheetOfSpan()
+    {
+        const string part = "xl/worksheets/sheet1.xml";
+        const string first = "SUM(Q1:'Other Sheet'!A1)";
+        string Create(string master, string follower) => Workbook(
+            [new("Data", 1, part, null), new("Q1", 2, "xl/q1.xml", null),
+             new("Q2", 3, "xl/q2.xml", null), new("Other Sheet", 4, "xl/other.xml", null)],
+            extraParts: [(part, SheetXml($"""
+                <row r="1"><c r="B1">{master}<v>0</v></c></row>
+                <row r="2"><c r="B2">{follower}<v>0</v></c></row>
+                """))]);
+
+        string before = Create($"<f t='shared' si='1' ref='B1:B2'>{first}</f>", "<f t='shared' si='1'/>");
+        string after = Create($"<f>{first}</f>", "<f>SUM(Q2:'Other Sheet'!A2)</f>");
+        var result = WorkbookPackageComparison.Compare(before, after, [part], default, includeCellChanges: true);
+
+        Assert.True(result.MatchesAllowlist);
+        Assert.Equal(part, Assert.Single(result.Changes).PartName);
+        var cells = result.CellChanges!;
+        Assert.True(cells.Complete);
+        Assert.Equal((1, 0, 0), (cells.Formulas, cells.Caches, cells.Constants));
+        Assert.Equal(new WorkbookCellChangeSample("formula", "Data", "B2"), Assert.Single(cells.Samples));
     }
 
     [Theory]
