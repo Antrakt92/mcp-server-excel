@@ -1,4 +1,3 @@
-using Excel = Microsoft.Office.Interop.Excel;
 using Office = Microsoft.Office.Core;
 using Vbe = Microsoft.Vbe.Interop;
 
@@ -85,25 +84,9 @@ internal sealed partial class ExcelBatch
 
     private static void VerifyCompileWorkbook(ExcelContext context)
     {
-        Excel.Workbooks? books = null;
-        Excel.ProtectedViewWindows? protectedViews = null;
-        Excel.Workbook? active = null;
-        try
-        {
-            books = context.App.Workbooks;
-            protectedViews = context.App.ProtectedViewWindows;
-            active = context.App.ActiveWorkbook;
-            if (books.Count != 1 || protectedViews.Count != 0 || !ReferenceEquals(active, context.Book) ||
-                context.Book.ReadOnly || !context.Book.HasVBProject ||
-                !string.Equals(context.Book.FullName, context.WorkbookPath, StringComparison.OrdinalIgnoreCase))
-                throw new InvalidOperationException("Compilation requires one active, writable workbook with the original identity and a VBA project.");
-        }
-        finally
-        {
-            ComUtilities.Release(ref active);
-            ComUtilities.Release(ref protectedViews);
-            ComUtilities.Release(ref books);
-        }
+        context.VerifySoleActiveWorkbook();
+        if (context.Book.ReadOnly || !context.Book.HasVBProject)
+            throw new InvalidOperationException("Compilation requires a writable workbook with a VBA project.");
     }
 
     private static void VerifyCompileProject(Vbe.VBProject project, string path)

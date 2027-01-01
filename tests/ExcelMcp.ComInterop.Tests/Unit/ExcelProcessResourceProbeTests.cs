@@ -43,5 +43,10 @@ public sealed class ExcelProcessResourceProbeTests
         Assert.Null(result.PrivateBytes);
         Assert.Null(result.GdiObjects);
         Assert.Null(result.UserObjects);
+
+        var snapshot = ExcelProcessWindowProbe.Read(new ExcelProcessIdentity(process.Id, wrongStart), CancellationToken.None);
+        Assert.Equal(ExcelProcessWindowStatus.Unavailable, snapshot.Status);
+        Assert.Empty(snapshot.Windows);
+        Assert.Null(snapshot.ObservedAtUtc);
     }
 }

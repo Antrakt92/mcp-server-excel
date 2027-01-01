@@ -9,7 +9,24 @@ help or MCP tool descriptions.
 
 ## Choose the capture scope {#actions}
 
-Choose a bounded range for the requested layout, or inspect used cells and
+For an already visible modeless VBA UserForm, request `file_read` with
+`action="process-diagnostics"`, `workbook_session_id` and `include_windows=true`.
+Select the intended visible `vba-user-form` by its current `windowId`. Stop if
+the target is ambiguous. Use `screenshot` with `action="capture-form"`,
+`workbook_session_id`, `form_window_id` and optionally `quality="High"`.
+Rediscover after closing or reopening a form. Windows can reuse handles.
+
+```powershell
+excelcli session process-diagnostics -s $sessionId --include-windows
+excelcli screenshot capture-form -s $sessionId --form-window-id $windowId --quality High --output panel.png
+```
+
+This captures the form alone without activating it. It requires the session's
+original active workbook, no other open workbooks or protected views, a matching
+owner window and a responsive, owned session. It cannot interrupt a blocked
+VBA call. A frame can contain sensitive form values. Keep it private.
+
+For worksheet images, choose a bounded range for the requested layout, or inspect used cells and
 embedded charts together. Capture photographs the live Excel window, briefly
 showing it and bringing it forward. It requires an unlocked interactive desktop;
 disconnected Remote Desktop sessions can prevent capture.

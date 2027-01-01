@@ -26,6 +26,24 @@ namespace Sbroenne.ExcelMcp.Core.Tests.Unit;
 [Trait("RequiresExcel", "false")]
 public sealed class GeneratedActionContractTests
 {
+    [Fact]
+    public void FormCapture_RequiresCompleteVisibleEnabledOwnedPair()
+    {
+        var main = new ExcelProcessWindow("A", "excel-main", true, default, true, 96, null);
+        var form = new ExcelProcessWindow("B", "vba-user-form", true, default, true, 96, "A");
+        ExcelProcessWindow Check(ExcelProcessWindow parent, ExcelProcessWindow child,
+            ExcelProcessWindowStatus status = ExcelProcessWindowStatus.Observed) =>
+            ScreenshotCommands.RequireForm(new(status, [parent, child]), "B", "A");
+        Assert.Equal(form, Check(main, form));
+        Assert.Throws<InvalidOperationException>(() => Check(main, form, ExcelProcessWindowStatus.Partial));
+        Assert.Throws<InvalidOperationException>(() => Check(main with { IsEnabled = false }, form));
+        Assert.Throws<InvalidOperationException>(() => Check(main, form with { IsEnabled = false }));
+        Assert.Throws<InvalidOperationException>(() => Check(main, form with { IsVisible = false }));
+        Assert.Throws<InvalidOperationException>(() => Check(main, form with { Kind = "dialog" }));
+        Assert.Throws<InvalidOperationException>(() => Check(main, form with { OwnerWindowId = "C" }));
+        Assert.Throws<InvalidOperationException>(() => Check(main, form with { WindowId = "D" }));
+    }
+
     [Theory]
     [InlineData("""{"save":false,"save":true}""")]
     [InlineData("""{"options":{"overwrite":false,"overwrite":true}}""")]

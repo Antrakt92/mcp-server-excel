@@ -36,7 +36,8 @@ def failure_record(phase, error):
     if isinstance(error, ExceptionGroup):
         result["errors"] = [failure_record(phase, item) for item in error.exceptions]
     own_frames = [frame for frame in traceback.extract_tb(error.__traceback__)
-                  if Path(frame.filename).name == "isolated_excel_ui.py" and frame.name != "require"]
+                  if Path(frame.filename).name in {"isolated_excel_ui.py", "panel_probe.py", "dialog_probe.py",
+                                                   "window_frames.py"} and frame.name != "require"]
     if own_frames:
         frame = own_frames[-1]
         result["operation"] = frame.name
@@ -394,11 +395,11 @@ class ExcelOwner:
 
         return self.get_pixels(hwnd, points, collect)
 
-    def capture_control(self, hwnd, path):
+    def capture_control(self, hwnd, path, *, max_size=(800, 600), draw=None):
         self.assert_window(hwnd)
         api = self.windows
         _, _, width, height = api.gui.GetClientRect(hwnd)
-        require(1 <= width <= 800 and 1 <= height <= 600, "control_frame_dimensions_out_of_bounds")
+        require(1 <= width <= max_size[0] and 1 <= height <= max_size[1], "control_frame_dimensions_out_of_bounds")
         device = api.user.GetDC(hwnd)
         require(device, "control_frame_device_unavailable")
         memory = bitmap = previous = None
@@ -415,8 +416,12 @@ class ExcelOwner:
             previous = api.gdi.SelectObject(memory, bitmap)
             require(previous, "control_frame_bitmap_not_selected")
             self.assert_window(hwnd)
-            require(api.gdi.BitBlt(memory, 0, 0, width, height, device, 0, 0, 0x00CC0020),
-                    "control_frame_copy_failed")
+            if draw is None:
+                require(api.gdi.BitBlt(memory, 0, 0, width, height, device, 0, 0, 0x00CC0020),
+                        "control_frame_copy_failed")
+            else:
+                draw(hwnd, memory)
+            self.assert_window(hwnd)
             restore_selection()
             previous = None
             pixels = ctypes.create_string_buffer(width * height * 4)
@@ -456,7 +461,7 @@ class ExcelOwner:
             require(app.ActiveSheet.Name == expected_sheet, "active_sheet_changed")
 
 
-def prepare_macro_fixture(owner, app, directory, add_menu, compile_error=False):
+def prepare_macro_fixture(owner, app, directory, add_menu, compile_error=False, variable_error=False):
     """Author code only in the freshly created workbook on the private desktop."""
     app.DisplayAlerts = False
     app.EnableEvents = False
@@ -474,6 +479,9 @@ def prepare_macro_fixture(owner, app, directory, add_menu, compile_error=False):
                   "    ExcelMcpSyntheticUndefinedProcedure\r\nEnd Sub") if compile_error else (
                       "Option Explicit\r\nPublic Function SyntheticValue() As Long\r\n"
                       "    SyntheticValue = 73\r\nEnd Function")
+        if variable_error:
+            source = ("Option Explicit\r\nPublic Function SyntheticValue() As Long\r\n"
+                      "    SyntheticValue = MissingSyntheticVariable\r\nEnd Function")
         component.CodeModule.AddFromString(source)
         return workbook, path, project, component
 
@@ -524,7 +532,7 @@ def prepare_macro_fixture(owner, app, directory, add_menu, compile_error=False):
     return workbook, path, project, component
 
 
-def check_synthetic_compile_dialog(owner, hwnd, vbe_window):
+def check_synthetic_compile_dialog(owner, hwnd, vbe_window, *, variable_error=False):
     api = owner.windows
     owner.assert_window(hwnd)
     if (api.gui.GetClassName(hwnd) != "#32770" or api.gui.GetWindow(hwnd, api.con.GW_OWNER) != vbe_window
@@ -543,14 +551,15 @@ def check_synthetic_compile_dialog(owner, hwnd, vbe_window):
 
     api.gui.EnumChildWindows(hwnd, visit, None)
     text = " ".join(" ".join(labels).split())
-    if text != "Compile error: Sub or Function not defined":
+    expected = "Variable not defined" if variable_error else "Sub or Function not defined"
+    if text != "Compile error: " + expected:
         return None
     okay = [button for button in buttons if api.gui.GetWindowText(button) == "OK"
             and api.gui.IsWindowEnabled(button) and api.gui.GetDlgCtrlID(button) == 2]
     return okay[0] if len(okay) == 1 else None
 
 
-def compile_project(owner, app, path, project, component, directory, expect_error=False):
+def compile_project(owner, app, path, project, component, directory, expect_error=False, *, variable_error=False):
     api = owner.windows
     app_hwnd = app.ActiveWindow.Hwnd
     owner.assert_active(app, app_hwnd, path, SOURCE_SHEET)
@@ -593,12 +602,12 @@ def compile_project(owner, app, path, project, component, directory, expect_erro
                     outcome = "unconfirmed"
                     if expect_error and len(new) == 1:
                         hwnd = next(iter(new))
-                        button = check_synthetic_compile_dialog(owner, hwnd, vbe_window)
+                        button = check_synthetic_compile_dialog(owner, hwnd, vbe_window, variable_error=variable_error)
                         if button is not None:
                             owner.assert_window(vbe_window)
                             owner.assert_window(hwnd)
                             owner.assert_window(button)
-                            require(check_synthetic_compile_dialog(owner, hwnd, vbe_window) == button,
+                            require(check_synthetic_compile_dialog(owner, hwnd, vbe_window, variable_error=variable_error) == button,
                                     "compile_dialog_identity_changed")
                             outcome = "compileError"
                             api.gui.PostMessage(button, api.con.BM_CLICK, 0, 0)
@@ -629,7 +638,25 @@ def compile_project(owner, app, path, project, component, directory, expect_erro
         require(observed == ["compileError"], "compile_error_unconfirmed")
         bounded_wait(lambda: set(owner.top_windows("#32770")) == dialogs_before, 5, "compile_dialog_still_open")
         assert_selected()
-        return {"outcome": "compileError", "projectBound": True, "dialogClosed": True, "hwnd": vbe_window}
+        diagnostic = {"outcome": "compileError", "projectBound": True, "dialogClosed": True, "hwnd": vbe_window,
+                      "module": component.Name, "reason": "undefinedVariable" if variable_error else "undefinedProcedure"}
+        if variable_error:
+            line, start, end_line, end = vbe.ActiveCodePane.GetSelection()
+            diagnostic.update(line=line, column=start, endColumn=end, compileEnabled=bool(read_control().Enabled))
+            write_json(directory / "diagnostic.json", diagnostic)
+            require(line == end_line == 3 and diagnostic["compileEnabled"], "unexpected_editor_state")
+            code = component.CodeModule
+            current = code.Lines(line, 1)
+            require(current.strip() == "SyntheticValue = MissingSyntheticVariable"
+                    and current[start - 1:end - 1] == "MissingSyntheticVariable", "wrong_error_location")
+            assert_selected()
+            code.ReplaceLine(line, "    SyntheticValue = 73")
+            recovered = compile_project(owner, app, path, project, component, directory)
+            assert_selected()
+            require(app.Run(f"'{path.name}'!{component.Name}.SyntheticValue") == 73,
+                    "recompiled_function_result_mismatch")
+            diagnostic.update(recompiled=recovered["outcome"], verifiedValue=73)
+        return diagnostic
     require(not observed and set(owner.top_windows("#32770")) == dialogs_before, "compile_result_unconfirmed")
     require(not read_control().Enabled, "compile_result_unconfirmed")
     require(not read_control().Enabled, "compiled_state_unconfirmed")
@@ -683,19 +710,19 @@ def click_synthetic_shape(owner, app, window, path, shape_name=OPEN_SHAPE):
     return evidence
 
 
-def double_click_header(owner, app, window, path, header):
+def double_click_cell(owner, app, window, path, cell, expected_address):
     frame = window.Hwnd
     owner.assert_active(app, frame, path, SOURCE_SHEET)
     client = owner.client(frame)
-    require(window.Panes.Count == 1, "header_pane_ambiguous")
+    require(window.Panes.Count == 1, "cell_pane_ambiguous")
     pane = window.Panes.Item(1)
-    screen = (pane.PointsToScreenPixelsX(round(header.Left + header.Width / 2)),
-              pane.PointsToScreenPixelsY(round(header.Top + header.Height / 2)))
+    screen = (pane.PointsToScreenPixelsX(round(cell.Left + cell.Width / 2)),
+              pane.PointsToScreenPixelsY(round(cell.Top + cell.Height / 2)))
     point = owner.windows.gui.ScreenToClient(client, screen)
     hit = window.RangeFromPoint(*screen)
-    require(getattr(hit, "Address", None) == "$C$1" and hit.Parent.Name == SOURCE_SHEET
-            and Path(hit.Parent.Parent.FullName).resolve() == path.resolve(), "header_hit_unconfirmed")
-    require(owner.check_hit(client, point) == (client, point), "header_point_occluded")
+    require(getattr(hit, "Address", None) == expected_address and hit.Parent.Name == SOURCE_SHEET
+            and Path(hit.Parent.Parent.FullName).resolve() == path.resolve(), "cell_hit_unconfirmed")
+    require(owner.check_hit(client, point) == (client, point), "cell_point_occluded")
     owner.assert_active(app, frame, path, SOURCE_SHEET)
     require(owner.client(frame) == client, "excel_document_client_changed")
     owner.click(client, point, double=True)
@@ -733,12 +760,18 @@ def run_form_controls(owner, app, workbook, path, project, component):
     bounded_wait(lambda: sheet.Range("B2").Value, 3, "button_click_not_observed")
     require(button.ControlFormat.Value == 1, "option_button_not_selected")
     require(sheet.Range("A2:B3").Value == ((CALLER_BUTTON, 1), (None, None)), "button_caller_unconfirmed")
-    double_click_header(owner, app, window, path, header)
+    double_click_cell(owner, app, window, path, header, "$C$1")
     bounded_wait(lambda: sheet.Range("B3").Value, 3, "header_double_click_not_observed")
     owner.assert_active(app, frame, path, SOURCE_SHEET)
     (caller, clicks), (address, doubles) = sheet.Range("A2:B3").Value
     require((caller, clicks, address, doubles) == (CALLER_BUTTON, 1, "$C$1", 1), "form_control_result_mismatch")
-    return {"controlType": "xlOptionButton", "caller": caller, "buttonClicks": clicks, "selected": True,
+    cell = sheet.Range("C2")
+    cell.Value = 16
+    double_click_cell(owner, app, window, path, cell, "$C$2")
+    bounded_wait(lambda: sheet.Range("B3").Value == 2, 3, "cell_double_click_not_observed")
+    owner.assert_active(app, frame, path, SOURCE_SHEET)
+    require(sheet.Range("A2:B3").Value == ((caller, 1), ("$C$2", 2)), "cell_result_mismatch")
+    return {"cell": "$C$2", "cellDoubleClicks": 1, "controlType": "xlOptionButton", "caller": caller, "buttonClicks": clicks, "selected": True,
             "header": address, "doubleClicks": doubles, "shapeHit": evidence}
 
 
@@ -943,7 +976,7 @@ def worker(directory, desktop, scenario):
     phase = "initialize"
     api.com.CoInitialize()
     try:
-        if scenario in ("navigation", "form-controls"):
+        if scenario in ("navigation", "form-controls", "panel", "dialogs"):
             # Keep Excel's physical pixels and addressed messages in the same units on this disposable thread.
             set_context = api.user.SetThreadDpiAwarenessContext
             set_context.argtypes = [ctypes.c_void_p]
@@ -1009,13 +1042,22 @@ def run_scenario(owner, app, directory, scenario):
         require(0xFFFFFFFF not in reference, "reference_sample_invalid")
         result["sample"] = owner.sample(client, points, {reference})
         require(result["sample"]["counts"]["expected"] > 0, "reference_colors_not_observed")
-    if scenario in ("compile", "compile-error", "navigation", "form-controls", "form-packages"):
-        compile_case = scenario in ("compile", "compile-error")
+    if scenario in ("compile", "compile-error", "recover", "navigation", "form-controls", "form-packages", "panel", "dialogs"):
+        compile_case = scenario in ("compile", "compile-error", "recover")
         workbook, path, project, component = prepare_macro_fixture(
-            owner, app, directory, scenario in ("navigation", "form-packages"), compile_error=scenario == "compile-error")
+            owner, app, directory, scenario in ("navigation", "form-packages"), compile_error=scenario == "compile-error",
+            variable_error=scenario == "recover")
         if compile_case:
             result["compile"] = compile_project(
-                owner, app, path, project, component, directory, expect_error=scenario == "compile-error")
+                owner, app, path, project, component, directory, expect_error=scenario != "compile",
+                variable_error=scenario == "recover")
+        elif scenario in ("panel", "dialogs"):
+            sys.modules.setdefault("isolated_excel_ui", sys.modules[__name__])
+            if scenario == "panel":
+                from panel_probe import run_panel as probe
+            else:
+                from dialog_probe import run_dialogs as probe
+            result[scenario] = probe(owner, app, workbook, path, project, component, directory)
         elif scenario == "form-controls":
             result["formControls"] = run_form_controls(owner, app, workbook, path, project, component)
         elif scenario == "navigation":
@@ -1111,7 +1153,8 @@ def main():
     parser.add_argument("--excel", type=Path, help="Absolute path to installed EXCEL.EXE")
     parser.add_argument("--directory", type=Path, required=True, help="New, private working directory")
     parser.add_argument("--scenario",
-                        choices=("isolation", "sample", "compile", "compile-error", "navigation", "form-controls", "form-packages"),
+                        choices=("isolation", "sample", "compile", "compile-error", "navigation", "form-controls",
+                                 "form-packages", "panel", "dialogs", "recover"),
                         default="isolation")
     parser.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--desktop", help=argparse.SUPPRESS)

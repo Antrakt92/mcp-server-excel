@@ -104,7 +104,8 @@ public static partial class ExcelFileTool
     /// process-diagnostics samples resources of the owned Excel process or reports an exact recorded exit for the session.
     /// It reads the local Application log only when include_crash_event is true and an abnormal exit was confirmed.
     /// include_windows samples top-level windows on the current desktop for a live owned Excel process, including VBA form frames.
-    /// It reports visibility and screen bounds without reading window text or interacting with Excel.
+    /// It reports visibility, enabled state, window DPI, same-process owner and screen bounds without reading window text.
+    /// A dialog class alone does not establish modality or permission to respond.
     /// audit-print checks saved XLSX/XLSM print areas or a specified range without opening Excel.
     /// It reports formula and cache status, hidden rows and columns, and saved errors without cell values or formula text.
     /// Check scanComplete and printAreaStatus before relying on visibleErrors. Each sheet counts unknownVisibilityErrors separately.

@@ -19,9 +19,12 @@ python scripts/tests/native/isolated_excel_ui.py --excel $excelExecutable --dire
 | --- | --- |
 | `isolation` | A new Excel process, its native workbook window and the synthetic startup sheet belong to the private desktop. |
 | `sample` | The requested client-area pixels are readable from that window's device context over a bounded interval. |
-| `form-controls` | An addressed click selects a real Excel option button (xlOptionButton). Its OnAction handler records Application.Caller. A double-click on the Product header cell C1 fires Worksheet_BeforeDoubleClick. Both handlers must run exactly once and report the expected targets. This fixture does not test push buttons, ActiveX, or arbitrary workbooks. |
+| `form-controls` | An addressed click selects a real Excel option button (xlOptionButton). Its OnAction handler records Application.Caller. A double-click on the Product header cell C1 and another on data cell C2 fire Worksheet_BeforeDoubleClick. Each action must report its expected target exactly once. This fixture does not test push buttons, ActiveX, or arbitrary workbooks. |
 | `navigation` | The named worksheet shape opens a modeless VBA menu. The addressed menu click moves the bound workbook to the expected sheet on the first attempt after activating each of two windows. The second window freezes the first row and column at 125% zoom. Escape stays on the starting sheet. Save As invalidates the old binding and the route works after a new native window bind. |
 | `compile` | VBE's compile command completes for the selected synthetic project and remains disabled on a second observation of that same project and code pane. |
+| `panel` | Inspect 19 dynamic buttons in two columns. Click each background and caption separately, verify the destination and return, scroll to row 900, change zoom to 80% and 120%, move the modeless panel, save and reopen. Inspect the panel and worksheet frame samples during the TK 16 transition. Sampling can miss intermediate changes. |
+| `dialogs` | Address a synthetic Add Files shape. Cancel a question and a file chooser, select a single file, a folder and two files, then check a modal UserForm through its text field, toggle and command button. These are addressed messages on the isolated desktop, not hardware input. |
+| `recover` | Compile a fixture with an undeclared variable. Check the VBE diagnostic and source selection, correct only the known fixture, compile again and verify the function returns 73. This does not reset a running macro or recover arbitrary break mode. |
 | `compile-error` | VBE reports the expected undefined procedure in the selected synthetic project. The runner confirms that the matched dialog closes. |
 | `form-packages` | Three saved copies of a synthetic form separate a VBA procedure change from a designer caption change. The runner reopens each read-only with macros disabled and verifies its source and caption independently. |
 
@@ -62,8 +65,8 @@ Read `result.json` after the controller exits. A passing result requires the
 worker's assertion, empty cleanup failures, a normal Excel exit and a stable input
 desktop. A timeout keeps the partial diagnostic and exact process identity.
 Inspect those before starting another run. The runner leaves process
-termination to the operator and handles only the exact synthetic compile
-dialog described above. Keep the test directory private and retire its synthetic
+termination to the operator and handles only the known synthetic dialogs
+described above. Keep the test directory private and retire its synthetic
 fixtures after verifying the outcome.
 
 For sessions opened through the CLI, use the recovery guide's example to
@@ -83,5 +86,5 @@ The Excel-free checks cover the synthetic package, admission, coordinate bounds,
 pane and shape rejection, color classification and preservation of both failures:
 
 ```powershell
-python -m unittest discover -s scripts/tests/native -p test_isolated_excel_ui.py
+python -m unittest discover -s scripts/tests/native -p "test_*.py"
 ```

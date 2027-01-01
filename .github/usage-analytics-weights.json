@@ -500,6 +500,7 @@
       "feature": "pivottables-charts",
       "actions": {
         "capture": "medium",
+        "capture-form": "medium",
         "capture-sheet": "medium"
       }
     },

@@ -114,6 +114,27 @@ Failed:
 PackagedNameState = "probe failed"
 End Function
 
+Public Function PackagedGrowth() As String
+Dim ws As Worksheet
+Dim target As Range
+Dim result As String
+Dim code As Long
+Set ws = ThisWorkbook.Worksheets("Sheet1")
+With ThisWorkbook.Names("PackagedGuard")
+If .Visible Then Exit Function
+On Error Resume Next
+Set target = .RefersToRange
+code = Err.Number
+On Error GoTo 0
+If Not target Is Nothing Then Exit Function
+If code <> 1004 Then Exit Function
+End With
+result = CStr(ws.Evaluate("ROWS(PackagedGuard)"))
+ws.Range("A4").Value2 = "Added"
+PackagedGrowth = result & "|" & CStr(ws.Evaluate("ROWS(PackagedGuard)"))
+ws.Range("A4").ClearContents
+End Function
+
 Public Function PackagedChartState() As String
 On Error GoTo Failed
 Dim nativeChart As Chart
@@ -198,7 +219,7 @@ def packaged_call(host, command, arguments, identifier, expected_error=False):
     if host.id_key != McpHost.id_key:
         return host.call(command, arguments, identifier, expected_error)
     tools = {"vba.import": "vba", "vba.view": "vba_read", "vba.replace-module": "vba", "vba.invoke": "vba",
-             "namedrange.create": "namedrange", "chart.create-from-range": "chart", "chart.read": "chart_read",
+             "namedrange.create": "namedrange", "namedrange.update": "namedrange", "chart.create-from-range": "chart", "chart.read": "chart_read",
              "chartconfig.set-title": "chart_config", "chartconfig.set-axis-format": "chart_config",
              "chartconfig.set-plot-options": "chart_config"}
     keys = {"moduleName": "module_name", "vbaCode": "vba_code", "expectedSourceHash": "expected_source_hash",
@@ -802,6 +823,32 @@ def verify_interrupted_reply(host, identifier):
     host.report["lost_reply_and_controller_isolation"] = True
 
 
+def verify_owned_view(host, identifier):
+    if host.id_key == McpHost.id_key:
+        data = host.call("file_read", dict(action="process-diagnostics", workbook_session_id=identifier, include_windows=True))
+    else:
+        data = host.direct(["session", "process-diagnostics", "-s", identifier, "--include-windows"],
+                           "session.process-diagnostics")
+    snapshot = data.get("windowSnapshot") or {}
+    frames = [w for w in snapshot.get("windows", []) if w.get("kind") == "excel-main"]
+    require(data.get("status") == "active" and snapshot.get("status") == "observed"
+            and frames and all(type(w.get("isEnabled")) is bool and w.get("dpi", 0) > 0 for w in frames),
+            "Owned window metadata was not observed.")
+    host.report["owned_window_metadata_passed"] = True
+
+    # A formula-based array name deliberately has no RefersToRange. Prove actual
+    # expansion independently in Excel, then restore the hidden guard before save.
+    def update(formula):
+        packaged_call(host, "namedrange.update", {"name": GUARD_NAME, "reference": formula}, identifier)
+
+    update("=TRANSPOSE(TRANSPOSE(Sheet1!$A$1:INDEX(Sheet1!$A:$A,COUNTA(Sheet1!$A:$A))))")
+    result = invoke_probe(host, identifier, "PackagedGrowth")
+    require(result.get("value") == "3|4", "The hidden formula name did not expand as expected.")
+    update("=7")
+    verify_named_range_state(invoke_probe(host, identifier, "PackagedNameState"))
+    host.report["dynamic_hidden_name_passed"] = True
+
+
 def mcp_case(host, path, identities):
     created = host.call("file", {"action": "create", "file_path": str(path)})
     identifier = created[host.id_key]
@@ -809,6 +856,7 @@ def mcp_case(host, path, identities):
     host.call("range", {"action": "set-values", "workbook_session_id": identifier,
                         "sheet_name": "Sheet1", "range_address": "A1:C3", "values": DATA})
     prepare_packaged_controls(host, identifier)
+    verify_owned_view(host, identifier)
     verify_interrupted_reply(host, identifier)
     view = {"workbook_session_id": identifier, "sheet_name": "Sheet1"}
     verify_view(host.call("window", dict(view, action="set-view", top_left_cell="E20", select="H30:I32")))
@@ -852,6 +900,7 @@ def cli_case(host, path, identities):
     host.native.capture(required=True)
     host.call("range.set-values", {"sheetName": "Sheet1", "rangeAddress": "A1:C3", "values": DATA}, identifier)
     prepare_packaged_controls(host, identifier)
+    verify_owned_view(host, identifier)
     verify_view(host.call("window.set-view", {"sheetName": "Sheet1", "topLeftCell": "E20", "select": "H30:I32"}, identifier))
     verify_view(host.call("window.get-view", {"sheetName": "Sheet1"}, identifier))
     host.report["worksheet_view_passed"] = True
