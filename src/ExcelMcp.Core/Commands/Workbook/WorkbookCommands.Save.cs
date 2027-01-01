@@ -33,13 +33,14 @@ public partial class WorkbookCommands
         if (owner is not null)
             ExcelBusyException.ThrowIfNotReady(owner.GetExecutionPreflightState(), "save-as", batch as IExcelBatchWindowControl);
 
-        return batch.Execute((context, _) =>
+        return batch.Execute((context, cancellationToken) =>
         {
+            var originalFullName = context.Book.FullName;
+            using var lease = WorkbookSaveLease.Acquire(normalizedPath, cancellationToken);
             ExcelBusyException.ThrowIfNotReady(
                 ExcelDialogProbe.Read(context.ProcessIdentity, batch.Logger), "save-as", batch as IExcelBatchWindowControl);
             ExcelBusyException.ThrowIfNotReady(
                 WorkbookRefreshProbe.Read(context.App, context.Book), "save-as");
-            var originalFullName = context.Book.FullName;
             var alreadyAtTarget = SaveAsReachedTarget(normalizedPath, batch.WorkbookPath, originalFullName, originalFullName);
             // Renaming the primary would change the recovery path before the destination is safe.
             owner?.EnsureTransferDestinationSaved(context.Book);
@@ -50,12 +51,8 @@ public partial class WorkbookCommands
             try
             {
                 context.App.DisplayAlerts = false;
-                observation = ExcelShutdownService.SaveAndObserve(context.Book, () =>
-                {
-                    BeforeNativeSaveAsHookForTests?.Invoke(normalizedPath);
-                    ThrowIfOutputFileExists(normalizedPath, overwrite);
-                    owner?.MarkSavePending(context.Book);
-                    context.Book.SaveAs(
+                observation = ExcelShutdownService.SaveAndObserve(context.Book,
+                    () => context.Book.SaveAs(
                         normalizedPath,
                         ToExcelFileFormat(resolvedFormat),
                         Type.Missing,
@@ -67,8 +64,14 @@ public partial class WorkbookCommands
                         false,
                         Type.Missing,
                         Type.Missing,
-                        Type.Missing);
-                }, fileName: null, batch.Logger);
+                        Type.Missing),
+                    fileName: null, batch.Logger, beforeSave: () =>
+                    {
+                        BeforeNativeSaveAsHookForTests?.Invoke(normalizedPath);
+                        WorkbookSaveLease.VerifyWorkbook(context.Book, originalFullName);
+                        ThrowIfOutputFileExists(normalizedPath, overwrite);
+                        owner?.MarkSavePending(context.Book);
+                    });
             }
             catch (Exception ex)
             {
@@ -184,6 +187,9 @@ public partial class WorkbookCommands
         var writePath = CreateOutputStagingPath(normalizedPath);
         return batch.Execute((context, cancellationToken) =>
         {
+            var originalFullName = context.Book.FullName;
+            // Wait before opening the baseline. Its read-only sharing can block another writer.
+            using var lease = WorkbookSaveLease.Acquire(writePath, cancellationToken);
             // An interactive or VBA Save As can change the format before discovery updates the session path.
             var currentExtension = context.Book.FileFormat switch
             {
@@ -217,7 +223,10 @@ public partial class WorkbookCommands
             Exception? operationFailure = null;
             try
             {
+                WorkbookSaveLease.VerifyWorkbook(context.Book, originalFullName);
                 context.Book.SaveCopyAs(writePath);
+                // Only the native write needs the folder. Keep the baseline pinned through publication.
+                lease?.Dispose();
                 WorkbookPackageComparisonResult? comparison = null;
                 if (baseline is null)
                 {

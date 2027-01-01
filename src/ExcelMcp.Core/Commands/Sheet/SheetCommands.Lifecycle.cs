@@ -754,12 +754,14 @@ public partial class SheetCommands
                     targetSaveCompleted = true;
                     batch.SaveTrackedWorkbook(sourceWb, sourceFile, ct);
                 }
+                catch (Exception ex) when (targetSaveCompleted)
+                {
+                    throw ExcelExecutionFailureContext.AfterTransferTargetSave(ex);
+                }
                 catch (InvalidOperationException ex)
                 {
                     throw new InvalidOperationException(
-                        (targetSaveCompleted
-                            ? "Worksheet move: Excel confirmed the target save, but the source save was not confirmed. Both files may contain the worksheet. "
-                            : "Worksheet move changed both workbooks in memory, but the target save was not confirmed. The source save was not attempted. ") +
+                        "Worksheet move changed both workbooks in memory, but the target save was not confirmed. The source save was not attempted. " +
                         "Inspect the reported partial state and any recovery session before retrying. " +
                         "No rollback was performed. " + ex.Message, ex);
                 }

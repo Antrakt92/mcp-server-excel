@@ -1260,12 +1260,14 @@ public sealed partial class ServiceWorkbookLifecycleTests
                     Assert.False(saveState.HasReadOnlyAttribute);
                     Assert.False(saveState.Saved);
                     Assert.True(saveState.ProcessAlive);
-                    Assert.NotNull(saveState.ExcelProcessId);
+                    Assert.True(saveState.Identity.StartedAtUtcFileTime > 0);
                     Assert.Equal(
                         Path.GetFullPath(workbookPath),
                         saveState.ExcelFullName,
                         ignoreCase: true);
-                    await CloseSessionAsync(service, sessionId, save: true, saveState: saveState);
+                    var closed = await CloseSessionAsync(service, sessionId, save: true, saveState: saveState);
+                    using (var receipt = JsonDocument.Parse(closed.Result!))
+                        Assert.True(receipt.RootElement.GetProperty("saved").GetBoolean());
                     sessions.TryRemove(sessionId, out _);
 
                     Assert.True(File.Exists(workbookPath), $"Expected workbook to exist: {workbookPath}");
@@ -1273,13 +1275,28 @@ public sealed partial class ServiceWorkbookLifecycleTests
                     sessions[reopenedSessionId] = 0;
                     Assert.NotEqual(sessionId, reopenedSessionId);
                     var persisted = await ReadMarkerAsync(service, reopenedSessionId, sheetName);
+                    Assert.Equal($"File-{index}", await ReadMarkerAsync(service, reopenedSessionId, sheetName, "A2"));
+                    var format = await service.ProcessAsync(new ServiceRequest
+                    {
+                        Command = "rangeformat.get-format",
+                        SessionId = reopenedSessionId,
+                        Args = JsonSerializer.Serialize(new { sheetName, rangeAddress = "A1:A2" }, ServiceProtocol.JsonOptions)
+                    });
+                    RequireSuccess(format);
+                    using (var snapshot = JsonDocument.Parse(format.Result!))
+                    {
+                        var cells = snapshot.RootElement.GetProperty("cells");
+                        Assert.Equal(2, cells.GetArrayLength());
+                        Assert.All(cells.EnumerateArray(), cell =>
+                            Assert.True(cell.GetProperty("stored").GetProperty("font").GetProperty("bold").GetBoolean()));
+                    }
                     await CloseSessionAsync(service, reopenedSessionId, save: false);
                     sessions.TryRemove(reopenedSessionId, out _);
                     return new WorkflowResult(
                         index,
                         workbookPath,
                         persisted,
-                        saveState.ExcelProcessId!.Value);
+                        saveState.Identity.ProcessId);
                 }
                 catch (Exception ex)
                 {
@@ -1320,15 +1337,18 @@ public sealed partial class ServiceWorkbookLifecycleTests
             finally
             {
                 releaseWorkflows.TrySetResult(true);
+                var completed = Task.WhenAll(workflows);
                 try
                 {
-                    results = await Task.WhenAll(workflows);
+                    results = await completed;
                 }
                 catch (Exception ex)
                 {
-                    workflowFailure = PersistentServiceCleanupFailures.Combine(
-                        workflowFailure,
-                        ex);
+                    // Await throws only one failure. Include all peers and count a startup failure once.
+                    IEnumerable<Exception> failures = completed.Exception?.InnerExceptions ?? [ex];
+                    if (workflowFailure is not null)
+                        failures = failures.Prepend(workflowFailure);
+                    workflowFailure = new AggregateException("Concurrent workbook workflows failed.", failures.Distinct());
                 }
             }
 
@@ -1659,9 +1679,11 @@ public sealed partial class ServiceWorkbookLifecycleTests
         Assert.True(
             response.Success,
             $"{response.ErrorMessage}{Environment.NewLine}" +
-            $"HRESULT: {response.HResult ?? "<none>"}{Environment.NewLine}" +
+            $"Category: {response.ErrorCategory}, exception: {response.ExceptionType}, HRESULT: {response.HResult ?? "<none>"}{Environment.NewLine}" +
             $"Inner error: {response.InnerError ?? "<none>"}{Environment.NewLine}" +
-            $"Pre-save state: {saveState?.ToString() ?? "<not captured>"}");
+            $"Pre-save state: {saveState?.ToString() ?? "<not captured>"}{Environment.NewLine}" +
+            $"Save evidence: {response.PartialState ?? "<none>"}{Environment.NewLine}" +
+            $"Close result: {response.Result ?? "<none>"}");
         Assert.True(string.IsNullOrEmpty(response.ErrorMessage), response.ErrorMessage);
         return response;
     }
@@ -1682,6 +1704,8 @@ public sealed partial class ServiceWorkbookLifecycleTests
         var file = new FileInfo(workbookPath);
         file.Refresh();
 
+        var identity = Assert.IsType<ExcelProcessIdentity>(service.SessionManager.GetSessionProcessIdentity(sessionId));
+        Assert.Equal(batch.ExcelProcessId, identity.ProcessId);
         return new WorkbookSaveState(
             workbookPath,
             excelState.FullName,
@@ -1691,7 +1715,7 @@ public sealed partial class ServiceWorkbookLifecycleTests
             file.Exists && file.IsReadOnly,
             file.Exists ? file.Length : null,
             file.Exists ? file.LastWriteTimeUtc : null,
-            batch.ExcelProcessId,
+            identity,
             batch.IsExcelProcessAlive());
     }
 
@@ -1736,6 +1760,6 @@ public sealed partial class ServiceWorkbookLifecycleTests
         bool HasReadOnlyAttribute,
         long? FileLength,
         DateTime? LastWriteTimeUtc,
-        int? ExcelProcessId,
+        ExcelProcessIdentity Identity,
         bool ProcessAlive);
 }

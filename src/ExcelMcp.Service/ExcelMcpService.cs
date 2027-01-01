@@ -1517,14 +1517,16 @@ public sealed class ExcelMcpService : IDisposable
 
     private static string? MergeExecutionDiagnostics(string? partialState, Exception error)
     {
-        var found = ExcelExecutionFailureContext.TryFind(error, out var context, out var complete);
+        var found = ExcelExecutionFailureContext.TryFind(error, out var context, out var complete, out var targetSaveConfirmed);
         var save = FindOperationException<WorkbookSaveIncompleteException>(error);
-        if (!found && complete && save is null)
+        if (!found && complete && save is null && !targetSaveConfirmed)
             return partialState;
 
         var state = partialState is null
             ? new System.Text.Json.Nodes.JsonObject()
             : System.Text.Json.Nodes.JsonNode.Parse(partialState)!.AsObject();
+        if (targetSaveConfirmed)
+            state["targetSaveConfirmed"] = true;
         if (save is not null)
         {
             var saveEvidence = new System.Text.Json.Nodes.JsonObject
@@ -1534,12 +1536,14 @@ public sealed class ExcelMcpService : IDisposable
                 ["excelReportedSaveSucceeded"] = save.ExcelReportedSaveSucceeded is { } reported
                     ? System.Text.Json.Nodes.JsonValue.Create(reported) : null
             };
+            if (save.PathChanged)
+                saveEvidence["pathChanged"] = true;
             if (save.ObservationError is not null)
                 saveEvidence["observationError"] = save.ObservationError;
             state["save"] = saveEvidence;
-            // A clean flag that never changed cannot prove a write. Stop the batch
-            // when either the final workbook state or that write is unconfirmed.
-            if (save.HasUnsavedChanges != true)
+            // A dirty flag cannot identify the written file after a path change
+            // or a failed readback. Keep the receipt unconfirmed in either case.
+            if (save.HasUnsavedChanges != true || save.PathChanged || save.InnerException is not null)
                 state["outcome"] = "unknown";
         }
         if (!found && complete)

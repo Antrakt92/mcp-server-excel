@@ -2,14 +2,16 @@ namespace Sbroenne.ExcelMcp.ComInterop.Session;
 
 internal sealed class WorkbookSaveIncompleteException(
     string? fileName, bool? excelReportedSaveSucceeded, string? observationError,
-    bool? hasUnsavedChanges = true, Exception? innerException = null)
-    : InvalidOperationException(CreateMessage(fileName, excelReportedSaveSucceeded, hasUnsavedChanges), innerException)
+    bool? hasUnsavedChanges = true, Exception? innerException = null, bool pathChanged = false)
+    : InvalidOperationException(CreateMessage(fileName, excelReportedSaveSucceeded, hasUnsavedChanges, pathChanged), innerException)
 {
     internal bool? ExcelReportedSaveSucceeded { get; } = excelReportedSaveSucceeded;
     internal string? ObservationError { get; } = observationError;
     internal bool? HasUnsavedChanges { get; } = hasUnsavedChanges;
 
-    private static string CreateMessage(string? fileName, bool? excelReportedSaveSucceeded, bool? hasUnsavedChanges)
+    internal bool PathChanged { get; } = pathChanged;
+
+    private static string CreateMessage(string? fileName, bool? excelReportedSaveSucceeded, bool? hasUnsavedChanges, bool pathChanged)
     {
         // A cancelled or redirected Save As can leave a different file open than the requested target.
         var workbook = fileName is null ? "the open workbook" : $"'{fileName}'";
@@ -25,6 +27,9 @@ internal sealed class WorkbookSaveIncompleteException(
             false => "Excel reported an unsuccessful save. ",
             _ => "Whether Excel wrote the file is unconfirmed. "
         };
+        if (pathChanged)
+            return "The workbook path changed after saving. " + state + report +
+                "Check the original and current locations before continuing.";
         return state + report + (hasUnsavedChanges == true
             ? "Compare the workbook with the saved file to see which changes were not saved before retrying."
             : "Inspect the workbook and saved file before retrying.");

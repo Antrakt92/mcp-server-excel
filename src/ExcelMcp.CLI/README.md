@@ -310,7 +310,7 @@ example, a `powerquery refresh-all` where one query failed), so scripts can
 check `$LASTEXITCODE`. In `batch` output, such a line has `success: false`, and
 `--stop-on-error` stops there. Unconfirmed Excel operations, failed save commands
 (including `session.close` with `save:true`) and failures with `partialState.save`
-stop the batch even without this option. A failed CLI `service.status` or
+or `partialState.targetSaveConfirmed: true` stop the batch even without this option. A failed CLI `service.status` or
 `service.ping` check allows the next command by default.
 
 Individual commands and batch items return `command`, `success`, `durationMs`,

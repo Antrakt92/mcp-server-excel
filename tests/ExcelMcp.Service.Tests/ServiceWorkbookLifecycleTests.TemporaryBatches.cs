@@ -1,5 +1,7 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Runtime.ExceptionServices;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using Sbroenne.ExcelMcp.ComInterop;
 using Sbroenne.ExcelMcp.ComInterop.Session;
@@ -19,40 +21,7 @@ public sealed partial class ServiceWorkbookLifecycleTests
     {
         await RunWithCleanupAsync(async (service, directory, sessions) =>
         {
-            var source = Path.Join(directory, "source.xlsx");
-            var target = Path.Join(directory, "target.xlsx");
-            var session = await CreateSessionAsync(service, source);
-            sessions[session] = 0;
-            await CreateSheetAsync(service, session, "Transferred");
-            await WriteWorkflowValuesAsync(service, session, "Transferred", "Moved marker", 1);
-            await CloseSessionAsync(service, session, save: true);
-            var sourceBytes = File.ReadAllBytes(source);
-            session = await CreateSessionAsync(service, target);
-            sessions[session] = 0;
-            await WriteMarkerAsync(service, session, "Original target");
-            await CloseSessionAsync(service, session, save: true);
-
-            ServiceResponse move;
-            var previousHook = ExcelShutdownService.BeforeSaveHookForTests;
-            try
-            {
-                ExcelShutdownService.BeforeSaveHookForTests = () =>
-                    throw new InvalidOperationException("Simulated destination save failure.");
-                move = await service.ProcessAsync(new ServiceRequest
-                {
-                    Command = "sheet.move-to-file",
-                    Args = JsonSerializer.Serialize(new { sourceFile = source, targetFile = target, sourceSheet = "Transferred" })
-                });
-            }
-            finally
-            {
-                ExcelShutdownService.BeforeSaveHookForTests = previousHook;
-            }
-            var retained = Assert.Single(service.SessionManager.ActiveSessionIds);
-            sessions[retained] = 0;
-            Assert.False(move.Success);
-            Assert.Equal(retained, move.SessionId);
-            Assert.Contains("target save was not confirmed", move.ErrorMessage, StringComparison.Ordinal);
+            var (source, target, sourceBytes, retained) = await PrepareRetainedMoveAsync(service, directory, sessions);
             var batch = Assert.IsType<ExcelBatch>(service.SessionManager.GetSession(retained));
             batch.Execute((context, _) =>
             {
@@ -97,6 +66,223 @@ public sealed partial class ServiceWorkbookLifecycleTests
         });
     }
 
+    private static async Task<(string Source, string Target, byte[] SourceBytes, string SessionId)> PrepareRetainedMoveAsync(
+        ExcelMcpService service, string directory, ConcurrentDictionary<string, byte> sessions)
+    {
+        var source = Path.Join(directory, "source.xlsx");
+        var target = Path.Join(Directory.CreateDirectory(Path.Join(directory, "other")).FullName, "target.xlsx");
+        var session = await CreateSessionAsync(service, source);
+        sessions[session] = 0;
+        await CreateSheetAsync(service, session, "Transferred");
+        await WriteWorkflowValuesAsync(service, session, "Transferred", "Moved marker", 1);
+        await CloseSessionAsync(service, session, save: true);
+        var sourceBytes = File.ReadAllBytes(source);
+        session = await CreateSessionAsync(service, target);
+        sessions[session] = 0;
+        await WriteMarkerAsync(service, session, "Original target");
+        await CloseSessionAsync(service, session, save: true);
+
+        ServiceResponse move;
+        var previousHook = ExcelShutdownService.BeforeSaveHookForTests;
+        try
+        {
+            ExcelShutdownService.BeforeSaveHookForTests = () =>
+                throw new InvalidOperationException("Simulated destination save failure.");
+            move = await service.ProcessAsync(new ServiceRequest
+            {
+                Command = "sheet.move-to-file",
+                Args = JsonSerializer.Serialize(new { sourceFile = source, targetFile = target, sourceSheet = "Transferred" })
+            });
+        }
+        finally
+        {
+            ExcelShutdownService.BeforeSaveHookForTests = previousHook;
+        }
+        var retained = Assert.Single(service.SessionManager.ActiveSessionIds);
+        sessions[retained] = 0;
+        Assert.False(move.Success);
+        Assert.Equal(retained, move.SessionId);
+        Assert.Contains("target save was not confirmed", move.ErrorMessage, StringComparison.Ordinal);
+        return (source, target, sourceBytes, retained);
+    }
+
+    [Theory]
+    [InlineData("session.save")]
+    [InlineData("session.close")]
+    public async Task TemporaryBatch_BusySourceReportsConfirmedTargetAndDoesNotSaveItAgain(string command)
+    {
+        await RunWithCleanupAsync(async (service, directory, sessions) =>
+        {
+            var (source, target, sourceBytes, retained) = await PrepareRetainedMoveAsync(service, directory, sessions);
+            var targetBytes = ReadSharedWorkbookBytes(target);
+            var request = new ServiceRequest
+            {
+                Command = command,
+                SessionId = retained,
+                Args = command == "session.close" ? """{"save":true}""" : "{}"
+            };
+            await WhileSaveFolderBusyAsync(target, async () =>
+            {
+                var first = await service.ProcessAsync(request);
+                Assert.False(first.Success);
+                Assert.Equal("Busy", first.ErrorCategory);
+                Assert.DoesNotContain("confirmed the target save", first.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+                Assert.Equal(targetBytes, ReadSharedWorkbookBytes(target));
+                Assert.Equal(sourceBytes, ReadSharedWorkbookBytes(source));
+            });
+
+            await WhileSaveFolderBusyAsync(source, async () =>
+            {
+                var second = await service.ProcessAsync(request);
+                Assert.False(second.Success);
+                Assert.Equal("Busy", second.ErrorCategory);
+                Assert.Equal(retained, Assert.Single(service.SessionManager.ActiveSessionIds));
+                Assert.NotEqual(targetBytes, ReadSharedWorkbookBytes(target));
+                Assert.Equal(sourceBytes, ReadSharedWorkbookBytes(source));
+                Assert.Contains("confirmed the target save", second.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+                Assert.Contains("source save was not confirmed", second.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+                Assert.Contains("folder", second.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+                using var state = JsonDocument.Parse(Assert.IsType<string>(second.PartialState));
+                Assert.True(state.RootElement.GetProperty("targetSaveConfirmed").GetBoolean());
+            });
+
+            // Only the source should still require a write.
+            var confirmed = ReadSharedWorkbookBytes(target);
+            await WhileSaveFolderBusyAsync(target, async () =>
+                RequireSuccess(await service.ProcessAsync(new ServiceRequest { Command = "session.save", SessionId = retained })));
+            await CloseSessionAsync(service, retained, save: false);
+            Assert.Equal(confirmed, File.ReadAllBytes(target));
+            Assert.NotEqual(sourceBytes, File.ReadAllBytes(source));
+            var reopened = await OpenSessionAsync(service, source);
+            sessions[reopened] = 0;
+            await AssertTransferSourceAsync(service, reopened, movedSheet: "Transferred");
+            await CloseSessionAsync(service, reopened, save: false);
+            reopened = await OpenSessionAsync(service, target);
+            sessions[reopened] = 0;
+            Assert.Equal("Moved marker", await ReadMarkerAsync(service, reopened, "Transferred"));
+            await CloseSessionAsync(service, reopened, save: false);
+        });
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TemporaryBatch_RedirectedTargetSave_DoesNotPersistSourceDeletion(bool dirtyAfterRedirect)
+    {
+        await RunWithCleanupAsync(async (service, directory, sessions) =>
+        {
+            var (source, target, sourceBytes, retained) = await PrepareRetainedMoveAsync(service, directory, sessions);
+            var redirected = Path.Join(directory, "redirected.xlsx");
+            var targetBytes = ReadSharedWorkbookBytes(target);
+            var batch = Assert.IsType<ExcelBatch>(service.SessionManager.GetSession(retained));
+            var redirectedWrites = 0;
+            string? observedName = null;
+            batch.Execute((context, _) =>
+            {
+                Excel.AppEvents_WorkbookAfterSaveEventHandler? redirect = null;
+                redirect = (Excel.Workbook saving, bool success) =>
+                {
+                    if (!success || !string.Equals(saving.FullName, target, StringComparison.OrdinalIgnoreCase))
+                        return;
+                    context.App.WorkbookAfterSave -= redirect;
+                    saving.SaveAs(redirected, FileFormat: Excel.XlFileFormat.xlOpenXMLWorkbook);
+                    observedName = Path.GetFileName(saving.FullName);
+                    if (dirtyAfterRedirect)
+                        saving.Saved = false;
+                    redirectedWrites++;
+                };
+                context.App.WorkbookAfterSave += redirect;
+            });
+
+            var response = await service.ProcessAsync(new ServiceRequest { Command = "session.save", SessionId = retained });
+            Assert.Equal(1, redirectedWrites);
+            Assert.Equal(Path.GetFileName(redirected), observedName);
+            Assert.True(File.Exists(redirected));
+            Assert.NotEqual(targetBytes, ReadSharedWorkbookBytes(target));
+            Assert.True(sourceBytes.AsSpan().SequenceEqual(ReadSharedWorkbookBytes(source)),
+                $"The source changed after a redirected save. Success={response.Success}. {response.ErrorMessage}");
+            Assert.False(response.Success);
+            Assert.Contains("path changed", response.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+            using var state = JsonDocument.Parse(Assert.IsType<string>(response.PartialState));
+            var save = state.RootElement.GetProperty("save");
+            Assert.True(save.GetProperty("pathChanged").GetBoolean());
+            Assert.Equal(dirtyAfterRedirect, save.GetProperty("hasUnsavedChanges").GetBoolean());
+            Assert.False(state.RootElement.TryGetProperty("targetSaveConfirmed", out _));
+            Assert.Equal("unknown", state.RootElement.GetProperty("outcome").GetString());
+            Assert.Same(batch, service.SessionManager.GetSession(retained));
+            await CloseSessionAsync(service, retained, save: false);
+            var reopened = await OpenSessionAsync(service, source);
+            sessions[reopened] = 0;
+            Assert.Equal("Moved marker", await ReadMarkerAsync(service, reopened, "Transferred"));
+            await CloseSessionAsync(service, reopened, save: false);
+        });
+    }
+
+    private static async Task AssertTransferSourceAsync(ExcelMcpService service, string session, string? movedSheet)
+    {
+        var list = await service.ProcessAsync(new ServiceRequest { Command = "sheet.list", SessionId = session });
+        RequireSuccess(list);
+        using var sheets = JsonDocument.Parse(list.Result!);
+        var items = sheets.RootElement.GetProperty("worksheets");
+        Assert.Equal(movedSheet is null ? 2 : 1, items.GetArrayLength());
+        if (movedSheet is not null)
+            Assert.DoesNotContain(items.EnumerateArray(), sheet => sheet.GetProperty("name").GetString() == movedSheet);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TemporaryBatch_RecoveryPreservesTargetConfirmationAndSourceEvidence(bool simulatedBusy)
+    {
+        await RunWithCleanupAsync(async (service, directory, sessions) =>
+        {
+            var (source, target, sourceBytes, retained) = await PrepareRetainedMoveAsync(service, directory, sessions);
+            var targetBytes = ReadSharedWorkbookBytes(target);
+            var batch = Assert.IsType<ExcelBatch>(service.SessionManager.GetSession(retained));
+            var previous = ExcelShutdownService.BeforeSaveHookForTests;
+            int attempts = 0, vetoes = 0;
+            ServiceResponse response;
+            try
+            {
+                if (!simulatedBusy)
+                    batch.Execute((context, _) => CancelSaveAndMarkCleanOnce(context.App, source, () => vetoes++));
+                ExcelShutdownService.BeforeSaveHookForTests = () =>
+                {
+                    if (++attempts == 2 && simulatedBusy)
+                    {
+                        // Model an indeterminate source reply at the exception boundary.
+                        var busy = Marshal.GetExceptionForHR(unchecked((int)0x800AC472));
+                        throw new WorkbookSaveIncompleteException("source.xlsx", null, null, null, busy);
+                    }
+                };
+                response = await service.ProcessAsync(new ServiceRequest { Command = "session.save", SessionId = retained });
+            }
+            finally
+            {
+                ExcelShutdownService.BeforeSaveHookForTests = previous;
+            }
+
+            Assert.False(response.Success);
+            Assert.Equal(2, attempts);
+            Assert.Equal(simulatedBusy ? 0 : 1, vetoes);
+            Assert.Same(batch, service.SessionManager.GetSession(retained));
+            Assert.NotEqual(targetBytes, ReadSharedWorkbookBytes(target));
+            Assert.Equal(sourceBytes, ReadSharedWorkbookBytes(source));
+            if (simulatedBusy)
+            {
+                Assert.Equal("Busy", response.ErrorCategory);
+                Assert.Equal("0x800AC472", response.HResult);
+            }
+            using var state = JsonDocument.Parse(Assert.IsType<string>(response.PartialState));
+            Assert.Equal("unknown", state.RootElement.GetProperty("outcome").GetString());
+            var dirty = state.RootElement.GetProperty("save").GetProperty("hasUnsavedChanges");
+            Assert.Equal(simulatedBusy ? JsonValueKind.Null : JsonValueKind.False, dirty.ValueKind);
+            Assert.Contains("confirmed the target save", response.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+            Assert.True(state.RootElement.GetProperty("targetSaveConfirmed").GetBoolean());
+            await CloseSessionAsync(service, retained, save: false);
+        });
+    }
+
     [Theory]
     [InlineData(false, false, false, false, false)]
     [InlineData(true, false, false, false, false)]
@@ -105,6 +291,7 @@ public sealed partial class ServiceWorkbookLifecycleTests
     [InlineData(false, true, true, false, false)]
     [InlineData(false, true, false, true, false)]
     [InlineData(false, true, false, true, true)]
+    [InlineData(true, true, false, true, false)]
     public async Task TemporaryBatch_CompletedCrossFileCall_ClosesOnlyOnSuccess(
         bool move, bool failSave, bool readOnlySource, bool renameTarget, bool usePathAliases)
     {
@@ -167,6 +354,21 @@ public sealed partial class ServiceWorkbookLifecycleTests
                     var batch = Assert.IsType<ExcelBatch>(service.SessionManager.GetSession(retained));
                     var renamed = Path.Join(directory, "target-renamed.xlsx");
                     batch.Execute((_, _) => batch.GetWorkbook(target).SaveAs(renamed));
+                    if (move)
+                    {
+                        // This native Save As is not reflected in the two session paths yet.
+                        var originalSource = ReadSharedWorkbookBytes(source);
+                        var originalTarget = ReadSharedWorkbookBytes(target);
+                        var redirected = ReadSharedWorkbookBytes(renamed);
+                        var stale = await service.ProcessAsync(new ServiceRequest { Command = "session.save", SessionId = retained });
+                        Assert.True(originalSource.AsSpan().SequenceEqual(ReadSharedWorkbookBytes(source)),
+                            $"Stored source deletion before reconciling the target. Success={stale.Success}. {stale.ErrorMessage}");
+                        Assert.False(stale.Success);
+                        Assert.Contains("discover", stale.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+                        Assert.Equal(originalTarget, ReadSharedWorkbookBytes(target));
+                        Assert.Equal(redirected, ReadSharedWorkbookBytes(renamed));
+                        Assert.Equal(new[] { source, target }, service.SessionManager.GetOwnedFilePaths(retained));
+                    }
                     var discovery = await service.SessionManager.DiscoverOpenWorkbooksAsync(batch.ProcessIdentity);
                     Assert.True(discovery.Complete, string.Join("; ", discovery.Errors.Select(error => error.Message)));
                     Assert.Contains(discovery.Workbooks, workbook => workbook.Location == renamed);
@@ -220,10 +422,7 @@ public sealed partial class ServiceWorkbookLifecycleTests
             Assert.Equal("Completed transfer", await ReadMarkerAsync(service, reopened));
             await CloseSessionAsync(service, reopened, save: false);
             reopened = await OpenSessionAsync(service, source);
-            var list = await service.ProcessAsync(new ServiceRequest { Command = "sheet.list", SessionId = reopened });
-            RequireSuccess(list);
-            using var sheets = JsonDocument.Parse(list.Result!);
-            Assert.Equal(move ? 1 : 2, sheets.RootElement.GetProperty("worksheets").GetArrayLength());
+            await AssertTransferSourceAsync(service, reopened, move ? "Sheet1" : null);
             await CloseSessionAsync(service, reopened, save: false);
         });
         ExcelShutdownService.BeforeSaveHookForTests = null;

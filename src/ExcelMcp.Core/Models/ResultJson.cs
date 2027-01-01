@@ -39,7 +39,9 @@ public sealed class ResultJson
         !Success && PartialState is JsonObject state && CallbackReturned(state["diagnostics"]);
 
     /// <summary>A failed save can leave changes in memory even if Excel acknowledged writing the file.</summary>
-    public bool MustStopBatch => CompletionUnconfirmed || !Success && (PartialState as JsonObject)?["save"] is JsonObject;
+    public bool MustStopBatch => CompletionUnconfirmed || !Success && PartialState is JsonObject state &&
+        (state["save"] is JsonObject ||
+         state["targetSaveConfirmed"] is JsonValue confirmed && confirmed.TryGetValue<bool>(out var saved) && saved);
 
     private static bool CallbackReturned(JsonNode? diagnostics) =>
         diagnostics is JsonObject details && details["execution"] is JsonObject execution &&

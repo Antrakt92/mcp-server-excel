@@ -264,6 +264,40 @@ When you request `close(save=true)`, the CLI and MCP require an explicit
 `saved: true` in a successful response. If confirmation is missing, check
 the session list, close history and saved file before retrying.
 
+Excel MCP may repeat a readiness check before calling Save. Once it requests
+the write, a lost COM reply does not trigger a second Save. Even a `Busy`
+error can carry `partialState.outcome` set to `unknown`. In `partialState.save`,
+a null `hasUnsavedChanges` means Excel's final state could not be confirmed.
+A null `excelReportedSaveSucceeded` means no AfterSave result was observed.
+When Excel MCP observes a change of location during Save, it sets
+`partialState.save.pathChanged` to true. If verification fails, the flag can be
+absent even after a change of path. Inspect both locations. A successful Excel
+event cannot establish which copy holds the changes.
+
+When Excel rewrites a workbook, it can [create a temporary file in the
+destination folder](https://support.microsoft.com/en-us/excel/description-of-the-way-that-excel-saves-files).
+Two Excel instances can report the same temporary name for different books.
+Excel MCP coordinates its own writes by physical folder within one Windows
+session. If another worker still holds the folder after five seconds, the
+waiting write returns `Busy` before dispatch. Earlier steps can already have
+succeeded, especially when transferring sheets or closing with a save.
+If a sheet move or its recovery save confirms the target and then stops
+at the source, both files may contain the sheet. In that case
+`partialState.targetSaveConfirmed` is true and any `partialState.save`
+details refer to the source. The batch stops. An absent flag gives no proof about earlier
+attempts. Check both files and the retained session before continuing.
+Do not start another move. If you used Save As in Excel between attempts,
+run `session discover` (MCP `file_read` action `discover`) and confirm both
+session paths before resuming the transfer.
+This coordination does not cover cloud URLs, other computers, manual writes,
+AutoSave or separate writes from VBA.
+
+Keep the original session open. When ready, use `workbook_read get-info`
+to check its path and compare the expected edits with the file on disk.
+An unconfirmed Save As can leave its destination reserved, so another request
+for that path can return `Conflict`. Resolve the original session before
+trying the destination again. Never discard changes just to release a path.
+
 `session.test` (MCP `file_read` action `test`) separates `canOpen` from
 `excelProcessExited`. If Excel kept another workbook open, `excelProcessExited`
 is false. For a confirmed exit, `nativeExit` includes the observed process

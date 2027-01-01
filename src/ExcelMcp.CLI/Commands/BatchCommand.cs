@@ -56,7 +56,7 @@ internal sealed class BatchCommand : AsyncCommand<BatchCommand.Settings>
         public string? SessionId { get; init; }
 
         [CommandOption("--stop-on-error")]
-        [Description("Stop on the first error. Unconfirmed Excel operations and failed saves with partialState.save always stop the batch.")]
+        [Description("Stop on the first error. Unconfirmed Excel operations, failed save commands and partially saved transfers always stop the batch.")]
         public bool StopOnError { get; init; }
 
         [CommandOption("--stream")]

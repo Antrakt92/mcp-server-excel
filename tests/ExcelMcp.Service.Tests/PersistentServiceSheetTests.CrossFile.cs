@@ -121,6 +121,9 @@ public sealed partial class PersistentServiceSheetTests
                     Assert.Equal(1, eventCount);
                     Assert.Contains("save was not confirmed", response.ErrorMessage, StringComparison.Ordinal);
                     using var state = JsonDocument.Parse(Assert.IsType<string>(response.PartialState));
+                    Assert.Equal(targetSaved, state.RootElement.TryGetProperty("targetSaveConfirmed", out var confirmed));
+                    if (targetSaved)
+                        Assert.True(confirmed.GetBoolean());
                     var save = state.RootElement.GetProperty("save");
                     Assert.Equal(!markSaved, save.GetProperty("hasUnsavedChanges").GetBoolean());
                     Assert.True(save.GetProperty("excelReportedSaveSucceeded").ValueKind is JsonValueKind.Null or JsonValueKind.False);

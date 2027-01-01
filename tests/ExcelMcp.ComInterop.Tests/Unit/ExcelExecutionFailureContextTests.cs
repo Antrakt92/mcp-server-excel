@@ -13,6 +13,28 @@ namespace Sbroenne.ExcelMcp.ComInterop.Tests.Unit;
 public sealed class ExcelExecutionFailureContextTests
 {
     [Fact]
+    public void TransferSave_PreservesCancellationAndTheConfirmedTargetOnlyOnThisAttempt()
+    {
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+        var original = new OperationCanceledException(cts.Token);
+        var failure = Assert.IsType<OperationCanceledException>(
+            ExcelExecutionFailureContext.AfterTransferTargetSave(original));
+        Assert.Same(original, failure.InnerException);
+        Assert.Equal(cts.Token, failure.CancellationToken);
+
+        var snapshotFailure = new InvalidOperationException("Snapshot failed.");
+        var wire = new AggregateException(failure, snapshotFailure);
+        ExcelExecutionFailureContext.Attach(wire, failure, snapshotFailure, callbackReturned: false);
+        Assert.True(ExcelExecutionFailureContext.TryFind(wire, out var context, out var complete, out var confirmed));
+        Assert.True(complete);
+        Assert.True(confirmed);
+        Assert.False(context!.CallbackReturned);
+        Assert.False(ExcelExecutionFailureContext.TryFind(original, out _, out _, out confirmed));
+        Assert.False(confirmed);
+    }
+
+    [Fact]
     public void Attach_PreservesWireFailuresAndCopiesOnlyBoundedFacts()
     {
         const string secret = "synthetic-password-and-workbook-content";

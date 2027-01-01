@@ -14,6 +14,21 @@ namespace Sbroenne.ExcelMcp.Core.Tests.Unit;
 public sealed class ResultJsonTests
 {
     [Theory]
+    [InlineData("""{"targetSaveConfirmed":true}""", true)]
+    [InlineData("""{"targetSaveConfirmed":false}""", false)]
+    [InlineData("""{"save":{"hasUnsavedChanges":true}}""", true)]
+    [InlineData("""{"retained":true}""", false)]
+    public void PartialTransfer_StopsOnSaveEvidenceWithoutDeclaringAnUnknownOutcome(
+        string partialState, bool mustStop)
+    {
+        var result = ResultJson.Read(null, "sheet.move-to-file", delivered: false, message: "Folder busy.",
+            category: "Busy", sessionId: "retained", partialState: partialState);
+
+        Assert.Equal(mustStop, result.MustStopBatch);
+        Assert.False(result.CompletionUnconfirmed);
+    }
+
+    [Theory]
     [InlineData("{}")]
     [InlineData("{")]
     [InlineData("""{"sessions":[],"sessions":[{"sessionId":"second"}]}""")]

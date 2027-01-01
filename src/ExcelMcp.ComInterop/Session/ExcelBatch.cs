@@ -34,6 +34,8 @@ internal sealed partial class ExcelBatch : IExcelBatch, IExcelBatchTeardownState
     internal void InvalidateLocationSnapshot() => Interlocked.Increment(ref _locationRevision);
     private string[] _allWorkbookPaths; // All workbook paths (includes primary)
     private readonly string[] _openingLocations;
+    // Excel may report a cloud URL for a locally synced transfer file.
+    private Dictionary<string, string>? _syncedTransferLocations;
     private readonly bool _showExcel; // Whether to show Excel window
     private readonly bool _openReadOnly; // Whether existing workbooks are opened read-only
     private readonly bool _createNewFile; // Whether to create a new file instead of opening existing
@@ -204,7 +206,8 @@ internal sealed partial class ExcelBatch : IExcelBatch, IExcelBatchTeardownState
         TimeSpan? operationTimeout = null,
         bool openReadOnly = false,
         TimeSpan? startupTimeout = null,
-        bool deferStartup = false)
+        bool deferStartup = false,
+        bool managedTemporaryBatch = false)
         : this(
             workbookPaths,
             logger,
@@ -214,7 +217,8 @@ internal sealed partial class ExcelBatch : IExcelBatch, IExcelBatchTeardownState
             isMacroEnabled: false,
             operationTimeout: operationTimeout,
             startupTimeout: startupTimeout,
-            deferStartup: deferStartup)
+            deferStartup: deferStartup,
+            managedTemporaryBatch: managedTemporaryBatch)
     {
     }
 
@@ -591,13 +595,15 @@ internal sealed partial class ExcelBatch : IExcelBatch, IExcelBatchTeardownState
         TimeSpan? startupTimeout = null,
         bool deferStartup = false,
         RunningExcelWindows.ApplicationWindow? attachedApplication = null,
-        SessionDiagnostics.TimingCollection? workbookTestTimings = null)
+        SessionDiagnostics.TimingCollection? workbookTestTimings = null,
+        bool managedTemporaryBatch = false)
     {
         if (workbookPaths == null || workbookPaths.Length == 0)
             throw new ArgumentException("At least one workbook path is required", nameof(workbookPaths));
 
         _attachedApplication = attachedApplication;
 
+        IsManagedTemporaryBatch = managedTemporaryBatch;
         _openingLocations = workbookPaths;
         _allWorkbookPaths = attachedApplication is null
             ? workbookPaths.Select(WorkbookLocation.Normalize).ToArray()
@@ -839,10 +845,12 @@ internal sealed partial class ExcelBatch : IExcelBatch, IExcelBatchTeardownState
                             }
 
                             BeforeNewWorkbookSaveHookForTests?.Invoke();
-                            _shutdownCts.Token.ThrowIfCancellationRequested();
-                            wb.SaveAs(startupStagedFile,
-                                _isMacroEnabled ? ComInteropConstants.XlOpenXmlWorkbookMacroEnabled : ComInteropConstants.XlOpenXmlWorkbook,
-                                CreateBackup: false, AddToMru: false);
+                            using (WorkbookSaveLease.Acquire(startupStagedFile, _shutdownCts.Token))
+                            {
+                                wb.SaveAs(startupStagedFile,
+                                    _isMacroEnabled ? ComInteropConstants.XlOpenXmlWorkbookMacroEnabled : ComInteropConstants.XlOpenXmlWorkbook,
+                                    CreateBackup: false, AddToMru: false);
+                            }
                             if (!wb.Saved || new FileInfo(startupStagedFile).Length == 0 ||
                                 !string.Equals(wb.Name, Path.GetFileName(startupStagedFile), StringComparison.OrdinalIgnoreCase))
                                 throw new IOException("Excel did not confirm the staged workbook save.");
@@ -871,6 +879,10 @@ internal sealed partial class ExcelBatch : IExcelBatch, IExcelBatchTeardownState
                                     path, UpdateLinks: 0, ReadOnly: _openReadOnly,
                                     IgnoreReadOnlyRecommended: true, Notify: false, AddToMru: false);
                             tempWorkbooks[normalizedPath] = wb;
+                            if (IsManagedTemporaryBatch && !WorkbookLocation.IsRemote(normalizedPath) &&
+                                wb.FullName is { } reported && WorkbookLocation.IsRemote(reported))
+                                (_syncedTransferLocations ??= new(StringComparer.OrdinalIgnoreCase))[normalizedPath] =
+                                    WorkbookLocation.Normalize(reported);
                             if (publishedIdentity is not null)
                             {
                                 WorkbookCreationPublication.ConfirmIdentity(normalizedPath, publishedIdentity);
@@ -1254,6 +1266,7 @@ internal sealed partial class ExcelBatch : IExcelBatch, IExcelBatchTeardownState
         return () =>
         {
             workbooks.Remove(previousPath);
+            _syncedTransferLocations?.Remove(previousPath);
             workbooks[normalizedPath] = workbook;
             _allWorkbookPaths[index] = normalizedPath;
             if (updatedContext is not null)
@@ -1862,16 +1875,49 @@ internal sealed partial class ExcelBatch : IExcelBatch, IExcelBatchTeardownState
         }
     }
 
-    internal void SaveTrackedWorkbook(Excel.Workbook workbook, string path, CancellationToken token,
-        bool observeSave = true)
+    private string VerifyTransferLocation(Excel.Workbook workbook, string path)
     {
-        // A transfer can fail even before Excel accepts the destination save. Do not skip
-        // that workbook on a later recovery save or discard it during service shutdown.
-        if (IsManagedTemporaryBatch)
-            MarkSavePending(workbook);
+        var registered = WorkbookLocation.Normalize(path);
+        var expected = _syncedTransferLocations?.GetValueOrDefault(registered) ?? registered;
+        string fullName;
         try
         {
-            ExcelShutdownService.SaveWorkbookWithTimeout(workbook, Path.GetFileName(path), _logger, token, observeSave);
+            fullName = workbook.FullName;
+        }
+        catch (Exception ex) when (ex is COMException or InvalidComObjectException)
+        {
+            throw new InvalidOperationException(
+                "Excel could not verify a transfer workbook location. This save was not requested. Check both workbooks before retrying.", ex);
+        }
+        var current = GetWorkbookLocation(fullName);
+        if (!string.Equals(expected, current, StringComparison.OrdinalIgnoreCase)
+            && !WorkbookLocation.MatchesReportedLocation(expected, current))
+            throw new InvalidOperationException(
+                "A workbook in this transfer changed location. Run session discover and check both paths before saving.");
+        return fullName;
+    }
+
+    internal bool SaveTrackedWorkbook(Excel.Workbook workbook, string path, CancellationToken token,
+        bool observeSave = true, bool onlyIfNeeded = false)
+    {
+        string? verifiedLocation = null;
+        if (IsManagedTemporaryBatch)
+        {
+            // Even a clean, skipped target must still identify the registered file
+            // before a recovery save may persist the deletion in the source.
+            bool skip = onlyIfNeeded && !NeedsSave(workbook);
+            // The sheet has already changed in memory. An inconclusive path
+            // read must leave the required save pending, even on a clean book.
+            if (!skip)
+                MarkSavePending(workbook);
+            verifiedLocation = VerifyTransferLocation(workbook, path);
+            if (skip)
+                return false;
+        }
+        try
+        {
+            ExcelShutdownService.SaveWorkbookWithTimeout(
+                workbook, Path.GetFileName(path), _logger, token, observeSave, verifiedLocation);
         }
         catch (WorkbookSaveIncompleteException)
         {
@@ -1879,6 +1925,7 @@ internal sealed partial class ExcelBatch : IExcelBatch, IExcelBatchTeardownState
             throw;
         }
         ConfirmSave(workbook);
+        return true;
     }
 
     private bool NeedsSave(Excel.Workbook workbook) => _unconfirmedSaves.Contains(workbook) || !workbook.Saved;
@@ -1893,13 +1940,16 @@ internal sealed partial class ExcelBatch : IExcelBatch, IExcelBatchTeardownState
 
     internal void EnsureTransferDestinationSaved(Excel.Workbook workbook)
     {
-        if (IsManagedTemporaryBatch && _allWorkbookPaths.Length == 2 && ReferenceEquals(workbook, _workbook)
-            && (!_workbooks!.TryGetValue(_allWorkbookPaths[1], out var destination) || NeedsSave(destination)))
+        if (!IsManagedTemporaryBatch || _allWorkbookPaths.Length != 2 || !ReferenceEquals(workbook, _workbook))
+            return;
+        var path = _allWorkbookPaths[1];
+        if (!_workbooks!.TryGetValue(path, out var destination) || NeedsSave(destination))
         {
             throw new InvalidOperationException(
                 "Cannot use Save As on the source before the transfer destination is saved. Inspect both workbooks, " +
                 "then use a session save to write the destination first.");
         }
+        VerifyTransferLocation(destination, path);
     }
 
     public void Save(CancellationToken cancellationToken = default) => Save(cancellationToken, observeSave: false);
@@ -1929,12 +1979,19 @@ internal sealed partial class ExcelBatch : IExcelBatch, IExcelBatchTeardownState
                 // The path slots follow Save As, unlike dictionary enumeration order.
                 if (_workbooks!.Count != _allWorkbookPaths.Length)
                     throw new InvalidOperationException("Cannot save an incomplete set of workbooks. Inspect the remaining workbooks before continuing.");
+                bool targetSaved = false;
                 for (int i = _allWorkbookPaths.Length - 1; i >= 0; i--)
                 {
-                    var path = _allWorkbookPaths[i];
-                    var workbook = _workbooks[path];
-                    if (NeedsSave(workbook))
-                        SaveTrackedWorkbook(workbook, path, ct);
+                    try
+                    {
+                        var path = _allWorkbookPaths[i];
+                        if (SaveTrackedWorkbook(_workbooks[path], path, ct, onlyIfNeeded: true))
+                            targetSaved = _allWorkbookPaths.Length == 2 && i == 1;
+                    }
+                    catch (Exception ex) when (targetSaved)
+                    {
+                        throw ExcelExecutionFailureContext.AfterTransferTargetSave(ex);
+                    }
                 }
                 return 0;
             }
@@ -2430,7 +2487,7 @@ internal sealed partial class ExcelBatch : IExcelBatch, IExcelBatchTeardownState
         return paths;
     }
 
-    internal bool IsManagedTemporaryBatch { get; set; }
+    internal bool IsManagedTemporaryBatch { get; }
 
     public void Dispose()
     {

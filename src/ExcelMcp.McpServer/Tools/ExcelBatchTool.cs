@@ -63,7 +63,7 @@ public static partial class ExcelBatchTool
     /// captures the returned workbook session for later entries; closing that default session clears it.
     /// Other returned values are not substituted. Use individual tools when later steps need inspection.
     /// Continues after errors by default; set stop_on_error:true for dependent steps.
-    /// Timeouts, cancellation, unknown completion, failed save commands (including session.close with save:true) and failures with partialState.save stop the batch.
+    /// Timeouts, cancellation, unknown completion, failed save commands (including session.close with save:true) and failures with partialState.save or partialState.targetSaveConfirmed:true stop the batch.
     /// For range.patch-cells, table.append, session.save, or vba.invoke, supply a caller-generated operationId outside args to track its outcome.
     /// After an uncertain response, query file_read operation-result with that UUID and the same workbook session.
     /// After 8 MiB of result JSON, the batch keeps the last result intact and stops before another command.

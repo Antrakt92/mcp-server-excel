@@ -52,7 +52,8 @@ internal static class BatchHelp
               Use --stop-on-error for dependent steps (default: continue after errors).
               For Excel work, timeouts, cancellation, and reported unknown completion always stop
               the batch. Failed session.save, session.close with save:true, workbook.save-as,
-              workbook.save-copy-as and failures with partialState.save also stop it.
+              workbook.save-copy-as and failures with partialState.save or
+              partialState.targetSaveConfirmed:true also stop it.
               By default, service.status and service.ping failures allow the next command.
               So do invalid --stream lines, including a targetPath outside args. Use
               --stop-on-error before a dependent close to avoid discarding unsaved edits.

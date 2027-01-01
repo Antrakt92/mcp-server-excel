@@ -103,6 +103,8 @@ public sealed partial class ExcelControllerTests
 
     [Theory(Timeout = 15000)]
     [InlineData("""{"save":{"hasUnsavedChanges":null,"excelReportedSaveSucceeded":true},"outcome":"unknown"}""")]
+    [InlineData("""{"save":{"hasUnsavedChanges":null,"excelReportedSaveSucceeded":null},"outcome":"unknown"}""", nameof(WorkbookSaveIncompleteException), "ComInterop")]
+    [InlineData("""{"save":{"hasUnsavedChanges":null,"excelReportedSaveSucceeded":false},"outcome":"unknown"}""", nameof(WorkbookSaveIncompleteException), "Busy")]
     [InlineData("""{"save":{"hasUnsavedChanges":true,"excelReportedSaveSucceeded":null},"outcome":"unknown"}""")]
     [InlineData("""{"save":{"hasUnsavedChanges":true,"excelReportedSaveSucceeded":true}}""")]
     [InlineData("""{"save":{"hasUnsavedChanges":null,"excelReportedSaveSucceeded":null}}""")]

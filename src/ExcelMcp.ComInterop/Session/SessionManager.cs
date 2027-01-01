@@ -452,10 +452,7 @@ public sealed class SessionManager : IDisposable
                         operationTimeout: operationTimeout ?? ExcelSession.TemporaryBatchTimeoutForTests,
                         startupTimeout: startupTimeout ?? ExcelSession.TemporaryBatchStartupTimeoutForTests
                             ?? ComInteropConstants.DefaultOperationTimeout,
-                        deferStartup: true)
-                    {
-                        IsManagedTemporaryBatch = true
-                    };
+                        deferStartup: true, managedTemporaryBatch: true);
                     _manager.PublishSession(sessionId, WorkbookLocation.Normalize(paths[0]), batch, show, SessionOrigin.Unknown);
                 }
                 catch
