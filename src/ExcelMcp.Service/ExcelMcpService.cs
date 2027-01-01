@@ -789,6 +789,8 @@ public sealed class ExcelMcpService : IDisposable
             : """{"outcome":"unknown"}""", observation)
         };
 
+    internal const string AlreadyClosedMessage = "Session already closed.";
+
     internal static ServiceResponse AlreadyClosedResponse(ServiceRequest request, bool saved)
     {
         if (!saved && ServiceRequest.RequestsCloseSave(request.Command, request.Args))
@@ -806,7 +808,7 @@ public sealed class ExcelMcpService : IDisposable
             Success = true,
             Command = request.Command,
             SessionId = request.SessionId,
-            Result = JsonSerializer.Serialize(new { success = true, sessionId = request.SessionId, saved, message = "Session already closed." },
+            Result = JsonSerializer.Serialize(new { success = true, sessionId = request.SessionId, saved, message = AlreadyClosedMessage },
                 ServiceProtocol.JsonOptions)
         };
     }
@@ -935,20 +937,16 @@ public sealed class ExcelMcpService : IDisposable
     {
         // A retained process handle can report the exit code even if the teardown
         // guard did not run. An indeterminate sample alone may mean handover.
-        if (!exitConfirmed && exit is not { State: ExcelNativeProcessState.Exited })
-            return WrapResult(result);
-        if (!isValidation && exit is { State: ExcelNativeProcessState.Exited, ExitCode: 0 })
+        var warningCode = CloseHistory.ExitWarningCode(exit, exitConfirmed);
+        if (warningCode is null && !(isValidation && exit is { State: ExcelNativeProcessState.Exited }))
             return WrapResult(result);
 
         var data = result is null ? new System.Text.Json.Nodes.JsonObject()
             : System.Text.Json.Nodes.JsonNode.Parse(result)!.AsObject();
         if (isValidation && exit is not null)
-        {
             data["nativeExit"] = CloseHistory.NativeDiagnostic(exit);
-            if (exit is { State: ExcelNativeProcessState.Exited, ExitCode: 0 })
-                return WrapResult(data.ToJsonString(ServiceProtocol.JsonOptions));
-        }
-        var nonzeroExit = exit is { State: ExcelNativeProcessState.Exited, ExitCode: not null and not 0 };
+        if (warningCode is null)
+            return WrapResult(data.ToJsonString(ServiceProtocol.JsonOptions));
         var warnings = data["warnings"] as System.Text.Json.Nodes.JsonArray;
         if (warnings is null)
         {
@@ -957,8 +955,8 @@ public sealed class ExcelMcpService : IDisposable
         }
         warnings.Add(new System.Text.Json.Nodes.JsonObject
         {
-            ["code"] = nonzeroExit ? "ExcelExitAbnormal" : "ExcelExitUnverified",
-            ["message"] = (nonzeroExit ? "Excel exited with a nonzero code." : "Excel's exit code was unavailable.") +
+            ["code"] = warningCode,
+            ["message"] = (warningCode == "ExcelExitAbnormal" ? "Excel exited with a nonzero code." : "Excel's exit code was unavailable.") +
                 (isValidation
                     ? " Excel opened the workbook for validation. Check the process diagnostics before further work."
                     : " The operation was confirmed. If you requested a write, check the saved file before making further changes. Do not repeat the operation automatically."),

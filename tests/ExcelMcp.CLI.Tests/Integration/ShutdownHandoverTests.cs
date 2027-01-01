@@ -40,7 +40,7 @@ public sealed class ShutdownHandoverTests(Xunit.Abstractions.ITestOutputHelper o
         {
             var created = await RunAsync(["session", "create", path]);
             sessionId = created.GetProperty("sessionId").GetString()!;
-            first = CaptureProcess(created);
+            first = ExcelExitChecks.Capture(created);
             var ownedIdentity = first.Identity;
             // Only the test that created this instance may reclaim it for cleanup.
             SessionManager.TrackExcelProcess(ownedIdentity);
@@ -52,7 +52,9 @@ public sealed class ShutdownHandoverTests(Xunit.Abstractions.ITestOutputHelper o
             var pipeName = environment["EXCELMCP_CLI_PIPE"];
             var recorded = DaemonProcessTracker.ReadProcessSnapshot(pipeName).Snapshot!;
             var originalWorker = Assert.Single(new WorkerRegistry().Read(), record =>
-                record.Controller.ProcessId == recorded.DaemonProcess.ProcessId && record.Excel == ownedIdentity);
+                record.Controller.ProcessId == recorded.DaemonProcess.ProcessId
+                && record.Controller.StartedAtUtcFileTime == recorded.DaemonProcess.StartedAtUtcFileTime
+                && record.Excel == ownedIdentity);
             if (crashedController)
             {
                 // The worker can also have a hidden, empty XLMAIN. Identify the root of the workbook's EXCEL7.
@@ -155,13 +157,13 @@ public sealed class ShutdownHandoverTests(Xunit.Abstractions.ITestOutputHelper o
             Assert.Equal("left open", values.GetProperty("values")[0][0].GetString());
             await StopAndCheckAsync();
             await CloseHandedOverWorkbookAsync(first, required: true);
-            RequireCleanExit(first);
+            ExcelExitChecks.RequireCleanExit(first);
             first.Dispose();
             first = null;
 
             var reopened = await RunAsync(["session", "open", path]);
             sessionId = reopened.GetProperty("sessionId").GetString()!;
-            second = CaptureProcess(reopened);
+            second = ExcelExitChecks.Capture(reopened);
             values = await RunAsync(["range", "get-values", "--session", sessionId,
                 "--sheet-name", "Sheet1", "--range-address", "A1"]);
             Assert.Equal(JsonValueKind.Null, values.GetProperty("values")[0][0].ValueKind);
@@ -172,9 +174,7 @@ public sealed class ShutdownHandoverTests(Xunit.Abstractions.ITestOutputHelper o
             Assert.Empty(listing.GetProperty("sessions").EnumerateArray());
             var receipt = Assert.Single(listing.GetProperty("recentCloseAttempts").EnumerateArray(),
                 entry => entry.GetProperty("sessionId").GetString() == closedId);
-            Assert.True(receipt.GetProperty("closeConfirmed").GetBoolean());
-            Assert.True(receipt.GetProperty("sessionReleased").GetBoolean());
-            Assert.Equal(second.Identity, ReadIdentity(receipt));
+            ExcelExitChecks.RequireCleanReceipt(receipt, second.Identity);
         }
         catch (Exception ex)
         {
@@ -193,7 +193,7 @@ public sealed class ShutdownHandoverTests(Xunit.Abstractions.ITestOutputHelper o
             using var observer = first ?? second;
             if (observer is not null)
             {
-                if (Record.Exception(() => RequireCleanExit(observer)) is { } problem)
+                if (Record.Exception(() => ExcelExitChecks.RequireCleanExit(observer)) is { } problem)
                     failures.Add(problem);
                 if (observer.Observe().State == ExcelNativeProcessState.Exited
                     && Record.Exception(() => File.Delete(path)) is { } deletion)
@@ -260,6 +260,7 @@ public sealed class ShutdownHandoverTests(Xunit.Abstractions.ITestOutputHelper o
                     Args = """{"save":false}"""
                 });
                 Assert.True(closed.Success, closed.ErrorMessage);
+                Assert.Null(closed.ReadCommandResult("session.close", requestSessionId: session.SessionId).Warnings);
             }
             finally
             {
@@ -276,34 +277,13 @@ public sealed class ShutdownHandoverTests(Xunit.Abstractions.ITestOutputHelper o
             Assert.True(result.ExitCode == 0, $"{result.Stdout}\n{result.Stderr}");
             using var document = JsonDocument.Parse(result.Stdout);
             Assert.True(document.RootElement.GetProperty("success").GetBoolean(), result.Stdout);
-            if (arguments is ["session", "close", ..] && document.RootElement.TryGetProperty("warnings", out var warnings)
-                && Record.Exception(() => Assert.Empty(warnings.EnumerateArray())) is { } warning)
+            if (arguments is ["session", "close", ..]
+                && Record.Exception(() => ExcelExitChecks.RequireNoCloseWarnings(document.RootElement)) is { } warning)
                 failures.Add(warning);
             return document.RootElement.TryGetProperty("data", out var data)
                 ? data.Clone()
                 : document.RootElement.Clone();
         }
-    }
-
-    private static ExcelNativeProcessObserver CaptureProcess(JsonElement result)
-    {
-        var process = result.GetProperty("excelProcess");
-        Assert.Equal("confirmed", process.GetProperty("status").GetString());
-        return ExcelNativeProcessObserver.Capture(ReadIdentity(process));
-    }
-
-    private static ExcelProcessIdentity ReadIdentity(JsonElement result) =>
-        new(result.GetProperty("processId").GetInt32(),
-            long.Parse(result.GetProperty("startedAtUtcFileTime").GetString()!, System.Globalization.CultureInfo.InvariantCulture));
-
-    private static void RequireCleanExit(ExcelNativeProcessObserver process)
-    {
-        Assert.True(SpinWait.SpinUntil(() => process.Observe().State != ExcelNativeProcessState.Alive,
-            TimeSpan.FromSeconds(10)), $"The test-owned Excel process is still running: {process.Identity}.");
-        var exit = process.Observe();
-        Assert.Equal(ExcelNativeProcessState.Exited, exit.State);
-        Assert.Equal(0u, exit.ExitCode);
-        Assert.Null(exit.NativeError);
     }
 
     [DllImport("user32.dll")]

@@ -158,17 +158,10 @@ internal sealed class OperationReceipts(TimeProvider? timeProvider = null, int c
     internal void ObserveInitialFailure(Operation operation, ServiceResponse response) =>
         ObserveResponse(operation, response);
 
-    private (ServiceResponse Response, bool Unknown) ObserveResponse(Operation operation, ServiceResponse response)
+    private (ServiceResponse Response, bool Unknown) ObserveResponse(Operation operation, ServiceResponse reply)
     {
         string? recordingError = null;
-        bool unknown = false;
-        // Worker and controller may both wrap the original reply. Keep the first evidence even if a late reply follows.
-        for (var wrappers = 0; wrappers < 2 && response.ReadCompletionFailure() is { } retained; wrappers++)
-        {
-            recordingError ??= response.ErrorMessage;
-            unknown |= !retained.CompletionKnown;
-            response = retained.Response;
-        }
+        var (response, unknown) = reply.ReadCompletion(failure => recordingError ??= failure.ErrorMessage);
         var blocker = response.Success ? null : ReadOperationBlocker(operation, response);
         lock (_gate)
         {

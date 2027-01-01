@@ -369,16 +369,6 @@ public sealed partial class SessionCloseRegressionTests
     public async Task WorkerShutdown_ChecksLiveReadinessBeforeRetainingOrReleasing(
         int state, bool busyAtShutdown, bool probeFails = false)
     {
-        var directory = Directory.CreateTempSubdirectory("excelmcp-worker-shutdown-");
-        var registry = new WorkerRegistry(directory.FullName);
-        using var controller = new ExcelController(launcher: new ProductProcessLauncher(Environment.ProcessPath!, []), registry: registry);
-        // Keep the worker's last published status unchanged until the shutdown request.
-        await GetPrivateField<CancellationTokenSource>(controller, "_stop").CancelAsync();
-        await GetPrivateField<Task>(controller, "_poll").WaitAsync(TimeSpan.FromSeconds(5));
-        var identity = WorkerProcess.Current;
-        var registration = new WorkerRegistration($"excelmcp-worker-{Guid.NewGuid():N}", identity, identity,
-            GetPrivateField<string>(controller, "_generation"), WorkerRegistry.Build, Excel: null);
-        using var service = new ExcelMcpService();
         var batch = new FakeBatch
         {
             WorkbookPath = CreateFakeWorkbookPath(),
@@ -386,20 +376,11 @@ public sealed partial class SessionCloseRegressionTests
         };
         var saveAttempts = 0;
         batch.BeforeSave = () => saveAttempts++;
-        RegisterSession(service, "selected", batch, addKnownSessionId: true);
-        using var host = new ExcelWorkerHost(registration, service, registry);
-        var run = host.RunAsync();
-        try
+        await WithShutdownControllerAsync(batch, async (controller, worker) =>
         {
-            var worker = new ExcelWorkerClient(registration, identity, registration.Generation);
-            var initial = await worker.ExecuteAsync(new ServiceRequest { Command = "session.list" }, CancellationToken.None);
-            Assert.True(initial.Success, initial.ErrorMessage);
             using var cached = JsonDocument.Parse(worker.Snapshot!.SessionList.Result!);
             var session = Assert.Single(cached.RootElement.GetProperty("sessions").EnumerateArray());
             Assert.Equal(!busyAtShutdown, session.GetProperty("operationPending").GetBoolean());
-            var workers = GetPrivateField<ConcurrentDictionary<string, ExcelWorkerClient>>(controller, "_workers");
-            Assert.True(workers.TryAdd(registration.PipeName, worker));
-
             batch.RefreshState = busyAtShutdown ? (WorkbookRefreshState)state : WorkbookRefreshState.Ready;
             if (probeFails)
                 batch.BeforeRefreshProbe = () => throw new IOException("Synthetic status read failed.");
@@ -452,6 +433,119 @@ public sealed partial class SessionCloseRegressionTests
                 Assert.Equal(1, batch.DisposeCalls);
                 Assert.Equal(0, saveAttempts);
             }
+        });
+    }
+
+    [Theory]
+    [InlineData(0, null)]
+    [InlineData(-1073740791, "ExcelExitAbnormal")]
+    [InlineData(null, "ExcelExitUnverified")]
+    [InlineData(null, null, true)]
+    [InlineData(-1073740791, "ExcelExitAbnormal", false, true)]
+    public async Task WorkerShutdown_ReportsExitCodeSeparatelyFromWorkerRelease(
+        int? code, string? warning, bool keepOpen = false, bool removedByPoll = false)
+    {
+        var batch = new FakeBatch { WorkbookPath = CreateFakeWorkbookPath() };
+        await WithShutdownControllerAsync(batch, async (controller, worker) =>
+        {
+            // Exercise the real worker status and release messages, but do not launch or terminate Excel.
+            var excel = new ExcelProcessIdentity(int.MaxValue, 134432123456789012);
+            try
+            {
+                SessionManager.TrackExcelProcess(excel);
+                batch.BeforeDispose = () =>
+                {
+                    if (keepOpen)
+                    {
+                        SessionManager.PreserveExcelProcess(excel);
+                        SessionManager.RecordExcelProcessObservation(new(excel, ExcelNativeProcessState.Alive, null, null));
+                        return;
+                    }
+                    SessionManager.RecordExcelProcessObservation(new(excel, ExcelNativeProcessState.Exited, unchecked((uint?)code), null));
+                    SessionManager.UntrackExcelProcess(excel);
+                    // Reproduce the final state seen when polling has already retired this
+                    // worker by the time the shutdown continuation applies its release reply.
+                    if (removedByPoll)
+                        Assert.True(GetPrivateField<ConcurrentDictionary<string, ExcelWorkerClient>>(controller, "_workers")
+                            .TryRemove(worker.Registration.PipeName, out _));
+                };
+                var stop = await controller.ProcessAsync(new ServiceRequest { Command = "service.shutdown" });
+
+                Assert.True(stop.Success, stop.ErrorMessage);
+                Assert.True(worker.Registration.ReleaseConfirmed);
+                Assert.Equal(keepOpen, worker.Registration.ExcelPreserved);
+                Assert.Equal(1, batch.DisposeCalls);
+                Assert.Empty(GetPrivateField<ConcurrentDictionary<string, ExcelWorkerClient>>(controller, "_workers"));
+                Assert.Equal(stop.PartialState, await controller.ShutdownAsync());
+                if (warning is null)
+                    Assert.Null(stop.PartialState);
+                else
+                {
+                    Assert.Contains(warning, stop.PartialState);
+                    Assert.Contains("2147483647", stop.PartialState);
+                    Assert.Contains("134432123456789012", stop.PartialState);
+                    Assert.DoesNotContain("left open", stop.PartialState, StringComparison.OrdinalIgnoreCase);
+                    if (code.HasValue)
+                        Assert.Contains("0xC0000409", stop.PartialState);
+                }
+            }
+            finally
+            {
+                SessionManager.UntrackExcelProcess(excel);
+            }
+        });
+    }
+
+    [Fact]
+    public void WorkerShutdown_DoesNotAttributeAnEarlierExitToAReusedProcessId()
+    {
+        var excel = new ExcelProcessIdentity(42, 134432123456789012);
+        var earlier = excel with { StartedAtUtcFileTime = excel.StartedAtUtcFileTime - 1 };
+        var worker = WorkerProcess.Current;
+        var owned = new WorkerRegistration("pipe", worker, worker, "generation", WorkerRegistry.Build, excel, OwnsExcel: true);
+        var released = owned with
+        {
+            Excel = null,
+            OwnsExcel = false,
+            ReleaseConfirmed = true,
+            ReleasedExcel = earlier,
+            LastExcelObservation = new(earlier, ExcelNativeProcessState.Exited, 42, null)
+        };
+        Assert.Null(ExcelController.ShutdownExitWarning(owned, released));
+        Assert.Null(ExcelController.ShutdownExitWarning(released, released));
+        var exact = released with { ReleasedExcel = excel };
+        Assert.Null(ExcelController.ShutdownExitWarning(owned with { OwnsExcel = false }, exact));
+        Assert.Null(ExcelController.ShutdownExitWarning(owned, exact with { ReleaseConfirmed = false }));
+        var warning = ExcelController.ShutdownExitWarning(owned, exact);
+        Assert.Contains("ExcelExitUnverified", warning);
+        Assert.DoesNotContain("0x0000002A", warning);
+    }
+
+    private static async Task WithShutdownControllerAsync(
+        FakeBatch batch, Func<ExcelController, ExcelWorkerClient, Task> verify)
+    {
+        var directory = Directory.CreateTempSubdirectory("excelmcp-worker-shutdown-");
+        var registry = new WorkerRegistry(directory.FullName);
+        using var controller = new ExcelController(launcher: new ProductProcessLauncher(Environment.ProcessPath!, []), registry: registry);
+        // Keep the worker's last published status unchanged until the shutdown request.
+        await GetPrivateField<CancellationTokenSource>(controller, "_stop").CancelAsync();
+        await GetPrivateField<Task>(controller, "_poll").WaitAsync(TimeSpan.FromSeconds(5));
+        var identity = WorkerProcess.Current;
+        var registration = new WorkerRegistration($"excelmcp-worker-{Guid.NewGuid():N}", identity, identity,
+            GetPrivateField<string>(controller, "_generation"), WorkerRegistry.Build, Excel: null);
+        using var service = new ExcelMcpService();
+        RegisterSession(service, "selected", batch, addKnownSessionId: true);
+        using var host = new ExcelWorkerHost(registration, service, registry);
+        var run = host.RunAsync();
+        try
+        {
+            var worker = new ExcelWorkerClient(registration, identity, registration.Generation);
+            var initial = await worker.ExecuteAsync(new ServiceRequest { Command = "session.list" }, CancellationToken.None);
+            Assert.True(initial.Success, initial.ErrorMessage);
+            var workers = GetPrivateField<ConcurrentDictionary<string, ExcelWorkerClient>>(controller, "_workers");
+            Assert.True(workers.TryAdd(registration.PipeName, worker));
+
+            await verify(controller, worker);
         }
         finally
         {

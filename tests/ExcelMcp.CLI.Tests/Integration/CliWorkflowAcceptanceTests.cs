@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text.Json;
 using Sbroenne.ExcelMcp.CLI.Tests.Helpers;
+using Sbroenne.ExcelMcp.Tests.Shared;
 using Xunit;
 using Xunit.Abstractions;
 
@@ -19,13 +20,12 @@ public sealed class CliWorkflowAcceptanceTests(ITestOutputHelper output) : IAsyn
         ["EXCELMCP_CLI_PIPE"] = Environment.GetEnvironmentVariable("EXCELMCP_CLI_PIPE")
             ?? $"excelmcp-cli-acceptance-{Guid.NewGuid():N}"
     };
+    private readonly ExcelExitChecks _exits = new();
     private string? _session;
 
     public async Task InitializeAsync()
     {
-        var created = await SendAsync("session", "create", _workbook);
-        _session = created.GetProperty("data").GetProperty("sessionId").GetString();
-        Assert.False(string.IsNullOrWhiteSpace(_session));
+        await StartSessionAsync("create");
         Assert.True(File.Exists(_workbook));
     }
 
@@ -53,7 +53,7 @@ public sealed class CliWorkflowAcceptanceTests(ITestOutputHelper output) : IAsyn
         Assert.Equal("#DIV/0!", values[1][0].GetString());
         Assert.Single(data.GetProperty("cellErrors").EnumerateArray());
         var closedSession = Session;
-        var closed = await SendAsync("session", "close", "--session", closedSession, "--save");
+        var closed = await CloseSessionAsync(save: true);
         var timings = closed.GetProperty("data").GetProperty("closeTimingsMs");
         Assert.Equal(11, timings.EnumerateObject().Count());
         Assert.True(timings.GetProperty("session-close").GetDouble() > 0);
@@ -62,20 +62,14 @@ public sealed class CliWorkflowAcceptanceTests(ITestOutputHelper output) : IAsyn
         Assert.True(timings.GetProperty("worker-completion").GetDouble() >= 0);
         Assert.All(timings.EnumerateObject(), timing => Assert.True(timing.Value.GetDouble() >= 0));
         Assert.True(System.Text.Encoding.UTF8.GetByteCount(timings.GetRawText()) < 1024);
-        _session = null;
         var listing = (await SendAsync("session", "list")).GetProperty("data");
         Assert.Empty(listing.GetProperty("sessions").EnumerateArray());
         var closeEvidence = Assert.Single(listing.GetProperty("recentCloseAttempts").EnumerateArray());
         Assert.Equal(closedSession, closeEvidence.GetProperty("sessionId").GetString());
-        Assert.True(closeEvidence.GetProperty("closeConfirmed").GetBoolean());
-        Assert.True(closeEvidence.GetProperty("sessionReleased").GetBoolean());
+        _exits.VerifyReceipts(listing);
         Assert.True(closeEvidence.GetProperty("saveConfirmed").GetBoolean());
-        Assert.True(closeEvidence.GetProperty("processId").GetInt32() > 0);
-        Assert.Equal(JsonValueKind.String, closeEvidence.GetProperty("startedAtUtcFileTime").ValueKind);
 
-        var reopened = await SendAsync("session", "open", _workbook);
-        _session = reopened.GetProperty("data").GetProperty("sessionId").GetString();
-        Assert.False(string.IsNullOrWhiteSpace(_session));
+        await StartSessionAsync("open");
         Assert.Equal(424242, (await ReadAsync()).GetProperty("data").GetProperty("values")[0][0].GetInt32());
         var persisted = await SendAsync("range", "get-values", "--session", Session, "--sheet-name", "Data",
             "--range-address", "A1:D2");
@@ -161,11 +155,8 @@ public sealed class CliWorkflowAcceptanceTests(ITestOutputHelper output) : IAsyn
         var listed = await SendAsync("session", "list");
         Assert.Contains(listed.GetProperty("data").GetProperty("sessions").EnumerateArray(),
             session => session.GetProperty("sessionId").GetString() == Session);
-        await SendAsync("session", "close", "--session", Session, "--save");
-        _session = null;
-        var reopened = await SendAsync("session", "open", _workbook);
-        _session = reopened.GetProperty("data").GetProperty("sessionId").GetString();
-        Assert.False(string.IsNullOrWhiteSpace(_session));
+        await CloseSessionAsync(save: true);
+        await StartSessionAsync("open");
         var values = await SendAsync("range", "get-values", "--session", Session,
             "--sheet-name", "Data", "--range-address", "A1:B1");
         Assert.Equal(17, values.GetProperty("data").GetProperty("values")[0][0].GetInt32());
@@ -192,13 +183,14 @@ public sealed class CliWorkflowAcceptanceTests(ITestOutputHelper output) : IAsyn
         {
             if (_session is not null)
             {
-                await SendAsync("session", "close", "--session", Session, "--save", "false");
-                _session = null;
+                await CloseSessionAsync(save: false);
+                _exits.VerifyReceipts((await SendAsync("session", "list")).GetProperty("data"));
             }
         }
         catch (Exception exception) { failures.Add(exception); }
-        try { await SendAsync("service", "stop"); }
+        try { ExcelExitChecks.RequireCleanServiceStop(await SendAsync("service", "stop")); }
         catch (Exception exception) { failures.Add(exception); }
+        _exits.VerifyAndDispose(failures);
         try
         {
             if (Environment.GetEnvironmentVariable("EXCELMCP_CLI_WORKFLOW_KEEP_FILE") == "true")
@@ -212,6 +204,24 @@ public sealed class CliWorkflowAcceptanceTests(ITestOutputHelper output) : IAsyn
     }
 
     private string Session => _session ?? throw new InvalidOperationException("No CLI acceptance session.");
+
+    private async Task StartSessionAsync(string action)
+    {
+        var opened = (await SendAsync("session", action, _workbook)).GetProperty("data");
+        _session = opened.GetProperty("sessionId").GetString();
+        Assert.False(string.IsNullOrWhiteSpace(_session));
+        _exits.Track(Session, opened);
+    }
+
+    private async Task<JsonElement> CloseSessionAsync(bool save)
+    {
+        var closed = save
+            ? await SendAsync("session", "close", "--session", Session, "--save")
+            : await SendAsync("session", "close", "--session", Session, "--save", "false");
+        _session = null;
+        ExcelExitChecks.RequireNoCloseWarnings(closed);
+        return closed;
+    }
 
     private Task<JsonElement> ReadAsync() =>
         SendAsync("range", "get-values", "--session", Session, "--sheet-name", "Data", "--range-address", "A1");

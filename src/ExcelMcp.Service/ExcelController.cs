@@ -1577,6 +1577,10 @@ internal sealed partial class ExcelController : IDisposable
                     throw new InvalidOperationException("An Excel operation is still pending. Its worker was retained for explicit reconnection.");
                 var response = await worker.ReleaseAsync(CancellationToken.None, onDialog: details =>
                     _shutdownDialogDetails.Add($"{workerLabel}: {details}"));
+                // ReleaseAsync has verified the reply. A poll can already have removed this
+                // worker from the index by the time the shutdown continuation runs.
+                if (response.Success && ShutdownExitWarning(snapshot.Registration, worker.Registration) is { } warning)
+                    reports.Add($"{workerLabel}: {warning}");
                 var applied = ApplyWorkerSnapshot(worker);
                 if (!response.Success)
                     throw new InvalidOperationException(response.ErrorMessage);
@@ -1587,11 +1591,33 @@ internal sealed partial class ExcelController : IDisposable
             }
             catch (Exception ex)
             {
-                reports.Add($"{workerLabel}, Excel {worker.Registration.Excel?.ProcessId}: {ex.Message} " +
+                var excel = worker.Registration.Excel is { } process ? $", {ShutdownIdentity(process)}" : "";
+                reports.Add($"{workerLabel}{excel}: {ex.Message} " +
                     "Nothing was saved, discarded, or terminated to end this wait.");
             }
         }));
         return reports.IsEmpty ? null : string.Join(Environment.NewLine, reports);
+    }
+
+    private static string ShutdownIdentity(ExcelProcessIdentity identity) =>
+        FormattableString.Invariant($"Excel {identity.ProcessId} (startedAtUtcFileTime={identity.StartedAtUtcFileTime})");
+
+    internal static string? ShutdownExitWarning(WorkerRegistration before, WorkerRegistration after)
+    {
+        // A released worker can leave Excel running. Only the transition from owned to
+        // untracked for the same process proves its exit during this shutdown.
+        if (before is not { OwnsExcel: true, ReleaseConfirmed: false, Excel: { } identity }
+            || after is not { ReleaseConfirmed: true, OwnsExcel: false, Excel: null }
+            || after.ReleasedExcel != identity)
+            return null;
+
+        var exit = after.LastExcelObservation?.Identity == identity ? after.LastExcelObservation : null;
+        if (CloseHistory.ExitWarningCode(exit, exitConfirmed: true) is not { } code)
+            return null;
+        var reason = exit is { State: ExcelNativeProcessState.Exited, ExitCode: { } value }
+            ? FormattableString.Invariant($"exited with code 0x{value:X8}")
+            : "exited without a verified exit code";
+        return $"{code}: {ShutdownIdentity(identity)} {reason}. Check the saved workbook before continuing.";
     }
 
     public void Dispose()

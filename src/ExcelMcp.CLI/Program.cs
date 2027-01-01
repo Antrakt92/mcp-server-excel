@@ -487,9 +487,9 @@ internal sealed class Program
                     Command = "session.close",
                     SessionId = sessionId,
                     Args = System.Text.Json.JsonSerializer.Serialize(new { save })
-                }), async () =>
+                }), async prior =>
             {
-                var report = await service.ShutdownAsync();
+                var report = prior.ShutdownReport(await service.ShutdownAsync());
                 try
                 {
                     if (report is not null)
@@ -497,7 +497,7 @@ internal sealed class Program
                         await Console.Error.WriteLineAsync(report);
                         var reportPath = DaemonProcessTracker.GetTrackingFilePath(pipeName) + ".shutdown.txt";
                         await File.WriteAllTextAsync(reportPath, report);
-                        await Console.Error.WriteLineAsync($"Excel was left open. Shutdown details: {reportPath}");
+                        await Console.Error.WriteLineAsync($"Excel shutdown warning. Details: {reportPath}");
                     }
                 }
                 finally

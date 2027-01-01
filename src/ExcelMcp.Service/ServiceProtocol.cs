@@ -341,6 +341,21 @@ public sealed class ServiceResponse
         };
     }
 
+    // The worker and controller can each fail to record the preceding reply. Keep the
+    // original operation separate from both recording failures and retain any uncertainty.
+    internal (ServiceResponse Response, bool Unknown) ReadCompletion(Action<ServiceResponse>? onFailure = null)
+    {
+        var response = this;
+        bool unknown = false;
+        for (var depth = 0; depth < 2 && response.ReadCompletionFailure() is { } retained; depth++)
+        {
+            onFailure?.Invoke(response);
+            unknown |= !retained.CompletionKnown;
+            response = retained.Response;
+        }
+        return (response, unknown);
+    }
+
     internal (ServiceResponse Response, bool CompletionKnown)? ReadCompletionFailure()
     {
         if (ErrorCategory != "ServiceUnavailable" || PartialState is not { } state)

@@ -33,7 +33,7 @@ public sealed class CliServiceTrayResponsivenessTests
                     Assert.True(release.Wait(TimeSpan.FromSeconds(10)));
                     return Task.FromResult(new ServiceResponse { Success = true });
                 },
-                () =>
+                _ =>
                 {
                     shutdown.TrySetResult();
                     return Task.FromResult<string?>(null);
@@ -96,9 +96,9 @@ public sealed class CliServiceTrayResponsivenessTests
                     Interlocked.Increment(ref saves);
                     entered.TrySetResult();
                     Assert.True(release.Wait(TimeSpan.FromSeconds(10)));
-                    return Task.FromResult(new ServiceResponse { Success = true });
+                    return Task.FromResult(new ServiceResponse { Success = true, Result = """{"saved":true}""" });
                 },
-                () =>
+                _ =>
                 {
                     Interlocked.Increment(ref shutdowns);
                     return Task.FromResult<string?>(null);

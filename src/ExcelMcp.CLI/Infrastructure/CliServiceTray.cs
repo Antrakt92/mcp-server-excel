@@ -17,29 +17,29 @@ internal sealed class CliServiceTray : IDisposable
     private readonly ToolStripMenuItem _sessionsMenu;
     private readonly Func<IReadOnlyList<SessionDescriptor>> _getSessions;
     private readonly Func<string, bool, Task<ServiceResponse>> _closeSession;
-    private readonly Func<Task<string?>> _requestShutdown;
-    private readonly Func<string, string, MessageBoxButtons, MessageBoxIcon, DialogResult> _showExitPrompt;
-    private readonly Action<string, string, ToolTipIcon> _showExitNotification;
+    private readonly Func<TrayCloseProgress, Task<string?>> _requestShutdown;
+    private readonly Func<string, string, MessageBoxButtons, MessageBoxIcon, DialogResult> _showPrompt;
+    private readonly Action<string, string, ToolTipIcon> _notify;
     private readonly System.Windows.Forms.Timer _refreshTimer;
     private readonly TaskbarNotificationWindow _taskbarWindow;
     private bool _disposed;
     private DateTime _lastBalloonShown = DateTime.MinValue;
-    private bool _actionPending;
+    private TrayCloseProgress? _pendingClose;
     private bool _exitPending;
 
     public CliServiceTray(
         Func<IReadOnlyList<SessionDescriptor>> getSessions,
         Func<string, bool, Task<ServiceResponse>> closeSession,
-        Func<Task<string?>> requestShutdown,
-        Func<string, string, MessageBoxButtons, MessageBoxIcon, DialogResult>? showExitPrompt = null,
-        Action<string, string, ToolTipIcon>? showExitNotification = null)
+        Func<TrayCloseProgress, Task<string?>> requestShutdown,
+        Func<string, string, MessageBoxButtons, MessageBoxIcon, DialogResult>? showPrompt = null,
+        Action<string, string, ToolTipIcon>? notify = null)
     {
         _getSessions = getSessions;
         _closeSession = closeSession;
         _requestShutdown = requestShutdown;
-        _showExitPrompt = showExitPrompt ?? ((message, title, buttons, icon) =>
-            MessageBox.Show(message, title, buttons, icon));
-        _showExitNotification = showExitNotification ?? ShowBalloon;
+        _showPrompt = showPrompt ?? ((message, title, buttons, icon) =>
+            MessageBox.Show(message, title, buttons, icon, MessageBoxDefaultButton.Button3));
+        _notify = notify ?? ShowBalloon;
 
         _contextMenu = new ContextMenuStrip();
 
@@ -160,7 +160,7 @@ internal sealed class CliServiceTray : IDisposable
             {
                 foreach (var session in sessions)
                 {
-                    var fileName = session.WorkbookName ?? Path.GetFileName(session.FilePath ?? string.Empty);
+                    var fileName = TrayCloseProgress.Name(session);
                     var location = session.FilePath ?? "No saved location";
                     var sessionMenu = new ToolStripMenuItem(fileName);
                     sessionMenu.AccessibleName = $"Session: {fileName}";
@@ -178,9 +178,9 @@ internal sealed class CliServiceTray : IDisposable
 
                 _sessionsMenu.DropDownItems.Add(new ToolStripSeparator());
 
-                var closeAllItem = new ToolStripMenuItem("Close &All Sessions");
-                closeAllItem.AccessibleDescription = "Close all active sessions without saving";
-                closeAllItem.Click += (_, _) => CloseAllSessions();
+                var closeAllItem = new ToolStripMenuItem("Close &All Sessions...");
+                closeAllItem.AccessibleDescription = "Choose whether to save changes before closing all active sessions";
+                closeAllItem.Click += async (_, _) => await CloseAllSessionsAsync();
                 _sessionsMenu.DropDownItems.Add(closeAllItem);
             }
 
@@ -198,72 +198,86 @@ internal sealed class CliServiceTray : IDisposable
 
     private void PromptCloseSession(string sessionId, string fileName)
     {
-        var result = MessageBox.Show(
+        var result = _showPrompt(
             $"Do you want to save changes to '{fileName}' before closing?",
             "Close Session",
             MessageBoxButtons.YesNoCancel,
             MessageBoxIcon.Question);
 
-        if (result == System.Windows.Forms.DialogResult.Cancel)
+        if (result is not (DialogResult.Yes or DialogResult.No))
             return;
 
-        _ = CloseSessionAsync(sessionId, save: result == System.Windows.Forms.DialogResult.Yes);
+        _ = CloseSelectionAsync(new SessionDescriptor(sessionId, null, WorkbookName: fileName), result == DialogResult.Yes);
     }
 
-    [System.Diagnostics.CodeAnalysis.SuppressMessage("ErrorHandling", "EXL002",
-        Justification = "Tray action boundary presents the exact failed close/save message in an Error balloon rather than terminating the UI thread or claiming the session closed.")]
-    internal async Task CloseSessionAsync(string sessionId, bool save)
-    {
-        if (_actionPending || _exitPending) return;
-        _actionPending = true;
-        try
-        {
-            var response = await Task.Run(() => _closeSession(sessionId, save));
-            if (!response.Success)
-                throw new InvalidOperationException(response.ErrorMessage);
-            if (_disposed) return;
-            RefreshSessionsMenu();
-            ShowBalloon("Session Closed",
-                save ? "Session saved and closed." : "Session closed without saving.");
-        }
-        catch (Exception ex)
-        {
-            if (!_disposed)
-                ShowBalloon("Error", $"Failed to close session: {ex.Message}", ToolTipIcon.Error);
-        }
-        finally
-        {
-            _actionPending = false;
-        }
-    }
+    internal Task CloseSessionAsync(string sessionId, bool save) =>
+        CloseSelectionAsync(new SessionDescriptor(sessionId, null), save);
+
+    internal Task CloseAllSessionsAsync() => CloseSelectionAsync(null, false);
 
     [System.Diagnostics.CodeAnalysis.SuppressMessage("ErrorHandling", "EXL002",
-        Justification = "Tray action boundary presents the original close failure in an Error balloon; the success balloon is not shown when any session close fails.")]
-    private async void CloseAllSessions()
+        Justification = "The tray reports the first failed close together with earlier exit warnings and leaves remaining sessions untouched.")]
+    private async Task CloseSelectionAsync(SessionDescriptor? single, bool save)
     {
-        if (_actionPending || _exitPending) return;
-        _actionPending = true;
+        if (_pendingClose is not null || _exitPending || _disposed) return;
+        var progress = _pendingClose = new TrayCloseProgress();
         try
         {
-            var sessions = _getSessions();
-            foreach (var session in sessions)
+            SessionDescriptor[] sessions;
+            if (single is not null)
+                sessions = [single];
+            else
             {
-                var response = await Task.Run(() => _closeSession(session.SessionId, false));
-                if (!response.Success)
-                    throw new InvalidOperationException(response.ErrorMessage);
+                // A later menu refresh must not add workbooks to this decision.
+                sessions = _getSessions().ToArray();
+                if (sessions.Length == 0) return;
+                var names = string.Join("\n", sessions.Select(session =>
+                    $"{TrayCloseProgress.Name(session)}{(session.IsAttached ? " (attached)" : "")}"));
+                var choice = _showPrompt(
+                    $"Close {sessions.Length} session(s)? This closes attached workbooks in Excel too.\n\n{names}\n\n" +
+                    "Yes saves changes before closing. No closes without saving and discards unsaved changes. Cancel keeps all sessions open.",
+                    "Close All Sessions", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Warning);
+                if (choice is not (DialogResult.Yes or DialogResult.No)) return;
+                save = choice == DialogResult.Yes;
             }
-            if (_disposed) return;
+
+            await CloseSelectedAsync(sessions, save, progress);
+            if (_disposed || _exitPending) return;
             RefreshSessionsMenu();
-            ShowBalloon("Sessions Closed", $"Closed {sessions.Count} session(s).");
+            _notify(progress.HasWarnings ? "Excel Exit Warning" : "Sessions Closed",
+                progress.WithNotice(progress.Summary()),
+                progress.HasWarnings ? ToolTipIcon.Warning : ToolTipIcon.Info);
         }
         catch (Exception ex)
         {
             if (!_disposed)
-                ShowBalloon("Error", $"Failed to close sessions: {ex.Message}", ToolTipIcon.Error);
+                _notify("Error", progress.WithNotice($"Close stopped. {ex.Message}"), ToolTipIcon.Error);
         }
         finally
         {
-            _actionPending = false;
+            _pendingClose = null;
+        }
+    }
+
+    private async Task CloseSelectedAsync(SessionDescriptor[] sessions, bool save, TrayCloseProgress progress)
+    {
+        for (var index = 0; index < sessions.Length; index++)
+        {
+            // Exit remains responsive during a slow close. Never dispatch the rest after it has started.
+            if (_disposed || (_exitPending && _pendingClose is not null)) return;
+            var session = sessions[index];
+            var remaining = sessions.Length - index - 1;
+            progress.Begin(session.SessionId, remaining);
+            try
+            {
+                var response = await Task.Run(() => _closeSession(session.SessionId, save));
+                progress.Record(session, save, response, remaining);
+            }
+            catch (Exception ex)
+            {
+                throw new InvalidOperationException(
+                    $"{TrayCloseProgress.Name(session)}. {progress.Closed} closed, {remaining} not attempted. {ex.Message}", ex);
+            }
         }
     }
 
@@ -281,7 +295,7 @@ internal sealed class CliServiceTray : IDisposable
         else
         {
             var message = string.Join("\n", sessions.Select(s =>
-                $"• {s.WorkbookName ?? Path.GetFileName(s.FilePath ?? string.Empty)}"));
+                $"• {TrayCloseProgress.Name(s)}"));
             ShowBalloon($"Active Sessions ({sessions.Count})", message);
         }
     }
@@ -477,36 +491,35 @@ internal sealed class CliServiceTray : IDisposable
     {
         if (_exitPending || _disposed) return;
         _exitPending = true;
+        var progress = _pendingClose ?? new TrayCloseProgress();
+        var stopped = false;
         try
         {
-            var owned = _actionPending ? [] : _getSessions().Where(session => !session.IsAttached).ToArray();
-            var choice = owned.Length == 0 ? DialogResult.No : _showExitPrompt(
+            var owned = _pendingClose is not null ? [] : _getSessions().Where(session => !session.IsAttached).ToArray();
+            var choice = owned.Length == 0 ? DialogResult.No : _showPrompt(
                 $"There are {owned.Length} sessions opened by ExcelMCP.\n\nSave and close before exiting?\n\n" +
                 "Yes: save and close. No: close saved workbooks and leave unsaved ones open and visible.\n" +
                 "Attached workbooks will remain open.",
                 "Exit ExcelMCP CLI", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
-            if (choice == DialogResult.Cancel) return;
+            if (choice is not (DialogResult.Yes or DialogResult.No)) return;
             if (choice == DialogResult.Yes)
-            {
-                foreach (var session in owned)
-                {
-                    var response = await Task.Run(() => _closeSession(session.SessionId, true));
-                    if (!response.Success)
-                        throw new InvalidOperationException(response.ErrorMessage);
-                }
-            }
-            var report = await Task.Run(_requestShutdown);
+                await CloseSelectedAsync(owned, save: true, progress);
+
+            // The notification loop can stop before it displays a warning. Persist the
+            // completed closes with the shutdown report, even during an ongoing Close All.
+            var report = await Task.Run(() => _requestShutdown(progress));
+            stopped = true;
             if (report is not null && !_disposed)
-                _showExitNotification("Excel left open", report, ToolTipIcon.Warning);
+                _notify("Excel shutdown warning", report, ToolTipIcon.Warning);
         }
         catch (Exception ex)
         {
             if (!_disposed)
-                _showExitNotification("Error", $"Service exit did not finish: {ex.Message}", ToolTipIcon.Error);
+                _notify("Error", progress.WithNotice($"Service exit did not finish. {ex.Message}"), ToolTipIcon.Error);
         }
         finally
         {
-            _exitPending = false;
+            _exitPending = stopped;
         }
     }
 

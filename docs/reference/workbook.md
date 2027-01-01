@@ -554,19 +554,23 @@ cancelling the work queue or retiring the session, so it can be used and retried
 When `save=true`, saving may already have completed before this late refusal;
 that save is not rolled back.
 
-Service shutdown always stops the service. It closes saved workbooks that
-ExcelMcp opened and leaves unsaved ones open and visible without saving. When a
-workbook is busy, waiting for a prompt, or does not answer the shutdown request
-within the shutdown wait (the session's operation timeout, at most 30 seconds),
-shutdown leaves that Excel copy exactly as it is, makes it visible when
-possible, and reports it. After Excel answers, confirming that a closed Excel
-copy has fully exited can take longer than this wait. The MCP Server writes
-this report to its log;
-`excelcli service stop` returns it as `shutdownWarning`, and the CLI tray shows
-it after Exit. The tray process keeps its claim on the reported Excel copies
-until you close that report, so close it before attaching to them from a new
-service. The report names each Excel copy by process number and start
-time and says that nothing was saved, discarded, or terminated. Once shutdown
+Graceful shutdown closes saved workbooks opened by ExcelMcp. Unsaved
+workbooks are normally left open and visible. A busy Excel instance, a dialog,
+or an operation that outlasts the shutdown wait can leave a worker holding its
+workbook. Check the shutdown report and the service status before reconnecting.
+
+The MCP server logs shutdown warnings. `excelcli service stop` returns them in
+`data.shutdownWarning`, and the CLI tray records them on Exit next to the private
+tracking file as `<pipe-hash>.json.shutdown.txt`. The tray can exit before a
+notification is visible. You do not need to dismiss a report to reconnect.
+
+A warning can also concern an Excel process that has already exited.
+`ExcelExitAbnormal` indicates a nonzero exit code and `ExcelExitUnverified`
+means that the exit code could not be verified. Use the process number and
+start time to identify the affected instance. Check the saved file before
+continuing and avoid automatically repeating a confirmed save.
+
+Once shutdown
 has started, the service accepts only `service` commands. Simultaneous shutdown
 requests wait for the first one and do not repeat it. Shutdown never force-stops
 Excel. Use `excelcli session discover` and `excelcli session attach` from a new

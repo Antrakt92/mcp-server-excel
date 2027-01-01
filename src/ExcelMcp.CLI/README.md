@@ -243,9 +243,21 @@ Commands for workbooks in the same Excel application share one execution owner.
 If a stopped service retained a worker, explicit discovery can reconnect to it
 after the old service process exits; pending edits are not repeated. A different
 product build or another running owner is reported rather than replaced.
-Tray exit does not keep a report window's process alive. When Excel must remain
-open, its shutdown details are saved beside the private service tracking record
-under `%TEMP%\ExcelMcp\cli-daemon` as `<pipe-hash>.json.shutdown.txt`.
+
+**Close All Sessions** in the CLI tray includes attached workbooks. Review
+the list before choosing **Yes** to save, **No** to discard changes, or
+**Cancel** to leave the entire selection open. A failed close or an unconfirmed
+save stops the sequence. Earlier closes still count. Inspect the remaining
+sessions individually before retrying. **Exit** offers to save only workbooks
+opened by ExcelMCP and leaves attached workbooks open.
+
+A successful command and a clean Excel exit are separate outcomes.
+`ExcelExitAbnormal` means Excel exited with a nonzero code.
+`ExcelExitUnverified` means Excel exited but its exit code was unavailable.
+Inspect the saved workbook before continuing. Do not replay a confirmed write.
+On tray exit, shutdown warnings are saved beside the private service tracking
+record under `%TEMP%\ExcelMcp\cli-daemon` as `<pipe-hash>.json.shutdown.txt`.
+The process does not wait for you to dismiss a notification.
 
 ---
 
