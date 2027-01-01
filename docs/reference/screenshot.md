@@ -32,8 +32,12 @@ embedded charts together. Capture photographs the live Excel window, briefly
 showing it and bringing it forward. It requires an unlocked interactive desktop;
 disconnected Remote Desktop sessions can prevent capture.
 
-Protected sheets and initially hidden windows are supported without modifying
-the workbook or clipboard. Capture handles Windows display scaling without
+Protected sheets and initially hidden windows are supported. After capturing
+a different workbook, Excel MCP restores the original sheet in the capture
+window before returning to the previously active window. Capture writes no cells
+and leaves the clipboard alone. With events enabled, activating a sheet or restoring
+the original view can run VBA that edits the workbook. If Excel redirects either
+step, check the active window and sheet before retrying. Capture handles Windows display scaling without
 changing the application's display settings. Large ranges can be zoomed and
 stitched. If the result reports truncation, capture smaller areas rather than
 claiming that the whole sheet was checked.

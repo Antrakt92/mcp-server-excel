@@ -20,21 +20,17 @@ public partial class WindowCommands
         return batch.Execute((ctx, ct) =>
         {
             Excel.Worksheet? sheet = null;
-            Excel.Windows? windows = null;
-            Excel.Window? window = null;
             try
             {
                 sheet = WorksheetLookup.Require(ctx.Book, sheetName);
-                windows = ctx.Book.Windows;
-                window = windows[1];
-                ActivateWorksheetView(window, sheet);
+                using var view = WorksheetViewTarget.Bind(ctx, sheet, sheetName);
+                view.Activate();
+                var window = view.Window;
 
                 return ReadWorksheetView(batch, "get-view", sheetName, window, sheet);
             }
             finally
             {
-                ComUtilities.Release(ref window);
-                ComUtilities.Release(ref windows);
                 ComUtilities.Release(ref sheet);
             }
         });
@@ -56,8 +52,7 @@ public partial class WindowCommands
             Excel.Worksheet? sheet = null;
             Excel.Range? origin = null;
             Excel.Range? selection = null;
-            Excel.Windows? windows = null;
-            Excel.Window? window = null;
+            WorksheetViewTarget? view = null;
             Excel.Panes? panes = null;
             Excel.Pane? pane = null;
             try
@@ -74,11 +69,15 @@ public partial class WindowCommands
                     ValidateViewRange(ctx.Book, sheet, selection, nameof(select), singleCell: false);
                 }
 
-                windows = ctx.Book.Windows;
-                window = windows[1];
                 ct.ThrowIfCancellationRequested();
-                ActivateWorksheetView(window, sheet);
-                selection?.Select();
+                view = WorksheetViewTarget.Bind(ctx, sheet, sheetName);
+                view.Activate();
+                var window = view.Window;
+                if (selection is not null)
+                {
+                    selection.Select();
+                    view.EnsureActive();
+                }
                 if (origin is not null)
                 {
                     panes = window.Panes;
@@ -92,8 +91,7 @@ public partial class WindowCommands
             {
                 ComUtilities.Release(ref pane);
                 ComUtilities.Release(ref panes);
-                ComUtilities.Release(ref window);
-                ComUtilities.Release(ref windows);
+                view?.Dispose();
                 ComUtilities.Release(ref selection);
                 ComUtilities.Release(ref origin);
                 ComUtilities.Release(ref sheet);
@@ -200,54 +198,35 @@ public partial class WindowCommands
     {
         ValidatePaneCounts(frozenRows, frozenColumns, requireBoundary: true);
 
-        return batch.Execute((ctx, ct) =>
+        return UpdateView(batch, sheetName, "freeze-panes", window =>
         {
-            Excel.Worksheet? sheet = null;
-            Excel.Windows? windows = null;
-            Excel.Window? window = null;
-            try
+            if (window.View == Excel.XlWindowView.xlPageLayoutView)
             {
-                sheet = WorksheetLookup.Require(ctx.Book, sheetName);
-                windows = ctx.Book.Windows;
-                window = windows[1];
-                ActivateWorksheetView(window, sheet);
-
-                if (window.View == Excel.XlWindowView.xlPageLayoutView)
-                {
-                    throw new InvalidOperationException(
-                        $"Cannot freeze panes on worksheet '{sheetName}' in Page Layout view. " +
-                        "Switch the worksheet to Normal view in Excel, then retry. " +
-                        "Pane settings and selection were not changed.");
-                }
-
-                window.FreezePanes = false;
-                if (frozenRows > 0)
-                    window.ScrollRow = 1;
-                if (frozenColumns > 0)
-                    window.ScrollColumn = 1;
-                window.SplitRow = frozenRows;
-                window.SplitColumn = frozenColumns;
-                window.FreezePanes = true;
-
-                var actualFrozen = window.FreezePanes;
-                var actualRows = window.SplitRow;
-                var actualColumns = window.SplitColumn;
-                if (!actualFrozen || actualRows != frozenRows || actualColumns != frozenColumns)
-                {
-                    throw new InvalidOperationException(
-                        $"Excel did not apply the requested frozen panes on worksheet '{sheetName}'. " +
-                        $"Requested rows={frozenRows}, columns={frozenColumns}; " +
-                        $"actual freezePanes={actualFrozen}, splitRow={actualRows}, splitColumn={actualColumns}. " +
-                        "Changes were not rolled back. Inspect the worksheet with window get-view before retrying.");
-                }
-
-                return ViewOperationResult(batch, "freeze-panes", sheetName);
+                throw new InvalidOperationException(
+                    $"Cannot freeze panes on worksheet '{sheetName}' in Page Layout view. " +
+                    "Switch the worksheet to Normal view in Excel, then retry. " +
+                    "Pane settings and selection were not changed.");
             }
-            finally
+
+            window.FreezePanes = false;
+            if (frozenRows > 0)
+                window.ScrollRow = 1;
+            if (frozenColumns > 0)
+                window.ScrollColumn = 1;
+            window.SplitRow = frozenRows;
+            window.SplitColumn = frozenColumns;
+            window.FreezePanes = true;
+
+            var actualFrozen = window.FreezePanes;
+            var actualRows = window.SplitRow;
+            var actualColumns = window.SplitColumn;
+            if (!actualFrozen || actualRows != frozenRows || actualColumns != frozenColumns)
             {
-                ComUtilities.Release(ref window);
-                ComUtilities.Release(ref windows);
-                ComUtilities.Release(ref sheet);
+                throw new InvalidOperationException(
+                    $"Excel did not apply the requested frozen panes on worksheet '{sheetName}'. " +
+                    $"Requested rows={frozenRows}, columns={frozenColumns}; " +
+                    $"actual freezePanes={actualFrozen}, splitRow={actualRows}, splitColumn={actualColumns}. " +
+                    "Changes were not rolled back. Inspect the worksheet with window get-view before retrying.");
             }
         });
     }
@@ -255,95 +234,36 @@ public partial class WindowCommands
     /// <inheritdoc />
     public OperationResult UnfreezePanes(IExcelBatch batch, string sheetName)
     {
-        return batch.Execute((ctx, ct) =>
+        return UpdateView(batch, sheetName, "unfreeze-panes", window =>
         {
-            Excel.Worksheet? sheet = null;
-            Excel.Windows? windows = null;
-            Excel.Window? window = null;
-            try
-            {
-                sheet = WorksheetLookup.Require(ctx.Book, sheetName);
-                windows = ctx.Book.Windows;
-                window = windows[1];
-                ActivateWorksheetView(window, sheet);
-
-                window.FreezePanes = false;
-                window.SplitRow = 0;
-                window.SplitColumn = 0;
-
-                return ViewOperationResult(batch, "unfreeze-panes", sheetName);
-            }
-            finally
-            {
-                ComUtilities.Release(ref window);
-                ComUtilities.Release(ref windows);
-                ComUtilities.Release(ref sheet);
-            }
+            window.FreezePanes = false;
+            window.SplitRow = 0;
+            window.SplitColumn = 0;
         });
     }
 
     /// <inheritdoc />
     public OperationResult SetSplit(IExcelBatch batch, string sheetName, int splitRows = 0, int splitColumns = 0)
     {
-        return batch.Execute((ctx, ct) =>
+        ValidatePaneCounts(splitRows, splitColumns, requireBoundary: false);
+
+        return UpdateView(batch, sheetName, "set-split", window =>
         {
-            ValidatePaneCounts(splitRows, splitColumns, requireBoundary: false);
-
-            Excel.Worksheet? sheet = null;
-            Excel.Windows? windows = null;
-            Excel.Window? window = null;
-            try
-            {
-                sheet = WorksheetLookup.Require(ctx.Book, sheetName);
-                windows = ctx.Book.Windows;
-                window = windows[1];
-                ActivateWorksheetView(window, sheet);
-
-                window.FreezePanes = false;
-                window.SplitRow = splitRows;
-                window.SplitColumn = splitColumns;
-
-                return ViewOperationResult(batch, "set-split", sheetName);
-            }
-            finally
-            {
-                ComUtilities.Release(ref window);
-                ComUtilities.Release(ref windows);
-                ComUtilities.Release(ref sheet);
-            }
+            window.FreezePanes = false;
+            window.SplitRow = splitRows;
+            window.SplitColumn = splitColumns;
         });
     }
 
     /// <inheritdoc />
     public OperationResult SetZoom(IExcelBatch batch, string sheetName, int zoom)
     {
-        return batch.Execute((ctx, ct) =>
+        if (zoom is < 10 or > 400)
         {
-            if (zoom is < 10 or > 400)
-            {
-                throw new ArgumentOutOfRangeException(nameof(zoom), zoom, "Zoom must be between 10 and 400 percent.");
-            }
+            throw new ArgumentOutOfRangeException(nameof(zoom), zoom, "Zoom must be between 10 and 400 percent.");
+        }
 
-            Excel.Worksheet? sheet = null;
-            Excel.Windows? windows = null;
-            Excel.Window? window = null;
-            try
-            {
-                sheet = WorksheetLookup.Require(ctx.Book, sheetName);
-                windows = ctx.Book.Windows;
-                window = windows[1];
-                ActivateWorksheetView(window, sheet);
-                window.Zoom = zoom;
-
-                return ViewOperationResult(batch, "set-zoom", sheetName);
-            }
-            finally
-            {
-                ComUtilities.Release(ref window);
-                ComUtilities.Release(ref windows);
-                ComUtilities.Release(ref sheet);
-            }
-        });
+        return UpdateView(batch, sheetName, "set-zoom", window => window.Zoom = zoom);
     }
 
     /// <inheritdoc />
@@ -355,61 +275,36 @@ public partial class WindowCommands
         bool? showOutlineSymbols = null,
         bool? showFormulas = null)
     {
-        return batch.Execute((ctx, ct) =>
+        if (!showGridlines.HasValue
+            && !showHeadings.HasValue
+            && !showOutlineSymbols.HasValue
+            && !showFormulas.HasValue)
         {
-            if (!showGridlines.HasValue
-                && !showHeadings.HasValue
-                && !showOutlineSymbols.HasValue
-                && !showFormulas.HasValue)
+            throw new ArgumentException("Provide at least one display option to change.");
+        }
+
+        return UpdateView(batch, sheetName, "set-display-options", window =>
+        {
+            if (showGridlines.HasValue)
             {
-                throw new ArgumentException("Provide at least one display option to change.");
+                window.DisplayGridlines = showGridlines.Value;
             }
 
-            Excel.Worksheet? sheet = null;
-            Excel.Windows? windows = null;
-            Excel.Window? window = null;
-            try
+            if (showHeadings.HasValue)
             {
-                sheet = WorksheetLookup.Require(ctx.Book, sheetName);
-                windows = ctx.Book.Windows;
-                window = windows[1];
-                ActivateWorksheetView(window, sheet);
-
-                if (showGridlines.HasValue)
-                {
-                    window.DisplayGridlines = showGridlines.Value;
-                }
-
-                if (showHeadings.HasValue)
-                {
-                    window.DisplayHeadings = showHeadings.Value;
-                }
-
-                if (showOutlineSymbols.HasValue)
-                {
-                    window.DisplayOutline = showOutlineSymbols.Value;
-                }
-
-                if (showFormulas.HasValue)
-                {
-                    window.DisplayFormulas = showFormulas.Value;
-                }
-
-                return ViewOperationResult(batch, "set-display-options", sheetName);
+                window.DisplayHeadings = showHeadings.Value;
             }
-            finally
+
+            if (showOutlineSymbols.HasValue)
             {
-                ComUtilities.Release(ref window);
-                ComUtilities.Release(ref windows);
-                ComUtilities.Release(ref sheet);
+                window.DisplayOutline = showOutlineSymbols.Value;
+            }
+
+            if (showFormulas.HasValue)
+            {
+                window.DisplayFormulas = showFormulas.Value;
             }
         });
-    }
-
-    private static void ActivateWorksheetView(Excel.Window window, Excel.Worksheet sheet)
-    {
-        window.Activate();
-        sheet.Activate();
     }
 
     private static void ValidatePaneCounts(int rows, int columns, bool requireBoundary)
@@ -446,14 +341,32 @@ public partial class WindowCommands
         }
     }
 
-    private static OperationResult ViewOperationResult(IExcelBatch batch, string action, string sheetName)
+    private static OperationResult UpdateView(
+        IExcelBatch batch, string sheetName, string action, Action<Excel.Window> update)
     {
-        return new OperationResult
+        return batch.Execute((ctx, ct) =>
         {
-            Success = true,
-            Action = action,
-            FilePath = batch.WorkbookPath,
-            Message = $"Worksheet view updated for '{sheetName}'."
-        };
+            Excel.Worksheet? sheet = null;
+            try
+            {
+                sheet = WorksheetLookup.Require(ctx.Book, sheetName);
+                using var view = WorksheetViewTarget.Bind(ctx, sheet, sheetName);
+                ct.ThrowIfCancellationRequested();
+                view.Activate();
+                update(view.Window);
+                view.EnsureActive();
+                return new OperationResult
+                {
+                    Success = true,
+                    Action = action,
+                    FilePath = batch.WorkbookPath,
+                    Message = $"Worksheet view updated for '{sheetName}'."
+                };
+            }
+            finally
+            {
+                ComUtilities.Release(ref sheet);
+            }
+        });
     }
 }

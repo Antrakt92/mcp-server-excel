@@ -14,8 +14,8 @@ namespace Sbroenne.ExcelMcp.Core.Commands.Screenshot;
 /// Implementation of screenshot commands.
 ///
 /// Captures the real Excel window with the Win32 <c>PrintWindow</c> API and crops to the requested
-/// range. Nothing is written to the workbook and the clipboard is never touched, so capture works
-/// on protected worksheets and leaves no trace in the file (issue #777).
+/// range. Capture uses no clipboard and writes no cells. Excel can run workbook events
+/// while the requested view is activated or restored.
 /// </summary>
 public partial class ScreenshotCommands : IScreenshotCommands
 {
@@ -51,7 +51,7 @@ public partial class ScreenshotCommands : IScreenshotCommands
                 string actualSheet = sheet.Name?.ToString() ?? "Sheet1";
                 string actualRange = range.Address?.ToString() ?? rangeAddress;
 
-                return ExportRangeAsImage(ctx.App, sheet, range, actualSheet, actualRange, quality, ct);
+                return ExportRangeAsImage(ctx, sheet, range, actualSheet, actualRange, quality, ct);
             }
             finally
             {
@@ -86,7 +86,7 @@ public partial class ScreenshotCommands : IScreenshotCommands
 
                 string actualRange = captureRange.Address?.ToString() ?? "A1";
 
-                return ExportRangeAsImage(ctx.App, sheet, captureRange, actualSheet, actualRange, quality, ct);
+                return ExportRangeAsImage(ctx, sheet, captureRange, actualSheet, actualRange, quality, ct);
             }
             finally
             {
@@ -199,31 +199,34 @@ public partial class ScreenshotCommands : IScreenshotCommands
     /// temporarily shown. Zoom and scroll position are adjusted to bring the range into view and
     /// are restored afterwards.
     /// </summary>
-    private static ScreenshotResult ExportRangeAsImage(Excel.Application app, Excel.Worksheet sheet,
+    private static ScreenshotResult ExportRangeAsImage(ExcelContext context, Excel.Worksheet sheet,
         Excel.Range range, string sheetName, string rangeAddress, ScreenshotQuality quality, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        WorksheetViewTarget.RequireVisible(sheet, sheetName);
         return DpiAwareness.Execute<ScreenshotResult>(() =>
-            CaptureRangeImage(app, sheet, range, sheetName, rangeAddress, quality, cancellationToken));
+            CaptureRangeImage(context, sheet, range, sheetName, rangeAddress, quality, cancellationToken));
     }
 
     [System.Diagnostics.CodeAnalysis.SuppressMessage("ErrorHandling", "EXL002",
         Justification = "Retains a capture failure until every view restoration has run, then rethrows it or all restoration failures; no failed capture is returned as success.")]
-    private static ScreenshotResult CaptureRangeImage(Excel.Application app, Excel.Worksheet sheet,
+    private static ScreenshotResult CaptureRangeImage(ExcelContext context, Excel.Worksheet sheet,
         Excel.Range range, string sheetName, string rangeAddress, ScreenshotQuality quality, CancellationToken cancellationToken)
     {
-        Excel.Window? window = null;
+        var app = context.App;
+        WorksheetViewTarget? view = null;
+        Excel.Window? previousWindow = null;
         object? previousSheet = null;
+        object? originalTargetSheet = null;
         Bitmap? composed = null;
 
         bool visibilityChanged = false;
         bool screenUpdatingChanged = false;
-        Excel.XlWindowState originalWindowState = XlNormal;
+        Excel.XlWindowState? originalWindowState = null;
         bool windowStateChanged = false;
         int originalZoom = 100;
         bool zoomChanged = false;
         ScreenshotPaneState? paneState = null;
-        bool paneStateChanged = false;
         Exception? captureFailure = null;
         var restoreFailures = new List<Exception>();
         ScreenshotResult? result = null;
@@ -248,31 +251,37 @@ public partial class ScreenshotCommands : IScreenshotCommands
                 screenUpdatingChanged = true;
             }
 
-            originalWindowState = app.WindowState;
+            previousWindow = app.ActiveWindow
+                ?? throw new InvalidOperationException("Excel has no active window to capture.");
+            previousSheet = previousWindow.ActiveSheet;
+
+            // The initially active window can belong to another workbook. Only
+            // restore and later minimize the window bound to the requested sheet.
+            view = WorksheetViewTarget.Bind(context, sheet, sheetName);
+            var window = view.Window;
+            // Another workbook or another window of this workbook can have focus.
+            // Keep the sheet of the capture window as well as that of the active window.
+            if (previousWindow.Hwnd != window.Hwnd)
+                originalTargetSheet = window.ActiveSheet;
+            originalWindowState = window.WindowState;
             if (originalWindowState == XlMinimized)
             {
-                app.WindowState = XlNormal;
+                window.WindowState = XlNormal;
                 windowStateChanged = true;
                 Thread.Sleep(WindowStateSettleMs);
             }
 
-            previousSheet = GetActiveSheet(app);
-            sheet.Activate();
+            view.Activate();
+            if (view.Handle == IntPtr.Zero)
+                throw new InvalidOperationException("Excel did not report a window handle. Make the Excel window visible and retry the screenshot.");
 
-            window = app.ActiveWindow;
-            if (window == null)
-            {
-                throw new InvalidOperationException(
-                    "Excel has no active window to capture. Open the workbook in a visible window and retry the screenshot.");
-            }
-
-            BringExcelToForeground(app);
+            SetForegroundWindow(view.Handle);
+            Thread.Sleep(ViewSettleMs);
+            view.EnsureActive();
 
             originalZoom = Convert.ToInt32((object)window.Zoom, CultureInfo.InvariantCulture);
+            // Recreating a freeze marks the workbook modified even after exact restoration.
             paneState = ScreenshotPaneState.Capture(window);
-            // Each pane has its own coordinates and scroll state. Retain the layout: removing
-            // and recreating a freeze marks the workbook modified even after exact restoration.
-            paneStateChanged = true;
 
             // Changing zoom can shift an unfrozen split even when the original zoom is
             // restored. Tile the existing panes at their original scale instead.
@@ -288,9 +297,11 @@ public partial class ScreenshotCommands : IScreenshotCommands
                 Thread.Sleep(ViewSettleMs);
             }
 
+            view.EnsureActive();
             composed = paneState.HasMultiplePanes
-                ? CapturePaneTiles(app, window, range, ref plan, cancellationToken)
-                : CaptureTiles(app, window, range, ref plan, cancellationToken);
+                ? CapturePaneTiles(view, range, ref plan, cancellationToken)
+                : CaptureTiles(view, range, ref plan, cancellationToken);
+            view.EnsureActive();
 
             cancellationToken.ThrowIfCancellationRequested();
             var encoded = ScreenshotEncoder.Encode(composed, quality);
@@ -334,29 +345,52 @@ public partial class ScreenshotCommands : IScreenshotCommands
                 catch (Exception exception) { restoreFailures.Add(exception); }
             }
 
-            if (window != null)
+            // Reading the initial view can fail while a different window still
+            // has focus. No activation or window change has been attempted yet.
+            if (view is not null && originalWindowState is { } savedWindowState)
             {
+                var window = view.Window;
+                // A redirected view must never receive this sheet's zoom or scroll positions.
+                void RestoreView(Action action) => Restore(() =>
+                {
+                    view.EnsureActive();
+                    action();
+                });
+
                 // Zoom first: Excel scrolls to keep the selection visible when zoom changes, so
                 // restoring the scroll position afterwards is what actually sticks.
                 if (zoomChanged)
                 {
-                    Restore(() => window.Zoom = originalZoom);
+                    RestoreView(() => window.Zoom = originalZoom);
                 }
 
-                if (paneStateChanged && paneState is not null)
+                if (paneState is not null)
                 {
-                    Restore(() => paneState.Restore(window));
+                    RestoreView(() => paneState.Restore(window));
                 }
-            }
 
-            if (previousSheet != null)
-            {
-                Restore(() => ActivateSheet(previousSheet));
-            }
+                void RestoreSheet(Excel.Window owner, object original) => Restore(() =>
+                {
+                    // A sheet activation may have failed inside the bound window.
+                    // Restore focus only from that window. Events can still redirect each step.
+                    view.EnsureActive(checkSheet: false);
+                    RestoreActiveSheet(app, owner, original);
+                });
 
-            if (windowStateChanged)
-            {
-                Restore(() => app.WindowState = originalWindowState);
+                if (originalTargetSheet is not null)
+                    RestoreSheet(window, originalTargetSheet);
+                if (previousWindow is not null && previousSheet is not null)
+                    RestoreSheet(previousWindow, previousSheet);
+
+                if (windowStateChanged)
+                    Restore(() => window.WindowState = savedWindowState);
+
+                // A WindowActivate event on the previous workbook can change the
+                // capture window's tab and return focus before Excel reports success.
+                if (originalTargetSheet is not null)
+                    Restore(() => VerifyRestoredSheet(window, originalTargetSheet));
+                if (windowStateChanged && previousWindow is not null && previousSheet is not null)
+                    Restore(() => VerifyActiveView(app, previousWindow, previousSheet));
             }
 
             if (screenUpdatingChanged)
@@ -370,8 +404,10 @@ public partial class ScreenshotCommands : IScreenshotCommands
             }
 
             composed?.Dispose();
+            ComUtilities.Release(ref originalTargetSheet);
+            view?.Dispose();
             ComUtilities.Release(ref previousSheet);
-            ComUtilities.Release(ref window);
+            ComUtilities.Release(ref previousWindow);
         }
         if (restoreFailures.Count > 0)
         {
@@ -390,10 +426,11 @@ public partial class ScreenshotCommands : IScreenshotCommands
     /// <summary>
     /// Captures each planned tile and stitches them into a single bitmap.
     /// </summary>
-    private static Bitmap CaptureTiles(Excel.Application app, Excel.Window window,
+    private static Bitmap CaptureTiles(WorksheetViewTarget view,
         Excel.Range range, ref CapturePlanner.CapturePlan plan, CancellationToken cancellationToken)
     {
-        IntPtr hwnd = GetExcelWindowHandle(app);
+        var window = view.Window;
+        var hwnd = view.Handle;
         int dpi = WindowCapture.GetWindowDpi(hwnd);
         double deviceScale = dpi / 72.0;
         double pixelsPerPoint = deviceScale * plan.Zoom / 100.0;
@@ -419,11 +456,10 @@ public partial class ScreenshotCommands : IScreenshotCommands
 
         cancellationToken.ThrowIfCancellationRequested();
         var canvas = new Bitmap(totalWidth, totalHeight, PixelFormat.Format32bppArgb);
-        Excel.Worksheet? sheet = null;
+        var sheet = view.Sheet;
 
         try
         {
-            sheet = range.Worksheet;
             using var graphics = Graphics.FromImage(canvas);
             graphics.Clear(Color.White);
 
@@ -442,9 +478,11 @@ public partial class ScreenshotCommands : IScreenshotCommands
                     {
                         tileRange = GetTileRange(sheet, range, rowSegment, columnSegment);
 
+                        view.EnsureActive();
                         ScrollIntoView(window, tileRange);
                         cancellationToken.ThrowIfCancellationRequested();
 
+                        view.EnsureActive();
                         Rectangle windowBounds = WindowCapture.GetWindowBounds(hwnd);
                         shot = WindowCapture.CaptureWindow(hwnd, windowBounds);
 
@@ -493,10 +531,6 @@ public partial class ScreenshotCommands : IScreenshotCommands
         {
             canvas.Dispose();
             throw;
-        }
-        finally
-        {
-            ComUtilities.Release(ref sheet);
         }
     }
 
@@ -569,13 +603,7 @@ public partial class ScreenshotCommands : IScreenshotCommands
                 "No complete image could be produced; restore the window and retry.");
         }
 
-        var target = new Rectangle(
-            destination.X + (clipped.X - source.X),
-            destination.Y + (clipped.Y - source.Y),
-            clipped.Width,
-            clipped.Height);
-
-        graphics.DrawImage(shot, target, clipped, GraphicsUnit.Pixel);
+        graphics.DrawImage(shot, new Rectangle(destination, source.Size), source, GraphicsUnit.Pixel);
     }
 
     /// <summary>
@@ -696,9 +724,48 @@ public partial class ScreenshotCommands : IScreenshotCommands
             "Reconnect to an interactive desktop session and retry the screenshot.");
     }
 
-    private static object? GetActiveSheet(Excel.Application app)
+    private static void RestoreActiveSheet(Excel.Application app, Excel.Window previous, object sheet)
     {
-        return app.ActiveSheet;
+        if (app.Hwnd != previous.Hwnd)
+        {
+            previous.Activate();
+            if (app.Hwnd != previous.Hwnd)
+                throw new InvalidOperationException("Excel redirected the original window during screenshot restoration.");
+        }
+
+        ActivateSheet(sheet);
+        VerifyActiveView(app, previous, sheet);
+    }
+
+    private static void VerifyActiveView(Excel.Application app, Excel.Window previous, object sheet)
+    {
+        Excel.Window? active = null;
+        try
+        {
+            active = app.ActiveWindow;
+            if (active is null || active.Hwnd != previous.Hwnd)
+                throw new InvalidOperationException("Excel redirected the original window during screenshot restoration.");
+            VerifyRestoredSheet(active, sheet);
+        }
+        finally
+        {
+            ComUtilities.Release(ref active);
+        }
+    }
+
+    private static void VerifyRestoredSheet(Excel.Window window, object expected)
+    {
+        object? current = null;
+        try
+        {
+            current = window.ActiveSheet;
+            if (!ReferenceEquals(current, expected))
+                throw new InvalidOperationException("Excel redirected the original view during screenshot restoration. Check workbook events.");
+        }
+        finally
+        {
+            ComUtilities.Release(ref current);
+        }
     }
 
     private static void ActivateSheet(object sheet)
@@ -718,31 +785,6 @@ public partial class ScreenshotCommands : IScreenshotCommands
                 throw new InvalidOperationException("Excel returned an unsupported active sheet type during screenshot restoration.");
         }
     }
-
-    private static IntPtr GetExcelWindowHandle(Excel.Application app)
-    {
-        IntPtr hwnd = new(Convert.ToInt64(app.Hwnd));
-
-        if (hwnd == IntPtr.Zero)
-        {
-            throw new InvalidOperationException(
-                "Excel did not report a window handle, so its window cannot be captured. " +
-                "Make the Excel window visible and retry the screenshot.");
-        }
-
-        return hwnd;
-    }
-
-    private static void BringExcelToForeground(Excel.Application app)
-    {
-        IntPtr hwnd = new(Convert.ToInt64(app.Hwnd));
-        if (hwnd != IntPtr.Zero)
-        {
-            SetForegroundWindow(hwnd);
-            Thread.Sleep(ViewSettleMs);
-        }
-    }
-
 
     [DllImport("user32.dll")]
     private static extern bool SetForegroundWindow(IntPtr hWnd);

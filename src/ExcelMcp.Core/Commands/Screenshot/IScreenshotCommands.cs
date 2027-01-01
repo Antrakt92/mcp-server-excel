@@ -53,7 +53,7 @@ public class ScreenshotResult : OperationResult
 /// Capture Excel worksheet content as images for visual verification.
 /// Photographs the live Excel window and crops to the requested range, so the image shows exactly
 /// what Excel displays: formatting, conditional formatting, charts, and all visual elements.
-/// Works on protected worksheets and preserves workbook data, pane layout and the clipboard.
+/// Works on protected worksheets without using the clipboard. Activating and restoring sheets can run workbook events.
 /// Native frozen-pane separator lines can remain visible inside the captured range.
 ///
 /// ACTIONS:
@@ -77,7 +77,7 @@ public class ScreenshotResult : OperationResult
 /// </summary>
 [ServiceCategory("Screenshot")]
 [McpTool("screenshot", Title = "Screenshot", Destructive = false, ReadOnly = true, Category = "visualization",
-    Description = "Capture Excel worksheet content as images for visual verification. Photographs the live Excel window, so the image shows exactly what Excel displays (formatting, charts, conditional formatting). Works on protected sheets and leaves the workbook and clipboard untouched, but requires an interactive desktop session. capture-form: visible modeless VBA UserForm in an owned session with one workbook. Pass formWindowId from MCP file_read (action process-diagnostics, include_windows=true) or CLI session process-diagnostics --include-windows. Does not activate or dismiss the form. Not available during a blocked call. capture: one rectangular range (rangeAddress defaults to A1:Z30). capture-sheet: used cell area of worksheet plus embedded charts. Very large areas are truncated to the top-left portion, which the returned text reports. Returns the image directly as MCP image content. quality: Medium (default, JPEG 75% scale), High (PNG full scale), Low (JPEG 50% scale).")]
+    Description = "Capture Excel worksheet content as images for visual verification. Photographs the live Excel window, so the image shows exactly what Excel displays (formatting, charts, conditional formatting). Works on protected sheets without using the clipboard and requires an interactive desktop. Sheet activation and restoration can trigger workbook events. A redirected view fails the capture. capture-form: visible modeless VBA UserForm in an owned session with one workbook. Pass formWindowId from MCP file_read (action process-diagnostics, include_windows=true) or CLI session process-diagnostics --include-windows. Does not activate or dismiss the form. Not available during a blocked call. capture: one rectangular range (rangeAddress defaults to A1:Z30). capture-sheet: used cell area of worksheet plus embedded charts. Very large areas are truncated to the top-left portion, which the returned text reports. Returns the image directly as MCP image content. quality: Medium (default, JPEG 75% scale), High (PNG full scale), Low (JPEG 50% scale).")]
 public interface IScreenshotCommands
 {
     /// <summary>

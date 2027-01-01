@@ -2,6 +2,7 @@ using System.Drawing;
 using System.Drawing.Imaging;
 using System.Globalization;
 using Sbroenne.ExcelMcp.ComInterop;
+using Sbroenne.ExcelMcp.Core.Utilities;
 using Excel = Microsoft.Office.Interop.Excel;
 
 namespace Sbroenne.ExcelMcp.Core.Commands.Screenshot;
@@ -14,11 +15,11 @@ public partial class ScreenshotCommands
     private sealed record PreparedPaneRegion(CapturePane Pane, int Row, int Column, int Rows, int Columns,
         CapturePlanner.CapturePlan Plan, int[] Xs, int[] Ys, Point Destination);
 
-    private static Bitmap CapturePaneTiles(Excel.Application app, Excel.Window window,
+    private static Bitmap CapturePaneTiles(WorksheetViewTarget view,
         Excel.Range range, ref CapturePlanner.CapturePlan plan, CancellationToken cancellationToken)
     {
-        var hwnd = GetExcelWindowHandle(app);
-        double deviceScale = WindowCapture.GetWindowDpi(hwnd) / 72.0;
+        var window = view.Window;
+        double deviceScale = WindowCapture.GetWindowDpi(view.Handle) / 72.0;
         double scale = deviceScale * plan.Zoom / 100.0;
         int firstRow = range.Row, firstColumn = range.Column;
         int rows = plan.RowSegments[^1].Start + plan.RowSegments[^1].Count - 1;
@@ -30,11 +31,10 @@ public partial class ScreenshotCommands
         var preferred = panes.OrderByDescending(pane => pane.Area).First();
         var rowParts = DivideCaptureAxis(firstRow, rows, splitRow);
         var columnParts = DivideCaptureAxis(firstColumn, columns, splitColumn);
-        Excel.Worksheet? sheet = null;
+        var sheet = view.Sheet;
         Bitmap? canvas = null;
         try
         {
-            sheet = range.Worksheet;
             var prepared = new List<PreparedPaneRegion>();
             int plannedTiles = 0, destinationY = 0, width = 0;
             foreach (var (row, rowCount) in rowParts)
@@ -50,6 +50,7 @@ public partial class ScreenshotCommands
                         : preferred;
                     using var region = new CaptureRangeLease(GetRange(sheet, row, column,
                         row + rowCount - 1, column + columnCount - 1));
+                    view.EnsureActive();
                     var ready = PreparePaneRegion(window, selected, region.Range, deviceScale, scale,
                         plan.Zoom, new Point(destinationX, destinationY), cancellationToken);
                     plannedTiles = checked(plannedTiles + ready.Plan.RowSegments.Count * ready.Plan.ColumnSegments.Count);
@@ -74,7 +75,7 @@ public partial class ScreenshotCommands
                 cancellationToken.ThrowIfCancellationRequested();
                 using var region = new CaptureRangeLease(GetRange(sheet, ready.Row, ready.Column,
                     ready.Row + ready.Rows - 1, ready.Column + ready.Columns - 1));
-                CapturePaneRegion(window, ready, region.Range, graphics, hwnd, deviceScale,
+                CapturePaneRegion(view, ready, region.Range, graphics, deviceScale,
                     scale, plan.Zoom, ref tiles, cancellationToken);
             }
             plan = plan with { CapturedTiles = tiles };
@@ -85,7 +86,6 @@ public partial class ScreenshotCommands
         finally
         {
             canvas?.Dispose();
-            ComUtilities.Release(ref sheet);
         }
     }
 
@@ -174,10 +174,11 @@ public partial class ScreenshotCommands
         }
     }
 
-    private static void CapturePaneRegion(Excel.Window window, PreparedPaneRegion prepared, Excel.Range region,
-        Graphics graphics, IntPtr hwnd, double deviceScale, double scale, int zoom, ref int tileCount,
+    private static void CapturePaneRegion(WorksheetViewTarget view, PreparedPaneRegion prepared, Excel.Range region,
+        Graphics graphics, double deviceScale, double scale, int zoom, ref int tileCount,
         CancellationToken cancellationToken)
     {
+        var window = view.Window;
         var selected = prepared.Pane;
         var regionPlan = prepared.Plan;
         var xs = prepared.Xs;
@@ -185,12 +186,11 @@ public partial class ScreenshotCommands
         var destination = prepared.Destination;
         Excel.Panes? panes = null;
         Excel.Pane? pane = null;
-        Excel.Worksheet? sheet = null;
+        var sheet = view.Sheet;
         try
         {
             panes = window.Panes;
             pane = panes[selected.Index];
-            sheet = region.Worksheet;
             int fixedX = selected.FixedColumns
                 ? FixedRegionAnchor(pane, sheet, selected, region, false, scale, cancellationToken) : 0;
             int fixedY = selected.FixedRows
@@ -203,6 +203,7 @@ public partial class ScreenshotCommands
                     Excel.Range? tile = null;
                     try
                     {
+                        view.EnsureActive();
                         tile = GetTileRange(sheet, region, row.segment, column.segment);
                         if (!selected.FixedRows) pane.ScrollRow = tile.Row;
                         if (!selected.FixedColumns) pane.ScrollColumn = tile.Column;
@@ -219,12 +220,11 @@ public partial class ScreenshotCommands
                         if (!paneBounds.Contains(new Rectangle(x, y, width, height)))
                             throw new InvalidOperationException(
                                 $"The complete screenshot tile is not visible inside its Excel pane. Tile={new Rectangle(x, y, width, height)}; pane={paneBounds}.");
-                        var bounds = WindowCapture.GetWindowBounds(hwnd);
-                        using var shot = WindowCapture.CaptureWindow(hwnd, bounds);
+                        view.EnsureActive();
+                        var bounds = WindowCapture.GetWindowBounds(view.Handle);
+                        using var shot = WindowCapture.CaptureWindow(view.Handle, bounds);
                         EnsureWindowRendered(shot);
                         var source = new Rectangle(x - bounds.X, y - bounds.Y, width, height);
-                        if (width <= 0 || height <= 0 || !new Rectangle(0, 0, shot.Width, shot.Height).Contains(source))
-                            throw new InvalidOperationException("The complete screenshot tile does not fit inside the rendered Excel window.");
                         DrawTile(graphics, shot, source,
                             new Point(destination.X + xs[column.index], destination.Y + ys[row.index]));
                         tileCount++;
@@ -235,7 +235,6 @@ public partial class ScreenshotCommands
         }
         finally
         {
-            ComUtilities.Release(ref sheet);
             ComUtilities.Release(ref pane);
             ComUtilities.Release(ref panes);
         }

@@ -333,24 +333,28 @@ public sealed class PersistentServiceWindowScrollTests(PersistentServiceWorkbook
         }
     }
 
-    [Fact]
-    public async Task SetView_HiddenSheet_ReportsFailureAndRetainsOriginalSheetView()
+    [Theory]
+    [InlineData("window.get-view", Excel.XlSheetVisibility.xlSheetHidden)]
+    [InlineData("window.set-view", Excel.XlSheetVisibility.xlSheetHidden)]
+    [InlineData("window.get-view", Excel.XlSheetVisibility.xlSheetVeryHidden)]
+    [InlineData("window.set-view", Excel.XlSheetVisibility.xlSheetVeryHidden)]
+    public async Task View_HiddenSheet_ReportsFailureAndRetainsOriginalSheetView(
+        string command, Excel.XlSheetVisibility visibility)
     {
         var batch = _fixture.BatchToken;
         var hidden = _fixture.CreateTestSheet(batch);
         var active = _fixture.CreateTestSheet(batch);
-        RequireSuccess(_commands.GetView(batch, active));
         SetNativeView(active, "H30", 20, 5);
-        ModifyNativeSheet(hidden, worksheet => worksheet.Visible = Excel.XlSheetVisibility.xlSheetHidden);
-        RequireSuccess(_commands.GetView(batch, active));
-        SetNativeView(active, "H30", 20, 5);
+        ModifyNativeSheet(hidden, worksheet => worksheet.Visible = visibility);
+        Assert.Equal(active, Assert.Single(RequireSuccess(_commands.GetContext(batch)).Windows).SheetName);
 
-        var failure = await _fixture.SendForFailureAsync("window.set-view",
-            new { sheetName = hidden, topLeftCell = "A1", select = "A1" });
+        var failure = await _fixture.SendForFailureAsync(command, command == "window.get-view"
+            ? new { sheetName = hidden }
+            : new { sheetName = hidden, topLeftCell = "A1", select = "A1" });
 
         Assert.False(failure.Success);
-        Assert.Equal("Sheet1", Assert.Single(RequireSuccess(_commands.GetContext(batch)).Windows).SheetName);
-        RequireSuccess(_commands.GetView(batch, active));
+        Assert.Contains(hidden, failure.ErrorMessage, StringComparison.Ordinal);
+        Assert.Equal(active, Assert.Single(RequireSuccess(_commands.GetContext(batch)).Windows).SheetName);
         AssertNativeView(20, 5, "$H$30", "$H$30");
     }
 

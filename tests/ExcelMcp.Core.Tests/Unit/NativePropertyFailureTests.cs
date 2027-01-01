@@ -24,8 +24,6 @@ public sealed class NativePropertyFailureTests
     [InlineData(typeof(ConnectionCommands), "GetCommandType")]
     [InlineData(typeof(ConditionalFormattingCommands), "ReadRuleTypeInt")]
     [InlineData(typeof(DataModelCommands), "TryGetAdoConnectionString")]
-    [InlineData(typeof(Sbroenne.ExcelMcp.Core.Commands.Screenshot.ScreenshotCommands), "GetActiveSheet")]
-    [InlineData(typeof(Sbroenne.ExcelMcp.Core.Commands.Screenshot.ScreenshotCommands), "BringExcelToForeground")]
     [InlineData(typeof(Sbroenne.ExcelMcp.Core.Commands.Screenshot.ScreenshotCommands), "MeasurePaneOrigin")]
     public void UnexpectedComGetterFailurePropagatesWithItsOriginalHResult(Type owner, string methodName)
     {
@@ -36,13 +34,12 @@ public sealed class NativePropertyFailureTests
         {
             "ReadRuleTypeInt" => ExcelInterfaceProxy.Create<Excel.FormatCondition>((_, _) => throw failure),
             "TryGetAdoConnectionString" => ExcelInterfaceProxy.Create<ADODB._Connection>((_, _) => throw failure),
-            "GetActiveSheet" or "BringExcelToForeground" =>
-                ExcelInterfaceProxy.Create<Excel.Application>((_, _) => throw failure),
             "MeasurePaneOrigin" => ExcelInterfaceProxy.Create<Excel.Window>((_, _) => throw failure),
             _ => ExcelInterfaceProxy.Create<Excel.WorkbookConnection>((member, _) =>
                 member.Name == "get_Type" ? Excel.XlConnectionType.xlConnectionTypeOLEDB : throw failure)
         };
-        var method = owner.GetMethod(methodName, BindingFlags.Static | BindingFlags.NonPublic)!;
+        var method = owner.GetMethod(methodName, BindingFlags.Static | BindingFlags.NonPublic);
+        Assert.NotNull(method);
 
         var wrapper = Assert.Throws<TargetInvocationException>(() => method.Invoke(null, [target]));
         Assert.Same(failure, wrapper.InnerException);
