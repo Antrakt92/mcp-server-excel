@@ -6,6 +6,7 @@ using Sbroenne.ExcelMcp.ComInterop;
 using Sbroenne.ExcelMcp.ComInterop.Session;
 using Sbroenne.ExcelMcp.Core.Commands.Workbook;
 using Sbroenne.ExcelMcp.Service.Workers;
+using Sbroenne.ExcelMcp.Tests.Shared;
 using Xunit;
 using Excel = Microsoft.Office.Interop.Excel;
 
@@ -365,7 +366,9 @@ public sealed partial class ServiceWorkbookLifecycleTests
                 using var excel = Process.GetProcessById(batch.ExcelProcessId!.Value);
                 Assert.Equal(batch.ProcessIdentity,
                     new ExcelProcessIdentity(excel.Id, excel.StartTime.ToUniversalTime().ToFileTimeUtc()));
-                Assert.Equal(IntPtr.Zero, excel.MainWindowHandle);
+                var identity = Assert.IsType<ExcelProcessIdentity>(batch.ProcessIdentity);
+                var hwnd = batch.Execute((context, _) => context.App.Hwnd);
+                var hiddenWindow = ExcelWindowAssertions.RequireHidden(identity, hwnd);
                 var saving = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 ExcelShutdownService.BeforeSaveHookForTests = () =>
                 {
@@ -397,11 +400,9 @@ public sealed partial class ServiceWorkbookLifecycleTests
                     Assert.Equal("Timeout", (await save.WaitAsync(TimeSpan.FromSeconds(15))).ErrorCategory);
                 else
                     cancellation.Cancel();
-                Assert.True(SpinWait.SpinUntil(() =>
-                {
-                    excel.Refresh();
-                    return batch.OperationStatus.WaitExpired && excel.MainWindowHandle != IntPtr.Zero;
-                }, TimeSpan.FromSeconds(3)),
+                Assert.True(SpinWait.SpinUntil(
+                    () => batch.OperationStatus.WaitExpired && ExcelWindowAssertions.IsVisible(identity, hiddenWindow),
+                    TimeSpan.FromSeconds(3)),
                     $"Wait expired: {batch.OperationStatus.WaitExpired}; window: {batch.OperationStatus.WindowReveal}.");
                 Assert.True(batch.OperationStatus.ExecutionPending);
                 Assert.Equal(waitForNativeTimeout, save.IsCompleted);

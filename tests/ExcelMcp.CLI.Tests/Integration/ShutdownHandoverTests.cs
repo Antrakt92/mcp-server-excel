@@ -6,6 +6,7 @@ using Sbroenne.ExcelMcp.CLI.Tests.Helpers;
 using Sbroenne.ExcelMcp.ComInterop.Session;
 using Sbroenne.ExcelMcp.Service;
 using Sbroenne.ExcelMcp.Service.Workers;
+using Sbroenne.ExcelMcp.Tests.Shared;
 using Xunit;
 
 namespace Sbroenne.ExcelMcp.CLI.Tests.Integration;
@@ -58,8 +59,13 @@ public sealed class ShutdownHandoverTests(Xunit.Abstractions.ITestOutputHelper o
                 record.Controller.ProcessId == recorded.DaemonProcess.ProcessId && record.Excel == ownedIdentity);
             if (crashedController)
             {
-                ownedProcess.Refresh();
-                Assert.Equal(IntPtr.Zero, ownedProcess.MainWindowHandle);
+                // The worker can also have a hidden, empty XLMAIN. Identify the root of the workbook's EXCEL7.
+                var nativeWindows = RunningExcelWindows.FindNative();
+                Assert.DoesNotContain(nativeWindows.Errors, error => error.ProcessId == ownedIdentity.Value.ProcessId);
+                var documentWindow = Assert.Single(nativeWindows.Windows, window => window.Process == ownedIdentity.Value);
+                Assert.Empty(documentWindow.AlternateHandles ?? []);
+                const uint GaRoot = 2;
+                var hiddenWindow = ExcelWindowAssertions.RequireHidden(ownedIdentity.Value, GetAncestor(documentWindow.Handle, GaRoot));
                 using var daemon = Process.GetProcessById(recorded.DaemonProcess.ProcessId);
                 Assert.Equal(recorded.DaemonProcess.StartedAtUtcFileTime,
                     daemon.StartTime.ToUniversalTime().ToFileTimeUtc());
@@ -67,15 +73,9 @@ public sealed class ShutdownHandoverTests(Xunit.Abstractions.ITestOutputHelper o
                 daemon.Kill();
                 await daemon.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
                 sessionId = null;
-                var revealWait = Stopwatch.StartNew();
-                while (revealWait.Elapsed < TimeSpan.FromSeconds(8))
-                {
-                    ownedProcess.Refresh();
-                    if (ownedProcess.MainWindowHandle != IntPtr.Zero)
-                        break;
-                    await Task.Delay(50);
-                }
-                Assert.NotEqual(IntPtr.Zero, ownedProcess.MainWindowHandle);
+                Assert.True(SpinWait.SpinUntil(
+                    () => ExcelWindowAssertions.IsVisible(ownedIdentity.Value, hiddenWindow),
+                    TimeSpan.FromSeconds(8)), "Losing the controller must reveal the same workbook window.");
             }
             if (blockedWorker)
             {
@@ -256,6 +256,9 @@ public sealed class ShutdownHandoverTests(Xunit.Abstractions.ITestOutputHelper o
                 : document.RootElement.Clone();
         }
     }
+
+    [DllImport("user32.dll")]
+    private static extern nint GetAncestor(nint window, uint flags);
 
     [DllImport("ntdll.dll")]
     private static extern int NtSuspendProcess(IntPtr processHandle);

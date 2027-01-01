@@ -5,6 +5,7 @@ using Sbroenne.ExcelMcp.CLI.Tests.Unit;
 using Sbroenne.ExcelMcp.ComInterop;
 using Sbroenne.ExcelMcp.ComInterop.Session;
 using Sbroenne.ExcelMcp.Service;
+using Sbroenne.ExcelMcp.Tests.Shared;
 using Xunit;
 using Excel = Microsoft.Office.Interop.Excel;
 
@@ -68,9 +69,13 @@ public sealed class CliServiceTrayExitTests
             var observer = new SessionManager();
             cleanup.Add(observer.Dispose);
             cleanup.Add(() => CloseRetainedWorkbook(observer, batch, neighborName));
-            batch.Execute((context, _) => context.Book.Close(SaveChanges: false));
-            using var excel = System.Diagnostics.Process.GetProcessById(batch.ExcelProcessId!.Value);
-            Assert.Equal(IntPtr.Zero, excel.MainWindowHandle);
+            var identity = Assert.IsType<ExcelProcessIdentity>(service.SessionManager.GetSessionProcessIdentity(sessionId));
+            var hwnd = batch.Execute((context, _) =>
+            {
+                context.Book.Close(SaveChanges: false);
+                return context.App.Hwnd;
+            });
+            var hiddenWindow = ExcelWindowAssertions.RequireHidden(identity, hwnd);
             var shutdowns = 0;
             var notifications = new List<(string Title, string Message, ToolTipIcon Icon)>();
 
@@ -81,11 +86,9 @@ public sealed class CliServiceTrayExitTests
             Assert.Equal(1, shutdowns);
             Assert.DoesNotContain(notifications, notification => notification.Icon == ToolTipIcon.Error);
             Assert.True(batch.IsExcelProcessAlive());
-            Assert.True(SpinWait.SpinUntil(() =>
-            {
-                excel.Refresh();
-                return excel.MainWindowHandle != IntPtr.Zero;
-            }, TimeSpan.FromSeconds(5)), "Excel left open with another workbook must be visible.");
+            Assert.True(SpinWait.SpinUntil(
+                () => ExcelWindowAssertions.IsVisible(identity, hiddenWindow),
+                TimeSpan.FromSeconds(5)), "Excel left open with another workbook must be visible.");
             var retained = AttachRetainedWorkbook(observer, batch, neighborName);
             AssertWorkbook(retained.Batch, "keep neighboring workbook", saved: false, path: string.Empty);
         });

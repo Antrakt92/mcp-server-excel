@@ -4,6 +4,7 @@ using System.Text.Json;
 using Sbroenne.ExcelMcp.ComInterop;
 using Sbroenne.ExcelMcp.ComInterop.Session;
 using Sbroenne.ExcelMcp.Service.Workers;
+using Sbroenne.ExcelMcp.Tests.Shared;
 using Xunit;
 using Excel = Microsoft.Office.Interop.Excel;
 
@@ -391,11 +392,9 @@ public sealed partial class ServiceWorkbookLifecycleTests
                 var identity = Assert.IsType<ExcelProcessIdentity>(temporary.ProcessIdentity);
                 Assert.Equal(identity.StartedAtUtcFileTime, excel.StartTime.ToUniversalTime().ToFileTimeUtc());
                 // Reveal posts ShowWindowAsync. The window may still be hidden when the wait expires.
-                Assert.True(SpinWait.SpinUntil(() =>
-                {
-                    excel.Refresh();
-                    return !excel.HasExited && excel.MainWindowHandle != IntPtr.Zero;
-                }, TimeSpan.FromSeconds(3)), $"Excel window did not appear for {identity}.");
+                Assert.True(SpinWait.SpinUntil(
+                    () => ExcelWindowAssertions.IsVisible(identity),
+                    TimeSpan.FromSeconds(3)), $"Excel window did not appear for {identity}.");
             }
             var record = Assert.Single(new WorkerRegistry().Read(), record => record.PipeName == registration.PipeName);
             Assert.Equal(temporary.ProcessIdentity, record.Excel);
