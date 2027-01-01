@@ -98,6 +98,26 @@ public sealed class ServiceResponse
 
     private static bool StartsSession(string command) => command is "session.open" or "session.create" or "session.attach";
 
+    // A later close with save=false would discard edits even if a save was
+    // refused before dispatch and therefore returned no partial state.
+    internal static bool StopBatchAfterFailure(string canonicalCommand, JsonElement? args, ResultJson? result = null) =>
+        canonicalCommand is "session.save" or "workbook.save-as" or "workbook.save-copy-as" ||
+        (canonicalCommand == "session.close" && args is { ValueKind: JsonValueKind.Object } close &&
+            close.TryGetProperty("save", out var save) && save.ValueKind == JsonValueKind.True) ||
+        (result is { MustStopBatch: true } && canonicalCommand is not ("service.status" or "service.ping"));
+
+    // Both adapters use the dispatched command and the validated result to update the batch default.
+    internal static string? NextBatchSession(string canonicalCommand, ResultJson outcome, string? activeSession, string? targetSession)
+    {
+        if (!outcome.Success)
+            return activeSession;
+        if (activeSession is null && StartsSession(canonicalCommand))
+            return outcome.Data?["sessionId"]?.GetValue<string>();
+        if (canonicalCommand == "session.close" && string.Equals(targetSession, activeSession, StringComparison.OrdinalIgnoreCase))
+            return null;
+        return activeSession;
+    }
+
     private ResultJson ReadPayload(string command, JsonDocumentOptions options, string? requestSessionId = null, bool closeWithSave = false)
     {
         var partialState = PartialState;
@@ -270,11 +290,15 @@ public sealed class ServiceResponse
     internal ServiceResponse WithCompletionFailure(ServiceRequest request, Exception error)
     {
         bool completionUnconfirmed;
+        JsonObject? save = null;
         string? result = Result;
         try
         {
-            completionUnconfirmed = ReadPayload(request.Command, default, request.SessionId,
-                Success && ServiceRequest.RequestsCloseSave(request.Command, request.Args)).CompletionUnconfirmed;
+            var outcome = ReadPayload(request.Command, default, request.SessionId,
+                Success && ServiceRequest.RequestsCloseSave(request.Command, request.Args));
+            completionUnconfirmed = outcome.CompletionUnconfirmed;
+            // Keep the batch stop signal visible even if both worker and controller fail to record the reply.
+            save = (outcome.PartialState as JsonObject)?["save"] as JsonObject;
         }
         catch (JsonException)
         {
@@ -303,6 +327,7 @@ public sealed class ServiceResponse
             PartialState = JsonSerializer.Serialize(new
             {
                 outcome = completionUnconfirmed ? "unknown" : "completed",
+                save,
                 response = this,
                 message = completionUnconfirmed
                     ? "Workbook completion could not be confirmed, and recording the response failed. Inspect the affected session before continuing."

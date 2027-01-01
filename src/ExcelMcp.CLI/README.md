@@ -185,7 +185,9 @@ excelcli session open "D:\Docs\Protected.xlsx" --show --timeout-seconds 120
 files report `canOpen:false` until interactive Excel authentication occurs. Use
 `--show` whenever hidden automation would block on a sign-in, consent, or
 information-protection prompt. Ordinary files are opened read-only in a temporary
-Excel session and closed without saving.
+Excel session and closed without saving. Check `excelProcessExited` separately
+from `canOpen`. When that process exits, `nativeExit` includes available
+identity and exit details. Check `warnings` for a nonzero or unavailable code.
 
 Protection detection does not force read-only access. After visible authentication,
 Excel decides the signed-in user's editing rights. `willOpenReadOnly:false` is not
@@ -306,7 +308,10 @@ Each command prints a JSON result and exits with code 0 on success. It exits
 with code 1 when the command fails or its result reports `success: false` (for
 example, a `powerquery refresh-all` where one query failed), so scripts can
 check `$LASTEXITCODE`. In `batch` output, such a line has `success: false`, and
-`--stop-on-error` stops there.
+`--stop-on-error` stops there. Unconfirmed Excel operations, failed save commands
+(including `session.close` with `save:true`) and failures with `partialState.save`
+stop the batch even without this option. A failed CLI `service.status` or
+`service.ping` check allows the next command by default.
 
 Individual commands and batch items return `command`, `success`, `durationMs`,
 and optional `data`, `warnings`, `error`, and `partialState`. Batch items add
@@ -332,9 +337,11 @@ Streaming uses the same `group.action`, camelCase `args`, session selection,
 result schema, and `--stop-on-error` policy as ordinary batch. It accepts stdin
 only (`--input -` is also allowed), ignores blank lines, and does not accept JSON
 arrays or multiline objects. A failed initial connection produces an indexed error for
-that line, and the next valid line retries unless execution stops. If an
-in-flight command has an unknown outcome, the stream stops. Check the
-operation before retrying a write. The final
+that line, and the next valid line retries unless execution stops. A line
+with an invalid command object (for example, `targetPath` outside `args`)
+fails before the CLI can identify a save. Without `--stop-on-error`, the next
+line can still close the workbook and discard edits. If an Excel operation has
+an unknown outcome, the stream stops. Check it before retrying a write. The final
 exit code is nonzero if any entry failed.
 
 ### CI/CD Integration

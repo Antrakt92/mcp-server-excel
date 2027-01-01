@@ -282,6 +282,8 @@ public sealed class ServiceClient : IDisposable
         timeout == Timeout.InfiniteTimeSpan ? Timeout.Infinite
             : Math.Max(1, checked((int)Math.Ceiling(timeout.TotalMilliseconds)));
 
+    private const string MissingReplyState = """{"outcome":"unknown","message":"The service response could not be confirmed. Excel work may still be running; inspect the affected session before further work."}""";
+
     private static ServiceResponse CreateTimeoutResponse(
         ServiceRequest request,
         bool connected,
@@ -296,7 +298,10 @@ public sealed class ServiceClient : IDisposable
             ErrorMessage = connected
                 ? "Service request timed out"
                 : "Service connection timed out",
-            ExceptionType = exceptionType
+            ExceptionType = exceptionType,
+            // A successful connection proves that a host was present. A subsequent
+            // timeout is not evidence that the controller had no sessions.
+            PartialState = connected ? MissingReplyState : null
         };
     }
 
@@ -344,7 +349,7 @@ public sealed class ServiceClient : IDisposable
             ErrorMessage = "Connection to service lost while waiting for a response. Excel work may still be running; inspect the affected session before further work. Do not repeat edits automatically.",
             ExceptionType = exceptionType,
             InnerError = innerError,
-            PartialState = """{"outcome":"unknown","message":"The service response could not be confirmed. Excel work may still be running; inspect the affected session before further work."}"""
+            PartialState = MissingReplyState
         };
     }
 

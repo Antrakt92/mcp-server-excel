@@ -69,9 +69,11 @@ These are different from individual MCP tool inputs such as `read_only`.
 A successful open/create/attach can supply the default session for later entries;
 only that session identifier is carried forward, not other result values.
 
-Use `stop_on_error:true` when later steps depend on earlier ones. Timeout,
-cancellation and unknown completion always stop the sequence. Completed edits
-remain applied; inspect partial results and session state before another request.
+Use `stop_on_error:true` when later steps depend on earlier ones. A failed
+save command or a failure with `partialState.save` stops the sequence.
+The same applies when Excel work times out, is cancelled or reports
+unknown completion. Completed edits remain applied. Check partial
+results and session state before another request.
 Available in portable fork releases from 3.5.0.
 
 ## Interrupted work
@@ -175,12 +177,14 @@ identity, fingerprint and line count when available, plus independent read-back
 errors. It does not automatically remove a created module or restore old code.
 Inspect that state before explicitly authorizing a recovery replacement.
 
-For a procedure edit, `vba_read` action `read` returns at most 500 lines per
-page. Retain the original full-procedure `sourceHash` and fetch remaining pages
-using `hasMore`/`nextStartLine` within the original procedure span. A line-page
-fingerprint is not a substitute for the full-procedure fingerprint. Replacement
-validates the complete source before deletion and reads back the inserted span;
-a post-mutation failure reports observed state without automatic rollback.
+For a procedure edit, use `vba_read` action `read` by name. Keep the original
+`sourceHash` and compute `end = startLine + totalLineCount`. If `hasMore` is true,
+start at `cursor = nextStartLine`. While `cursor < end`, read the same module
+by line range only with `start_line = cursor` and `line_count = min(500, end - cursor)`.
+Advance by `returnedLineCount`. Stop and recheck the procedure if a page falls
+short. Each range has its own `hasMore` and hash. Use the original procedure
+hash for replacement. After a failed edit inspect the observed state before
+retrying. Reinserting a procedure can reset shortcuts and other macro options.
 
 For a function result, use `vba` action `invoke`; the existing `run` action
 continues to discard return values. `arguments` accepts typed objects with

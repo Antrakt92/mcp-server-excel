@@ -13,6 +13,49 @@ namespace Sbroenne.ExcelMcp.Core.Tests.Unit;
 [Trait("RequiresExcel", "false")]
 public sealed class ResultJsonTests
 {
+    [Theory]
+    [InlineData("{}")]
+    [InlineData("{")]
+    [InlineData("""{"sessions":[],"sessions":[{"sessionId":"second"}]}""")]
+    [InlineData("""{"sessions":null}""")]
+    [InlineData("""{"sessions":[{}]}""")]
+    [InlineData("""{"sessions":[{"sessionId":" "}]}""")]
+    [InlineData("""{"sessions":[{"sessionId":"first","workbook_session_id":"second"}]}""")]
+    [InlineData("""{"sessions":[{"sessionId":"first","workbook_session_id":null}]}""")]
+    [InlineData("""{"sessions":[{"sessionId":"active"}],"count":0}""")]
+    [InlineData("""{"sessions":[{"sessionId":"active"},{"sessionId":"active"}],"count":2}""")]
+    [InlineData("""{"sessions":[],"count":null}""")]
+    [InlineData("""{"sessions":[],"count":"0"}""")]
+    [InlineData("""{"sessions":[],"complete":false}""")]
+    [InlineData("""{"success":"false","sessions":[],"count":0}""")]
+    [InlineData("""{"isError":"true","sessions":[]}""")]
+    [InlineData("""{"success":null,"sessions":[]}""")]
+    [InlineData("""{"isError":0,"sessions":[]}""")]
+    public void SessionList_InvalidSuccessCannotConfirmInventory(string body)
+    {
+        var result = ResultJson.Read(body, "session.list");
+
+        Assert.False(result.Success);
+        Assert.Equal("InvalidResponse", result.Error!["category"]!.GetValue<string>());
+        Assert.False(result.ToToolObject().ContainsKey("sessions"));
+        Assert.False(result.ToToolObject().ContainsKey("count"));
+        using var cli = JsonDocument.Parse(result.ToCliJson("session.list", 1));
+        Assert.False(cli.RootElement.TryGetProperty("data", out _));
+    }
+
+    [Theory]
+    [InlineData("""{"sessions":[{"sessionId":"active"}]}""")]
+    [InlineData("""{"success":true,"isError":false,"complete":true,"count":1,"sessions":[{"sessionId":"active","workbook_session_id":"active"}]}""")]
+    public void SessionList_AcceptsOmittedOrConsistentFlagsAndAliases(string body)
+    {
+        var result = ResultJson.Read(body, "session.list");
+
+        Assert.True(result.Success);
+        using var cli = JsonDocument.Parse(result.ToCliJson("session.list", 1));
+        var session = Assert.Single(cli.RootElement.GetProperty("data").GetProperty("sessions").EnumerateArray());
+        Assert.Equal("active", session.GetProperty("sessionId").GetString());
+    }
+
     [Fact]
     public void SaveReceipt_DoesNotCombineCallbackFlagsFromDifferentExecutions()
     {

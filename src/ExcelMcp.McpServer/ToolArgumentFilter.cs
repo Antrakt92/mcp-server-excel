@@ -32,15 +32,6 @@ internal static class ToolArgumentFilter
                     if (!properties.TryGetProperty(name, out var schema))
                         throw new ArgumentException($"Unknown parameter '{name}'.");
                     ValidateValueKind(name, value, schema);
-                    // The SDK binds nested options case-insensitively. Inspect their raw
-                    // properties before binding can overwrite a conflicting write option.
-                    if (tool.ProtocolTool.Name == "batch" && name == "commands" && value.ValueKind == JsonValueKind.Array)
-                    {
-                        foreach (var command in value.EnumerateArray())
-                            ValidateNestedArguments(command, direct: false, batchEntry: true);
-                    }
-                    else if (value.ValueKind is JsonValueKind.Object or JsonValueKind.Array)
-                        ValidateNestedArguments(value, direct: true, schema: schema);
                     if (name == "workbook_session_id" && value.ValueKind == JsonValueKind.String
                         && string.IsNullOrWhiteSpace(value.GetString()))
                         throw new ArgumentException("workbook_session_id must be a non-empty string.");
@@ -70,6 +61,19 @@ internal static class ToolArgumentFilter
                         : $"One of '{parameter.Name}' or '{parameter.Alternative}'";
                     throw new ArgumentException(
                         $"{input} is required for {tool.ProtocolTool.Name}.{canonicalAction}.");
+                }
+
+                // First reject options that do not apply to this action. Inspect accepted
+                // objects before the SDK can bind duplicate or misspelled write options.
+                foreach (var (name, value) in arguments)
+                {
+                    if (tool.ProtocolTool.Name == "batch" && name == "commands" && value.ValueKind == JsonValueKind.Array)
+                    {
+                        foreach (var command in value.EnumerateArray())
+                            ValidateNestedArguments(command, direct: false, batchEntry: true);
+                    }
+                    else if (value.ValueKind is JsonValueKind.Object or JsonValueKind.Array)
+                        ValidateNestedArguments(value, direct: true, schema: properties.GetProperty(name));
                 }
             }
             catch (ArgumentException ex)

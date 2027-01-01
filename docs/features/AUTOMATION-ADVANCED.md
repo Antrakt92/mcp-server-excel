@@ -181,14 +181,17 @@ so Excel cannot resolve unexpected external resources.
 
 ## Batch jobs (1 operations)
 
-- **Run known sequences:** Run commands in order in one call, with numbered results and optional stopping after ordinary errors; always stop when completion is uncertain.
+- **Run known sequences:** Submit commands in order in one call. Each result identifies its input position.
 
-Use MCP `batch` action `run` or
-`excelcli batch`. Both accept the same command entries and continue after
-errors by default, with an option to stop. Each result identifies its input
-position.
-Timeouts, cancellation, and reported unknown completion always stop further
-commands because Excel work may still be running.
+Use MCP `batch` action `run` or `excelcli batch`. Both accept the same entries
+and continue after ordinary errors by default. For dependent steps, set
+`stop_on_error` to `true` in MCP or use `--stop-on-error` in the CLI.
+
+A timeout, cancellation or uncertain outcome for an Excel command stops
+the batch. A failed save command or a failure with `partialState.save`
+also stops it. Check for unsaved edits even if Excel reported a successful
+write. See the [batch rules](../reference/workflows.md) for CLI diagnostics
+and input errors.
 
 Batches do not roll back after failure or automatically undo or save changes.
 Individual commands can save or discard edits.

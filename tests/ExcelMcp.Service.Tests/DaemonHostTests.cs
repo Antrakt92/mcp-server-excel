@@ -25,7 +25,7 @@ public sealed class DaemonHostTests
 
     public static TheoryData<string> SessionlessWorkCommands => new()
     {
-        "session.open", "session.create", "session.test",
+        "session.open", "session.create", "session.test", "session.discover",
         "diag.validate-params", "settings.get-pq-tracing", "settings.set-pq-tracing",
         "settings.get-native-query-approval", "settings.set-native-query-approval",
         "powerquerytrace.list", "powerquerytrace.summarize",

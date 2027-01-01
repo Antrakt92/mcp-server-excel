@@ -246,15 +246,47 @@ public sealed class BatchToolProtocolTests(RecordingProgramTransportFixture fixt
         Assert.Equal("unknown", item.GetProperty("partialState").GetProperty("outcome").GetString());
     }
 
-    [Fact]
-    public async Task UnverifiedSave_StopsBeforeDiscardingTheWorkbook()
+    [Theory]
+    [InlineData("session.save", "{}", true)]
+    [InlineData("session.close", """{"save":true}""", true)]
+    [InlineData("Workbook.SAVE-AS", """{"targetPath":"existing.xlsx"}""", true)]
+    [InlineData("workbook.save-copy-as", """{"targetPath":"existing.xlsx"}""", true)]
+    [InlineData("workbook.save-as", """{"targetPath":"existing.xlsx","unknown":true}""", false)]
+    public async Task Batch_RejectedSave_DoesNotDispatchDiscard(string command, string args, bool dispatched)
+    {
+        var arguments = Arguments($$$"""
+            [{"command":"{{{command}}}","args":{{{args}}}},{"command":"session.close","args":{"save":false}}]
+            """);
+        arguments.Remove("stop_on_error");
+        var call = await fixture.CallSequenceAsync("batch", arguments,
+            new ServiceResponse { ErrorCategory = "Busy", ErrorMessage = "Save refused." },
+            RecordingToolTest.Success("""{"success":true}"""));
+
+        Assert.True(call.Result.IsError);
+        if (dispatched)
+            Assert.Equal(command.ToLowerInvariant(), Assert.Single(call.Requests).Command);
+        else
+            Assert.Empty(call.Requests);
+        using var output = Parse(call.Result);
+        var root = output.RootElement;
+        Assert.True(root.GetProperty("stoppedEarly").GetBoolean());
+        var row = Assert.Single(root.GetProperty("results").EnumerateArray());
+        Assert.Equal(command, row.GetProperty("command").GetString());
+        Assert.Equal(dispatched ? "Busy" : "InvalidInput", row.GetProperty("errorCategory").GetString());
+    }
+
+    [Theory]
+    [InlineData("""{"outcome":"unknown","save":{"hasUnsavedChanges":null}}""")]
+    [InlineData("""{"save":{"hasUnsavedChanges":true,"excelReportedSaveSucceeded":null}}""")]
+    [InlineData("""{"save":{"hasUnsavedChanges":true,"excelReportedSaveSucceeded":true}}""")]
+    public async Task UnverifiedSave_StopsBeforeDiscardingTheWorkbook(string partialState)
     {
         var arguments = Arguments("""[{"command":"session.save"},{"command":"session.close","args":{"save":false}}]""");
         arguments.Remove("stop_on_error");
         var call = await fixture.CallSequenceAsync("batch", arguments, new ServiceResponse
         {
             ErrorCategory = "Busy",
-            PartialState = """{"outcome":"unknown","save":{"hasUnsavedChanges":null}}"""
+            PartialState = partialState
         });
 
         Assert.True(call.Result.IsError);
@@ -671,6 +703,36 @@ public sealed class BatchToolProtocolTests(RecordingProgramTransportFixture fixt
     }
 
     [Fact]
+    public async Task MixedCaseBatch_ClosingAnotherSessionPreservesDefaultUntilMatchingClose()
+    {
+        var arguments = Arguments("""
+            [{"command":"SeSsIoN.AtTaCh","args":{"workbookId":"fixture"}},
+             {"command":"SESSION.CREATE","args":{"filePath":"C:\\fixture.xlsx"}},
+             {"command":"SeSsIoN.ClOsE","sessionId":"beta"},
+             {"command":"sheet.list"},
+             {"command":"SESSION.CLOSE","sessionId":"alpha"},
+             {"command":"sheet.list"}]
+            """);
+        arguments.Remove("workbook_session_id");
+        var call = await fixture.CallSequenceAsync("batch", arguments,
+            RecordingToolTest.Success("""{"sessionId":"alpha"}"""),
+            RecordingToolTest.Success("""{"sessionId":"beta"}"""),
+            RecordingToolTest.Success("""{"success":true}"""),
+            RecordingToolTest.Success("""{"sheets":[]}"""),
+            RecordingToolTest.Success("""{"success":true}"""),
+            RecordingToolTest.Success("""{"sheets":[]}"""));
+
+        Assert.False(call.Result.IsError == true);
+        Assert.Equal(["session.attach", "session.create", "session.close", "sheet.list", "session.close", "sheet.list"],
+            call.Requests.Select(request => request.Command));
+        Assert.Equal([null, null, "beta", "alpha", "alpha", null], call.Requests.Select(request => request.SessionId));
+        using var output = Parse(call.Result);
+        var results = output.RootElement.GetProperty("results").EnumerateArray();
+        Assert.Equal(["SeSsIoN.AtTaCh", "SESSION.CREATE", "SeSsIoN.ClOsE", "sheet.list", "SESSION.CLOSE", "sheet.list"],
+            results.Select(item => item.GetProperty("command").GetString()));
+    }
+
+    [Fact]
     public async Task ExplicitDefault_IsNotChangedByOpeningOrClosingAnotherSession()
     {
         var call = await fixture.CallSequenceAsync("batch", Arguments(
@@ -817,11 +879,29 @@ public sealed class BatchToolProtocolTests(RecordingProgramTransportFixture fixt
         Assert.False(results[1].GetProperty("hasMore").GetBoolean());
     }
 
+    [Theory]
+    [InlineData(false, """{"success":true,"sessions":[],"count":1}""")]
+    [InlineData(true, """{"success":true,"sessions":[],"count":1}""")]
+    [InlineData(false, """{"sessions":[{"sessionId":"first","workbook_session_id":"second"}]}""")]
+    [InlineData(true, """{"sessions":[{"sessionId":"first","workbook_session_id":"second"}]}""")]
+    public async Task SessionList_DeliveredInvalidInventoryIsNotAnEmptySuccess(bool batch, string body)
+    {
+        var arguments = batch ? Arguments("""[{"command":"session.list"}]""") : new() { ["action"] = "list" };
+        var call = await fixture.CallSequenceAsync(batch ? "batch" : "file_read", arguments,
+            RecordingToolTest.Success(body));
+
+        Assert.True(call.Result.IsError);
+        using var output = Parse(call.Result);
+        var item = batch ? Assert.Single(output.RootElement.GetProperty("results").EnumerateArray()) : output.RootElement;
+        Assert.Equal("InvalidResponse", item.GetProperty("errorCategory").GetString());
+        Assert.False(item.TryGetProperty("sessions", out _));
+    }
+
     [Fact]
     public async Task SessionList_UsesTheSameNestedSessionAliasesAsTheIndividualTool()
     {
         var response = RecordingToolTest.Success("""
-            {"success":true,"sessions":[{"sessionId":"first","auditOnly":true,"operationPending":false},
+            {"success":true,"isError":false,"sessions":[{"sessionId":"first","workbook_session_id":"first","auditOnly":true,"operationPending":false},
             {"sessionId":"second","auditOnly":false,"operationPending":true}]}
             """);
         var single = await fixture.CallSequenceAsync("file_read", new() { ["action"] = "list" }, response);

@@ -89,6 +89,7 @@ public static partial class ExcelFileTool
     /// Test defaults to 120 seconds and validates ordinary files through a temporary read-only Excel open.
     /// IRM/AIP files require visible authentication; Excel determines editing rights, not protection detection.
     /// Inspect canOpen, excelProcessExited, isIrmProtected, willOpenReadOnly, and requiresVisibleSession.
+    /// After validation exits, inspect nativeExit when available and warnings for a nonzero or unavailable process exit code.
     /// testTimingsMs reports elapsed file probe, Excel activation, workbook open, cleanup, and controller worker phases when observed.
     /// excelCleanup times a normal validation close. excelFailedStartupCleanup times Excel's STA teardown after failed startup.
     /// Controller worker request time includes the work inside the worker. Do not add these durations together.
@@ -233,7 +234,7 @@ public static partial class ExcelFileTool
         bool allow_reopen = false,
         bool read_only = false,
         int wait_ready_seconds = 0) =>
-        ExcelToolsBase.ExecuteToolActionAsync(toolName, action.ToActionString(), async () =>
+        ExcelToolsBase.ExecuteFormattedToolActionAsync(toolName, action.ToActionString(), async () =>
         {
             if (timeout_seconds is < 10 or > 3600)
                 throw new ArgumentException("timeout_seconds must be between 10 and 3600 seconds.");
@@ -247,11 +248,12 @@ public static partial class ExcelFileTool
             if (action == FileAction.Attach && string.IsNullOrWhiteSpace(open_workbook_id))
                 throw new ArgumentException("open_workbook_id from file_read discover is required for attach.");
 
+            var command = ServiceRegistry.GetMcpCommand(toolName, action.ToActionString());
             if (action == FileAction.Create)
             {
                 var pathError = ExcelToolsBase.ValidateWindowsPath(file_path);
                 if (pathError is not null)
-                    return pathError;
+                    return ResultJson.Read(pathError, command);
             }
             var response = action switch
             {
@@ -290,10 +292,8 @@ public static partial class ExcelFileTool
                 _ => throw new ArgumentException($"Unknown file action: {action}.")
             };
 
-            var command = ServiceRegistry.GetMcpCommand(toolName, action.ToActionString());
-            var outcome = response.ReadCommandResult(command, requestSessionId: workbook_session_id, closeWithSave: save);
-            return ConvertSessionResult(outcome, action.ToActionString(), file_path).ToJsonString(ExcelToolsBase.JsonOptions);
-        }, cancellationToken);
+            return response.ReadCommandResult(command, requestSessionId: workbook_session_id, closeWithSave: save);
+        }, cancellationToken, formatOutcome: outcome => ConvertSessionResult(outcome, action.ToActionString(), file_path));
 
     internal static JsonObject ConvertSessionResult(ResultJson outcome, string action, string? filePath = null)
     {

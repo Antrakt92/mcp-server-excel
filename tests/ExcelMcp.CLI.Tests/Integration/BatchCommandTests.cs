@@ -453,13 +453,19 @@ public sealed class BatchCommandTests : IDisposable
     [InlineData("service.status", true, false)]
     [InlineData("service.ping", true, false)]
     [InlineData("service.shutdown", false, false)]
-    public async Task Batch_ServiceControlTimeout_ContinuesOnlyForReadsWithoutStopOnError(
-        string command, bool stopOnError, bool continues)
+    [InlineData("service.status", false, true, true)]
+    [InlineData("service.ping", false, true, true)]
+    [InlineData("service.status", true, false, true)]
+    [InlineData("service.shutdown", false, false, true)]
+    public async Task Batch_ServiceControlTimeout_AllowsNextCommandOnlyAfterStatusOrPingWithoutStopOnError(
+        string command, bool stopOnError, bool continues, bool stream = false)
     {
         using var output = new FlushRecordingWriter();
         using var error = new StringWriter();
+        var workbook = new InProcessCliHelper.RecordingClientFactory(
+            [new ServiceResponse { Success = true, Result = """{"sheets":[]}""" }]);
         var client = new StartupFailingBatchClient(
-            _ => Task.FromResult<ICliRequestClient>(new DeferredBatchClient()),
+            workbook.ConnectAsync,
             request =>
             {
                 Assert.Equal(command, request.Command);
@@ -467,18 +473,32 @@ public sealed class BatchCommandTests : IDisposable
                 {
                     Command = request.Command,
                     ErrorCategory = "Timeout",
-                    ErrorMessage = "The daemon did not respond."
+                    ErrorMessage = "The daemon did not respond.",
+                    PartialState = stream ? """{"outcome":"unknown"}""" : null
                 };
             });
-        var runtime = new CliCommandRuntime(client,
-            new StringReader($$"""[{"command":"{{command}}"},{"command":"diag.ping"}]"""),
+        var input = $$"""
+            {"command":"{{command}}"}
+            {"command":"sheet.list","sessionId":"fixture"}
+            """;
+        var runtime = new CliCommandRuntime(client, new StringReader(input),
             output, error, isOutputRedirected: true, daemonConnection: client);
         string[] args = stopOnError ? ["--quiet", "batch", "--stop-on-error"] : ["--quiet", "batch"];
+        if (stream)
+            args = [.. args, "--stream"];
 
         Assert.Equal(1, await Program.RunAsync(args, runtime));
 
         Assert.Equal(1, client.ControlRequests);
         Assert.Equal(continues ? 1 : 0, client.ConnectAttempts);
+        if (continues)
+        {
+            var sent = Assert.Single(workbook.Requests);
+            Assert.Equal("sheet.list", sent.Command);
+            Assert.Equal("fixture", sent.SessionId);
+        }
+        else
+            Assert.Empty(workbook.Requests);
         var lines = output.ToString().Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries);
         Assert.Equal(continues ? 2 : 1, lines.Length);
         Assert.Equal(lines.Length, output.Flushes);
@@ -489,22 +509,24 @@ public sealed class BatchCommandTests : IDisposable
         {
             using var second = JsonDocument.Parse(lines[1]);
             Assert.Equal(1, second.RootElement.GetProperty("index").GetInt32());
-            Assert.Equal("diag.ping", second.RootElement.GetProperty("command").GetString());
+            Assert.Equal("sheet.list", second.RootElement.GetProperty("command").GetString());
             Assert.True(second.RootElement.GetProperty("success").GetBoolean());
         }
     }
 
     [Theory]
-    [InlineData("{}")]
-    [InlineData("""{"running":true,"processId":12,"sessionCount":-1,"startTime":"2026-01-01T00:00:00Z"}""")]
-    public async Task Batch_InvalidServiceStatus_StopsBeforeNextCommandWhenRequested(string payload)
+    [InlineData("service.status", "{}")]
+    [InlineData("service.status", """{"running":true,"processId":12,"sessionCount":-1,"startTime":"2026-01-01T00:00:00Z"}""")]
+    [InlineData("session.list", """{"message":"control"}""")]
+    [InlineData("session.list", """{"count":1,"sessions":[]}""")]
+    public async Task Batch_InvalidControlResult_StopsBeforeNextCommandWhenRequested(string command, string payload)
     {
         using var output = new FlushRecordingWriter();
         var client = new StartupFailingBatchClient(
             _ => Task.FromResult<ICliRequestClient>(new DeferredBatchClient()),
             _ => new ServiceResponse { Success = true, Result = payload });
         var runtime = new CliCommandRuntime(client,
-            new StringReader("""[{"command":"service.status"},{"command":"diag.ping"}]"""),
+            new StringReader($$"""[{"command":"{{command}}"},{"command":"diag.ping"}]"""),
             output, new StringWriter(), isOutputRedirected: true, daemonConnection: client);
 
         Assert.Equal(1, await Program.RunAsync(["--quiet", "batch", "--stop-on-error"], runtime));
@@ -594,9 +616,12 @@ public sealed class BatchCommandTests : IDisposable
                 return new ServiceResponse
                 {
                     Success = true,
-                    Result = request.Command == "service.status"
-                        ? """{"message":"control","running":true,"processId":12,"sessionCount":0,"startTime":"2026-01-01T00:00:00Z"}"""
-                        : """{"message":"control"}"""
+                    Result = request.Command switch
+                    {
+                        "service.status" => """{"message":"control","running":true,"processId":12,"sessionCount":0,"startTime":"2026-01-01T00:00:00Z"}""",
+                        "session.list" => """{"message":"control","count":0,"sessions":[]}""",
+                        _ => """{"message":"control"}"""
+                    }
                 };
             });
         var runtime = new CliCommandRuntime(client,
