@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Runtime.InteropServices;
 using Sbroenne.ExcelMcp.ComInterop;
+using Sbroenne.ExcelMcp.Core.Models;
 using Excel = Microsoft.Office.Interop.Excel;
 
 namespace Sbroenne.ExcelMcp.Core.PowerQuery;
@@ -32,16 +33,19 @@ public static class PowerQueryHelpers
             return false;
         }
 
-        if (string.IsNullOrWhiteSpace(identity.Location))
-        {
-            return true;
-        }
+        return string.IsNullOrWhiteSpace(identity.Location) || !QueryExists(workbook, identity.Location);
+    }
 
+    internal static bool HasActivePowerQuery(Excel.Workbook workbook, Excel.WorkbookConnection connection) =>
+        TryGetMashupLocationForInspection(connection, out var queryName) && QueryExists(workbook, queryName);
+
+    private static bool QueryExists(Excel.Workbook workbook, string queryName)
+    {
         Excel.WorkbookQuery? query = null;
         try
         {
-            query = FindQueryByExactName(workbook, identity.Location);
-            return query == null;
+            query = FindQueryByExactName(workbook, queryName);
+            return query != null;
         }
         finally
         {
@@ -73,9 +77,18 @@ public static class PowerQueryHelpers
     /// </summary>
     public static bool TryGetMashupLocation(
         Excel.WorkbookConnection connection,
-        out string location)
+        out string location) =>
+        TryParseMashupLocation(ReadOleDbSource(connection, allowMissingMember: true), out location);
+
+    /// <summary>Inspection must not turn a COM failure into a "not loaded" result.</summary>
+    internal static bool TryGetMashupLocationForInspection(
+        Excel.WorkbookConnection connection,
+        out string location) =>
+        TryParseMashupLocation(ReadOleDbSource(connection, allowMissingMember: false), out location);
+
+    private static bool TryParseMashupLocation(string? source, out string location)
     {
-        if (TryGetMashupIdentity(connection, out var identity) &&
+        if (TryParseMashupIdentity(source, out var identity) &&
             !string.IsNullOrWhiteSpace(identity.Location))
         {
             location = identity.Location;
@@ -84,49 +97,6 @@ public static class PowerQueryHelpers
 
         location = string.Empty;
         return false;
-    }
-
-    /// <summary>
-    /// Reads mashup identity for read-contract inspection without converting an
-    /// unexpected OLEDB COM failure into a false "not loaded" result.
-    /// </summary>
-    internal static bool TryGetMashupLocationForInspection(
-        Excel.WorkbookConnection connection,
-        out string location)
-    {
-        if (Convert.ToInt32(connection.Type, CultureInfo.InvariantCulture) !=
-            (int)Excel.XlConnectionType.xlConnectionTypeOLEDB)
-        {
-            location = string.Empty;
-            return false;
-        }
-
-        Excel.OLEDBConnection? oleDbConnection = null;
-        try
-        {
-            oleDbConnection = connection.OLEDBConnection;
-            string? connectionString = oleDbConnection == null
-                ? null
-                : Convert.ToString(
-                    (object)oleDbConnection.Connection,
-                    CultureInfo.InvariantCulture);
-            if (oleDbConnection != null &&
-                TryParseMashupIdentity(
-                    connectionString,
-                    out var identity) &&
-                !string.IsNullOrWhiteSpace(identity.Location))
-            {
-                location = identity.Location;
-                return true;
-            }
-
-            location = string.Empty;
-            return false;
-        }
-        finally
-        {
-            ComUtilities.Release(ref oleDbConnection);
-        }
     }
 
     /// <summary>
@@ -164,6 +134,7 @@ public static class PowerQueryHelpers
                                 expectedConnectionName,
                                 StringComparison.OrdinalIgnoreCase))
                             {
+                                RequireSameConnection(expectedConnection, queryTableConnection);
                                 queryTable.Delete();
                             }
                         }
@@ -194,6 +165,9 @@ public static class PowerQueryHelpers
         Excel.Workbook workbook,
         string queryName)
     {
+        if (string.IsNullOrWhiteSpace(queryName))
+            return;
+
         Excel.Connections? connections = null;
         var connectionNames = new List<string>();
         try
@@ -205,8 +179,7 @@ public static class PowerQueryHelpers
                 try
                 {
                     connection = connections.Item(i);
-                    if (TryGetMashupLocation(connection, out var location) &&
-                        string.Equals(location, queryName, StringComparison.OrdinalIgnoreCase))
+                    if (MatchesMashupLocation(ReadOleDbSource(connection, allowMissingMember: true), queryName))
                     {
                         connectionNames.Add(connection.Name);
                     }
@@ -223,7 +196,18 @@ public static class PowerQueryHelpers
                 try
                 {
                     connection = FindConnectionByExactName(workbook, connectionName);
-                    connection?.Delete();
+                    if (connection is null)
+                        continue;
+
+                    // A display name can be reused between enumeration and removal.
+                    if (!MatchesMashupLocation(ReadOleDbSource(connection, allowMissingMember: false), queryName))
+                    {
+                        throw new OperationFailureException(OperationFailureCategory.Conflict,
+                            "The connection no longer matches the original Power Query. " +
+                            "It was not deleted. Earlier tables or connections may already have been removed.");
+                    }
+
+                    connection.Delete();
                 }
                 finally
                 {
@@ -235,6 +219,15 @@ public static class PowerQueryHelpers
         {
             ComUtilities.Release(ref connections);
         }
+    }
+
+    internal static void RequireSameConnection(
+        Excel.WorkbookConnection expected, Excel.WorkbookConnection current)
+    {
+        if (!ReferenceEquals(expected, current))
+            throw new OperationFailureException(OperationFailureCategory.Conflict,
+                "The named connection changed while removing its query tables. " +
+                "Check the remaining tables and connections before retrying.");
     }
 
     internal static Excel.WorkbookConnection? FindConnectionByExactName(
@@ -315,25 +308,36 @@ public static class PowerQueryHelpers
 
     private static bool TryGetMashupIdentity(
         Excel.WorkbookConnection connection,
-        out MashupIdentity identity)
+        out MashupIdentity identity) =>
+        TryParseMashupIdentity(ReadOleDbSource(connection, allowMissingMember: true), out identity);
+
+    internal static string? ReadNonMashupOleDbSource(Excel.WorkbookConnection connection)
+    {
+        var source = ReadOleDbSource(connection, allowMissingMember: false);
+        if (TryParseMashupIdentity(source, out _))
+            throw new InvalidOperationException(
+                $"Connection '{connection.Name}' is a Power Query connection. Use 'powerquery load-to' instead.");
+        return source;
+    }
+
+    private static string? ReadOleDbSource(Excel.WorkbookConnection connection, bool allowMissingMember)
     {
         if (connection.Type != Excel.XlConnectionType.xlConnectionTypeOLEDB)
-        {
-            identity = default;
-            return false;
-        }
+            return null;
+
         Excel.OLEDBConnection? oleDbConnection = null;
         try
         {
-            oleDbConnection = connection.OLEDBConnection;
-            return TryParseMashupIdentity(
-                Convert.ToString((object)oleDbConnection.Connection, CultureInfo.InvariantCulture),
-                out identity);
+            oleDbConnection = connection.OLEDBConnection
+                ?? throw new InvalidOperationException("Excel did not return the OLE DB connection.");
+            var source = Convert.ToString((object)oleDbConnection.Connection, CultureInfo.InvariantCulture);
+            if (!allowMissingMember && string.IsNullOrWhiteSpace(source))
+                throw new InvalidOperationException("Excel did not report the OLE DB source.");
+            return source;
         }
-        catch (COMException ex) when (ComErrors.IsMemberUnavailable(ex))
+        catch (COMException ex) when (allowMissingMember && ComErrors.IsMemberUnavailable(ex))
         {
-            identity = default;
-            return false;
+            return null;
         }
         finally
         {

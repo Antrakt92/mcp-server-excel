@@ -812,24 +812,12 @@ public partial class ConnectionCommands : IConnectionCommands
     private static void CreateQueryTableForConnection(
         Excel.Worksheet targetSheet,
         Excel.WorkbookConnection conn,
+        string? commandText,
         PowerQueryHelpers.QueryTableOptions options,
         CancellationToken cancellationToken)
     {
-        // For regular connections (not Power Query), we need connection string
-        string? connectionString = GetConnectionString(conn);
-        string? commandText = GetCommandText(conn);
-
-        if (string.IsNullOrWhiteSpace(connectionString))
-        {
-            throw new InvalidOperationException("Connection has no connection string");
-        }
-
-        // Command text can be empty for some connection types (Text, Web)
-        // Use empty string if not provided
         if (string.IsNullOrWhiteSpace(commandText))
-        {
             commandText = "";
-        }
 
         Excel.QueryTables? queryTables = null;
         Excel.QueryTable? queryTable = null;
