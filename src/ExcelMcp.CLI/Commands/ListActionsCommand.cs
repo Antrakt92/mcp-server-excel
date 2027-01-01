@@ -50,8 +50,8 @@ internal sealed class ListActionsCommand : Command<ListActionsCommand.Settings>
         var payload = new
         {
             success = true,
-            workflow = "1) session open/create <file>, or session discover then session attach --workbook-id <id>, to get sessionId; 2) workbook commands use --session <id>; 3) session save saves explicitly; session close closes the selected workbook (add --save to save changes). Service shutdown leaves newly attached workbooks open.",
-            example = "session open file.xlsx -> returns data.sessionId -> sheet list --session <id> -> session close --session <id>",
+            workflow = "Open or create with an absolute path, or use session discover then session attach --workbook-id <id>. Use the returned sessionId with --session <id>. The example assumes a downloaded sample. Closing discards unsaved edits unless you add --save. Service shutdown leaves newly attached workbooks open.",
+            example = @"session open C:\Work\ExcelMcp-Sample-Sales.xlsx --read-only -> returns data.sessionId -> sheet list --session <id> -> session close --session <id>",
             commands = all
         };
         return CliResultOutput.WriteJson(JsonSerializer.Serialize(payload, ServiceProtocol.JsonOptions), "list-actions");

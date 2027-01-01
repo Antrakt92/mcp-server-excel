@@ -320,7 +320,9 @@ internal sealed class Program
         var err = CreateErrorConsole();
         err.Write(new FigletText("Excel CLI").Color(Spectre.Console.Color.Blue));
         err.MarkupLine("[dim]Automate Microsoft Excel from the command line[/]");
-        err.MarkupLine("[yellow]Workflow:[/] [green]session open <file>[/] → run commands with [green]--session <id>[/] → [green]session close --save[/].");
+        err.MarkupLine("[yellow]Workflow[/]  [green]session open <absolute-path>[/] returns a session ID.");
+        err.MarkupLine("Run workbook commands with [green]--session <id>[/].");
+        err.MarkupLine("[green]session close --session <id>[/] discards edits. Add [green]--save[/] to keep them.");
         err.MarkupLine("[dim]For a known sequence in one call, use [green]batch --help[/].[/]");
         err.MarkupLine("[dim]A background service manages sessions for performance.[/]");
         err.WriteLine();

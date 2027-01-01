@@ -312,7 +312,11 @@ Each command prints a JSON result and exits with code 0 on success. It exits
 with code 1 when the command fails or its result reports `success: false` (for
 example, a `powerquery refresh-all` where one query failed), so scripts can
 check `$LASTEXITCODE`. In `batch` output, such a line has `success: false`, and
-`--stop-on-error` stops there. Unconfirmed Excel operations, failed save commands
+`--stop-on-error` stops there. In the portable fork through 5.24.0, a rejected
+save can otherwise be followed by a close. Check the result before closing
+in a separate call.
+
+In current source, unconfirmed Excel operations, failed save commands
 (including `session.close` with `save:true`) and failures with `partialState.save`
 or `partialState.targetSaveConfirmed: true` stop the batch even without this option. A failed CLI `service.status` or
 `service.ping` check allows the next command by default.

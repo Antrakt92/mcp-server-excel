@@ -1280,6 +1280,51 @@ public sealed class InProcessCliCommandTests
     }
 
     [Fact]
+    public async Task ListActions_ExampleOpensReadOnlyAndUsesTheReturnedSession()
+    {
+        var factory = new RecordingClientFactory
+        {
+            Responder = request => Task.FromResult(new ServiceResponse
+            {
+                Success = true,
+                Command = request.Command,
+                Result = """{"success":true,"sessionId":"example-id"}"""
+            })
+        };
+        var output = new StringWriter();
+        Assert.Equal(0, await Program.RunAsync(["list-actions"], CreateRuntime(factory, output, new StringWriter())));
+        using var result = JsonDocument.Parse(output.ToString());
+        var example = result.RootElement.GetProperty("data").GetProperty("example").GetString()!;
+        var steps = example.Split(" -> ");
+        Assert.Equal(4, steps.Length);
+        Assert.Contains("data.sessionId", steps[1], StringComparison.Ordinal);
+
+        foreach (var step in new[] { steps[0], steps[2], steps[3] })
+        {
+            var args = step.Replace("<id>", "example-id", StringComparison.Ordinal).Split(' ');
+            Assert.Equal(0, await Program.RunAsync(args, CreateRuntime(factory, new StringWriter(), new StringWriter())));
+        }
+        Assert.Equal(["session.open", "sheet.list", "session.close"], factory.Requests.Select(request => request.Command));
+        using var opened = JsonDocument.Parse(factory.Requests[0].Args!);
+        Assert.True(Path.IsPathFullyQualified(opened.RootElement.GetProperty("filePath").GetString()!));
+        Assert.True(opened.RootElement.GetProperty("readOnly").GetBoolean());
+        Assert.All(factory.Requests.Skip(1), request => Assert.Equal("example-id", request.SessionId));
+        using var closed = JsonDocument.Parse(factory.Requests[2].Args!);
+        Assert.False(closed.RootElement.GetProperty("save").GetBoolean());
+    }
+
+    [Fact]
+    public async Task InteractiveHelp_ShowsHowToCloseTheSelectedSession()
+    {
+        var error = new StringWriter();
+        var runtime = new CliCommandRuntime(new RecordingClientFactory(), new StringReader(""), new StringWriter(),
+            error, isOutputRedirected: false);
+        Assert.Equal(0, await Program.RunAsync(["--help"], runtime));
+        var banner = string.Join(' ', error.ToString().Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        Assert.Contains("session close --session <id>", banner, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task ListActions_EntryPointRejectsUnknownCategoryWithoutConnecting()
     {
         var factory = new RecordingClientFactory();

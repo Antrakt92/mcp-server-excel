@@ -24,14 +24,19 @@ If an Excel request times out, is cancelled or reports unknown completion,
 the batch stops. The CLI can continue after a failed `service.status` or
 `service.ping` diagnostic unless you set `--stop-on-error`.
 
-A failed `session.save`, `session.close` with `save:true`, `workbook.save-as`
-or `workbook.save-copy-as` stops the batch, even if the destination was
-rejected before Excel wrote anything. A failure with `partialState.save` also
-stops it. Check the session before closing or retrying. Even a confirmed
-disk write can leave new unsaved edits. Use the stop option for dependent
-steps so that an earlier input error, such as a misspelled command, also
-prevents a later close.
-Use individual commands when the next step needs inspection.
+For dependent steps, set `stop_on_error: true` in MCP or `--stop-on-error`
+in the CLI. Check the save result and session state before sending a
+separate close. Even a confirmed disk write can leave new unsaved edits.
+
+**Portable fork through 5.24.0.** Without that option, an ordinary
+rejection of `workbook.save-as` can be followed by a close that discards edits.
+
+**Current source.** A failed `session.save`, `session.close` with `save:true`,
+`workbook.save-as` or `workbook.save-copy-as` stops the batch, even if the
+destination was rejected before Excel wrote anything. Failures with
+`partialState.save` or `partialState.targetSaveConfirmed: true` also stop
+it. Other input errors, such as misspelled commands, still require the
+stop option.
 
 ### MCP batch
 

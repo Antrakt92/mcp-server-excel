@@ -69,12 +69,14 @@ These are different from individual MCP tool inputs such as `read_only`.
 A successful open/create/attach can supply the default session for later entries;
 only that session identifier is carried forward, not other result values.
 
-Use `stop_on_error:true` when later steps depend on earlier ones. A failed
-save command or a failure with `partialState.save` stops the sequence.
-The same applies when Excel work times out, is cancelled or reports
-unknown completion. Completed edits remain applied. Check partial
-results and session state before another request.
-Available in portable fork releases from 3.5.0.
+Portable fork releases have supported MCP batch since 3.5.0. Use
+`stop_on_error: true` for dependent commands. Through 5.24.0, an ordinary
+save rejection can otherwise let a later close discard your work. Check
+the save result and session state before sending a separate close.
+
+The [current batch rules](../reference/workflows.md#cli-batch-jobs) also
+stop on failed saves, partial transfers and uncertain Excel completion.
+Completed edits remain applied.
 
 ## Interrupted work
 

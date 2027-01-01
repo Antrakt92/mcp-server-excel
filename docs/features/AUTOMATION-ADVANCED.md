@@ -188,10 +188,10 @@ and continue after ordinary errors by default. For dependent steps, set
 `stop_on_error` to `true` in MCP or use `--stop-on-error` in the CLI.
 
 A timeout, cancellation or uncertain outcome for an Excel command stops
-the batch. A failed save command or a failure with `partialState.save`
-also stops it. Check for unsaved edits even if Excel reported a successful
-write. See the [batch rules](../reference/workflows.md) for CLI diagnostics
-and input errors.
+the batch. In portable fork releases through 5.24.0, a rejected save can
+still allow a later close. Verify the result and send close separately.
+See the [batch rules](../reference/workflows.md#cli-batch-jobs) for the
+additional stops in current source, CLI diagnostics and input errors.
 
 Batches do not roll back after failure or automatically undo or save changes.
 Individual commands can save or discard edits.

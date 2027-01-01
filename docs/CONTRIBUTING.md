@@ -148,7 +148,7 @@ run in the controller. See [the system map](../CONTEXT.md) for ownership and lif
 - **`ExcelMcp.ComInterop`** - Reusable COM automation primitives (STA threading, session/batch management)
 - **`ExcelMcp.Core`** - Excel business logic (Power Query, VBA, worksheets, PivotTables, etc.)
 - **`ExcelMcp.Service`** - Excel session management and command routing
-- **`ExcelMcp.CLI`** - Command-line interface (session-based: `excelcli session open`, then operate on the session, then `excelcli session close --save`)
+- **`ExcelMcp.CLI`** — Run `excelcli session open <absolute-path> --read-only` for a first read. Use the returned ID with `--session <id>` and finish with `excelcli session close --session <id>`. Closing without `--save` discards unsaved edits.
 - **`ExcelMcp.McpServer`** - Model Context Protocol tools for AI assistants
 - **`ExcelMcp.Generators*`** - Source generators that produce CLI commands and MCP tools directly from Core interfaces — you do **not** hand-write CLI verb registration or MCP tool schemas
 
